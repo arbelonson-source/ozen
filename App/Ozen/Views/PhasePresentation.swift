@@ -54,6 +54,7 @@ struct PhasePresentation {
         case .pause: tr("השהיית כתוביות", "Pause captions")
         case .resume: tr("המשך כתוביות", "Continue captions")
         case .start: tr("התחלת כתוביות", "Start captions")
+        case .stopSpeaking: tr("עצירת הדיבור", "Stop speaking")
         default: nil
         }
     }
@@ -63,6 +64,7 @@ struct PhasePresentation {
         switch action {
         case .pause: "pause.fill"
         case .resume, .start: "play.fill"
+        case .stopSpeaking: "stop.fill"
         default: systemImage
         }
     }
@@ -71,6 +73,9 @@ struct PhasePresentation {
     /// button's own words now give.
     var stateDetail: String? {
         guard let detail, actionLabel != nil else { return detail }
+        if action == .stopSpeaking, let separator = detail.range(of: " · ") {
+            return String(detail[..<separator.lowerBound])
+        }
         let hints = [
             tr("הקישו כדי להשהות", "Tap to pause"),
             tr("הקישו כדי להמשיך", "Tap to continue"),
@@ -245,7 +250,7 @@ struct PhasePresentation {
 
         case .failed(let failure):
             self.init(failure: failure, engine: engine, spokenLanguage: spokenLanguage)
-            if scheduledRetry != nil, !HomeServer.missingAddress(failure.engineUnavailability) {
+            if scheduledRetry != nil, failure.silentInput == nil, !HomeServer.missingAddress(failure.engineUnavailability) {
                 // The pipeline is already on it. Say so, calmly, and keep
                 // the tap as "try right now" rather than the only way out.
                 self = PhasePresentation(
@@ -351,6 +356,13 @@ struct PhasePresentation {
                 action: .openSystemSettings
             )
 
+        case .audioSessionFailed where failure.silentInput != nil:
+            self.init(
+                title: CaptionProblemText.microphoneSilent,
+                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר למטה", "Check the mute switch, then tap to retry or choose another microphone below"),
+                systemImage: "mic.slash", tint: .red, action: .retry
+            )
+
         case .audioSessionFailed:
             self.init(title: CaptionProblemText.microphoneNotResponding(inputName: failure.inputName), detail: tr("הקישו כדי לנסות שוב", "Tap to try again"), systemImage: "exclamationmark.triangle", tint: .red, action: .retry)
 
@@ -367,6 +379,14 @@ struct PhasePresentation {
 
     private init(engineFailure: EngineUnavailability?, engine: TranscriptionEngineKind?, spokenLanguage: UILanguage) {
         switch engineFailure?.kind {
+        case .speechRecognitionRestricted:
+            self.init(
+                title: CaptionProblemText.speechRecognitionBlocked,
+                detail: [CaptionProblemText.whoCanAllowSpeechRecognition, tr("הקישו כדי לנסות שוב", "Tap to try again")].joined(separator: " · "),
+                systemImage: "waveform.slash",
+                tint: .red,
+                action: .retry
+            )
         case .permissionDenied:
             self.init(
                 title: tr("אין אישור לזיהוי דיבור", "No speech recognition permission"),

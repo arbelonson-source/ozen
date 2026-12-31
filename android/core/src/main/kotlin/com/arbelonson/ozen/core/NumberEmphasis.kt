@@ -116,9 +116,22 @@ private fun isEmphasisNumber(character: String): Boolean = when (Character.getTy
 
 private fun isEmphasisLetter(character: String): Boolean = Character.isAlphabetic(firstScalarOf(character))
 
-private fun isEmphasisWhitespace(character: String): Boolean = firstScalarOf(character).let {
-    it in 0x09..0x0D || it == 0x20 || it == 0x85 || it == 0xA0 || it == 0x1680 || it in 0x2000..0x200A ||
-        it == 0x2028 || it == 0x2029 || it == 0x202F || it == 0x205F || it == 0x3000
+private fun isEmphasisWhitespace(character: String): Boolean = isEmphasisWhitespaceScalar(firstScalarOf(character))
+
+private fun isEmphasisWhitespaceScalar(value: Int): Boolean =
+    value in 0x09..0x0D || value == 0x20 || value == 0x85 || value == 0xA0 || value == 0x1680 || value in 0x2000..0x200A ||
+        value == 0x2028 || value == 0x2029 || value == 0x202F || value == 0x205F || value == 0x3000
+
+internal fun endsNumberClause(text: String, from: Int, punctuation: String): Boolean {
+    for (index in from until text.length) {
+        val mark = text[index]
+        if (isEmphasisWhitespaceScalar(mark.code) || mark == '"' || mark == '\'') continue
+        when (Character.getType(mark).toByte()) {
+            Character.END_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION -> continue
+            else -> return mark in punctuation
+        }
+    }
+    return true
 }
 
 private fun emphasisCharacters(text: String): List<String> = Graphemes.of(text).strings()
@@ -723,6 +736,25 @@ private fun spelledRanges(
         return cursor + 1 to coreEnd(cursor + 1)
     }
 
+    // At a clause boundary "two pills and a half" is one amount.
+    // With more words, the half may have its own unit ("a half cup").
+    fun halfAfterUnit(unit: Int, end: Int): Pair<Int, Int>? {
+        phrases@ for (phrase in profile.halvesAfterUnit) {
+            if (unit + phrase.size >= words.size) continue
+            var stop = end
+            for ((offset, expected) in phrase.withIndex()) {
+                val word = unit + 1 + offset
+                val core = words.core(word) ?: continue@phrases
+                if (line.firstAt(stop, words.coreStart(word)) { it != "\t" && it.first().category != CharCategory.SPACE_SEPARATOR } >= 0 ||
+                    profile.normalizedLetters(core) != expected
+                ) continue@phrases
+                stop = words.coreEnd(word)
+            }
+            if (endsNumberClause(line.text, line.offset(stop), ".,;:!?…،؛؟")) return unit + phrase.size to stop
+        }
+        return null
+    }
+
     fun finish(last: Int, end: Int, core: String?, afterFraction: Boolean): SpelledTail {
         var lastWord = last
         var endAt = end
@@ -733,6 +765,12 @@ private fun spelledRanges(
             endAt = it.second
             tailCore = it.third
             joined = true
+            if (!afterFraction && it.third !in profile.clockUnits && it.third !in profile.repeatUnits) {
+                halfAfterUnit(lastWord, endAt)?.let { half ->
+                    lastWord = half.first
+                    endAt = half.second
+                }
+            }
         }
         if (tailCore != null && tailCore in profile.repeatUnits) {
             repeatedAfter(lastWord, endAt)?.let {

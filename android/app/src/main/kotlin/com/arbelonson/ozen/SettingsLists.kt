@@ -30,7 +30,14 @@ class SettingsLists(private val settings: SettingsHolder) {
         }
     }
 
-    fun addWord(word: String) = editWords { listOf(word) + it }
+    private fun withHint(word: String, terms: List<String>): List<String> {
+        if (terms.size < VocabularyHints.maximumTerms) return listOf(word) + terms
+        // A name alert or correction can move a hint up without changing its spelling.
+        val saved = VocabularyHints.listedEntry(word, terms) ?: return terms
+        return listOf(saved) + terms
+    }
+
+    fun addWord(word: String) = editWords { withHint(word, it) }
 
     fun setWordFixes(fixes: List<WordFix>) = changeWordFixes { fixes }
 
@@ -46,9 +53,10 @@ class SettingsLists(private val settings: SettingsHolder) {
         var words: List<String>? = null
         var fixes: List<WordFix>? = null
         settings.change { current ->
-            if (word.isNotEmpty() && current.vocabulary.none { it.equals(word, ignoreCase = true) }) {
-                current.vocabulary = VocabularyHints.normalized(listOf(word) + current.vocabulary)
-                words = current.vocabulary
+            val updated = VocabularyHints.normalized(withHint(word, current.vocabulary))
+            if (updated != current.vocabulary) {
+                current.vocabulary = updated
+                words = updated
             }
             if (everyTime && WordFixes.canAdd(fix, current.wordFixes)) {
                 current.wordFixes = WordFixes.normalized(WordFixes.adding(fix, current.wordFixes))

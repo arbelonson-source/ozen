@@ -10,12 +10,19 @@ public protocol LockScreenCaptionsDisplaying: AnyObject {
     @discardableResult
     func show(_ content: LockScreenCaptionContent, mayStart: Bool) -> Bool
     func end()
+    /// Takes it off the lock screen for good as the app is being closed:
+    /// nothing may be left to run after the app has gone.
+    func endForTermination()
     /// False when Live Activities are switched off for the app in iOS
     /// Settings, where nothing the app does can show them.
     var isAllowedBySystem: Bool { get }
     /// Why iOS last refused to start one, with the clock time, for the
     /// diagnostics report; nil when it never has.
     var lastStartFailure: String? { get }
+}
+
+public extension LockScreenCaptionsDisplaying {
+    func endForTermination() { end() }
 }
 
 /// Keeps the lock screen in step with the captions.
@@ -76,6 +83,7 @@ public final class LockScreenCaptionsCoordinator {
     private var keepAlive: Task<Void, Never>?
     private var nextStartAttempt: TimeInterval = 0
     private var isAppActive = true
+    private var isTerminating = false
     /// Whether the lines are on the lock screen, as far as the app knows.
     public private(set) var isShowing = false
     /// Called once when iOS ended the lock-screen captions while the app
@@ -121,9 +129,25 @@ public final class LockScreenCaptionsCoordinator {
         refresh()
     }
 
+    /// The app is being closed (swiped away from the app switcher): the
+    /// lock screen must not keep this run's last lines, and nothing may
+    /// start it again while the app goes.
+    public func appWillTerminate() {
+        isTerminating = true
+        flush?.cancel()
+        flush = nil
+        keepAlive?.cancel()
+        keepAlive = nil
+        throttle.reset()
+        display.endForTermination()
+        isShowing = false
+        endedWhileAway = false
+    }
+
     /// Brings the lock screen up to date. Call whenever a line changes, the
     /// phase changes, or the display settings change.
     public func refresh() {
+        guard !isTerminating else { return }
         let situation = situation()
         let presence = LockScreenCaptions.presence(
             phase: situation.phase,

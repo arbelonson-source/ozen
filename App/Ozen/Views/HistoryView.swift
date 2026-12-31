@@ -7,12 +7,16 @@ import OzenKit
 struct HistoryView: View {
     @Bindable var viewModel: LiveCaptionViewModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
+    @State private var searchPresented = false
+    @State private var illustratedSearch = false
+    @State private var loadedQuery: String?
     @State private var sessions: [TranscriptSessionSummary] = []
-    /// Whether `sessions` holds every saved conversation: not before the
-    /// first load, nor while it holds a search's results.
-    @State private var sessionsAreEveryConversation = false
+    @State private var damagedDates: [TimeInterval]?
     @State private var totalSize: Int64 = 0
+    @State private var hasPendingAudioDeletion = false
+    @State private var loadGeneration = 0
     @State private var confirmingDeleteAll = false
     /// A shorter keep-for choice that would delete conversations already
     /// saved, waiting for a yes.
@@ -29,24 +33,38 @@ struct HistoryView: View {
     @State private var openingRecording = false
     @State private var transcribing: TranscribeRecordingModel?
     @State private var recordingProblem: String?
+    @State private var exportSkipped = 0
+    @State private var unreadable = 0
 
-    private var transcribeSection: some View {
+    private var search: HistorySearch {
+        HistorySearch(query: query, speaker: speakerFilter, loadedQuery: loadedQuery)
+    }
+
+    private var historyActions: some View {
         Section {
+            if sessions.contains(where: { $0.starredCount > 0 }) {
+                starredRow
+            }
             Button {
                 choosingRecording = true
             } label: {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("המרת הקלטה לטקסט", "Transcribe a recording"))
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(OzenPalette.sky)
                         Text(tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.readable(.secondary))
                     }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 } icon: {
-                    if openingRecording {
+                    if openingRecording && !reduceMotion {
                         ProgressView()
                     } else {
-                        Image(systemName: "waveform")
+                        Image(systemName: openingRecording ? "hourglass" : "waveform")
+                            .foregroundStyle(OzenPalette.sky)
                     }
                 }
             }
@@ -70,14 +88,21 @@ struct HistoryView: View {
         }
     }
 
+    private var savingDisclosure: Bool? {
+        guard !sessions.isEmpty, viewModel.saveHistory, viewModel.historySaveFailure == nil else { return false }
+        // Keep automatic deletion visible when space allows.
+        return viewModel.historyRetention == .forever ? true : nil
+    }
+
     private var savingSection: some View {
-        Section {
-            if viewModel.saveHistory, viewModel.historySaveFailure != nil {
-                Label(tr("השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.", "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved."), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.readable(.red))
-            }
+        HistorySection(
+            title: tr("שמירת שיחות", "Saving conversations"),
+            disclosureID: "historySavingDisclosure",
+            showsHeading: false,
+            disclosureOverride: savingDisclosure
+        ) {
             Toggle(tr("שמירת שיחות", "Save conversations"), isOn: $viewModel.saveHistory)
-            retentionRow
+            retentionRow.disabled(damagedDates == nil)
         } footer: {
             Text(Self.savingFooter(saving: viewModel.saveHistory, size: ModelManagerView.format(bytes: totalSize), retention: viewModel.historyRetention))
         }
@@ -116,10 +141,14 @@ struct HistoryView: View {
         }
     }
 
+    static func separateClipsNote() -> String {
+        tr("אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.", "You can delete sound clips from marked problems separately in Settings → Diagnostics.")
+    }
+
     /// Said before Delete all: it takes the conversations the footer promises
     /// to keep, and can't be undone.
     static func deleteAllMessage() -> String {
-        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. אי אפשר לבטל את זה.", "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.")
+        tr("כל השיחות השמורות יימחקו, גם אלה עם שורה מסומנת או עם שם, וגם השיחה הנוכחית. גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה יימחקו. אי אפשר לבטל את זה.", "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.")
     }
 
     /// Right under the switch, so with the switch off it must not say
@@ -142,10 +171,10 @@ struct HistoryView: View {
             if !matches.isEmpty {
                 Section {
                     ForEach(matches) { session in
-                        sessionLink(session)
+                        sessionLink(session, showsDate: true)
                     }
                 } header: {
-                    Text(tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
+                    HistoryHeading(title: tr("בתאריך הזה בשנים קודמות", "On this date in earlier years"))
                 }
             }
         }
@@ -159,48 +188,99 @@ struct HistoryView: View {
             : AnyLayout(HStackLayout())
     }
 
-    private var starredSection: some View {
-        Section {
-            NavigationLink {
-                StarredLinesView(viewModel: viewModel, onHistoryChanged: reload)
-            } label: {
-                starredRowLayout {
-                    Label(tr("שורות מסומנות", "Starred lines"), systemImage: "star.fill")
-                    if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                    Text("\(sessions.reduce(0) { $0 + $1.starredCount })")
-                        .foregroundStyle(.secondary)
+    private var starredRow: some View {
+        NavigationLink {
+            StarredLinesView(viewModel: viewModel, onHistoryChanged: reload)
+        } label: {
+            starredRowLayout {
+                Label {
+                    Text(tr("שורות מסומנות", "Starred lines"))
+                } icon: {
+                    Image(systemName: "star.fill").foregroundStyle(.readable(.yellow))
                 }
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                Text("\(sessions.reduce(0) { $0 + $1.starredCount })")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("starredLinesRow")
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("starredLinesRow")
     }
 
     /// Under "today", "yesterday", a weekday or a date: "what the doctor
     /// said on Tuesday" is found by the day, not by reading every date.
     @ViewBuilder
     private var conversationsSection: some View {
-        if filteredSessions.isEmpty {
+        let days = sessionDays
+        if days.isEmpty {
             Section {
-                Text(emptyConversationsMessage)
-                    .foregroundStyle(.secondary)
+                emptyConversations
+                    .listRowBackground(Color.clear)
             } header: {
-                Text(tr("שיחות", "Conversations"))
+                if search.showsAll {
+                    HistoryHeading(title: tr("שיחות", "Conversations"))
+                }
             }
         }
-        ForEach(sessionDays) { day in
+        ForEach(days) { day in
             Section {
                 ForEach(day.sessions) { session in
                     sessionLink(session)
                 }
             } header: {
-                Text(day.title)
+                HistoryHeading(title: day.title)
             }
         }
     }
 
+    private var emptySymbol: String {
+        if unreadable > 0 { return "exclamationmark.triangle" }
+        return viewModel.saveHistory ? "bubble.left.and.bubble.right" : "pause.circle"
+    }
+
+    private var emptyConversations: some View {
+        VStack(spacing: 8) {
+            if search.showsAll {
+                Image(systemName: emptySymbol)
+                    .font(.title)
+                    .foregroundStyle(unreadable > 0 ? OzenPalette.amber : OzenPalette.sky)
+                    .accessibilityHidden(true)
+            } else {
+                HistorySearchIllustration(settled: $illustratedSearch, hasSpeaker: speakerFilter != nil)
+            }
+            Text(emptyConversationsMessage)
+                .font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            if !search.showsAll {
+                Button {
+                    speakerFilter = nil
+                    query = ""
+                    searchPresented = false
+                } label: {
+                    Text(tr("הצגת כל השיחות", "Show all conversations"))
+                        .font(.headline)
+                        .foregroundStyle(OzenPalette.sky)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .background(OzenPalette.sky.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, search.showsAll ? 12 : 4)
+    }
+
     private var emptyConversationsMessage: String {
-        Self.emptyConversationsMessage(query: query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
+        if search.showsAll, sessions.isEmpty, let notice = TranscriptHistoryStore.exportAllSkippedNotice(unreadable) {
+            return notice
+        }
+        return Self.emptyConversationsMessage(query: search.query, speakerFilter: speakerFilter, saving: viewModel.saveHistory)
     }
 
     /// With saving off, "yet" promised conversations that won't come.
@@ -214,31 +294,30 @@ struct HistoryView: View {
     /// Tapping a name above filters to conversations with that person in
     /// them, composing with a text search already in progress.
     private var filteredSessions: [TranscriptSessionSummary] {
-        guard let speakerFilter else { return sessions }
-        return sessions.filter { $0.speakerNames.contains(speakerFilter) }
-    }
-
-    private var topSpeakers: [String] {
-        let top = TranscriptSessionSummary.topSpeakerNames(in: sessions)
-        guard let speakerFilter, !top.contains(speakerFilter) else { return top }
-        return [speakerFilter] + top
+        search.results(in: sessions)
     }
 
     @ViewBuilder
     private var speakerFilterSection: some View {
+        let topSpeakers = search.speakers(in: sessions)
         if !topSpeakers.isEmpty {
             Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(topSpeakers, id: \.self) { name in
-                            speakerChip(name)
+                ScrollViewReader { scroller in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(topSpeakers, id: \.self) { name in
+                                speakerChip(name)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 2)
+                    .onChange(of: speakerFilter) { _, name in
+                        if let name { scroller.scrollTo(name) }
+                    }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
     }
@@ -248,29 +327,43 @@ struct HistoryView: View {
         return Button {
             speakerFilter = isSelected ? nil : name
         } label: {
-            Text(name)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(isSelected ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                // The chip itself stays small; the tap area is a full 44 points.
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                if isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(name)
+            }
+            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44)
+            .background(isSelected ? OzenPalette.skyFill : Color(.secondarySystemGroupedBackground), in: Capsule())
+            .overlay {
+                if !isSelected { Capsule().strokeBorder(Color(.separator), lineWidth: 1) }
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var sessionDays: [HistoryDay] {
-        HistoryDays.grouped(filteredSessions, now: Date().timeIntervalSince1970, utcOffsetSeconds: HistoryDays.localOffset)
+        HistoryDays.grouped(
+            filteredSessions, now: Date().timeIntervalSince1970,
+            preservingOrder: !search.query.isEmpty, utcOffsetSeconds: HistoryDays.localOffset
+        )
     }
 
-    private func sessionLink(_ session: TranscriptSessionSummary) -> some View {
+    private func sessionLink(_ session: TranscriptSessionSummary, showsDate: Bool = false) -> some View {
         NavigationLink {
-            HistoryDetailView(viewModel: viewModel, sessionID: session.id, searchQuery: query, onHistoryChanged: reload)
+            HistoryDetailView(viewModel: viewModel, sessionID: session.id, searchQuery: search.query, onHistoryChanged: reload)
         } label: {
-            SessionRow(session: session, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode), isSearchResult: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            SessionRow(
+                session: session,
+                languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode),
+                showsDate: showsDate,
+                isSearchResult: !search.query.isEmpty
+            )
         }
         .accessibilityIdentifier("conversationRow")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -295,26 +388,49 @@ struct HistoryView: View {
         reload()
     }
 
-    var body: some View {
-        List {
-            if query.isEmpty {
-                transcribeSection
-                savingSection
+    @ViewBuilder private var exportNotice: some View {
+        if let notice = TranscriptHistoryStore.exportAllSkippedNotice(exportSkipped) {
+            HStack {
+                Text(notice).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(tr("סגירה", "Close")) { exportSkipped = 0 }
             }
-            if query.isEmpty, sessions.contains(where: { $0.starredCount > 0 }) {
-                starredSection
-            }
-            if query.isEmpty {
-                onThisDaySection
-            }
-            // A chosen name keeps filtering while she searches, so its chip
-            // stays on screen too: hidden, it would silently drop every
-            // other conversation from the results with no way to clear it.
-            if query.isEmpty || speakerFilter != nil {
-                speakerFilterSection
-            }
-            conversationsSection
+            .padding()
+            .background(.regularMaterial)
         }
+    }
+
+    private var historyList: some View {
+        List {
+            if viewModel.saveHistory, viewModel.historySaveFailure != nil {
+                Label(tr("השמירה האחרונה של שיחה נכשלה, כנראה כי נגמר המקום בטלפון. ייתכן שמה שנאמר מאז לא נשמר.", "The last conversation save failed, probably because the phone is out of space. What was said since then may not have been saved."), systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.readable(.red))
+            }
+            if search.isCurrent {
+                speakerFilterSection
+                if search.showsAll {
+                    historyActions
+                    savingSection
+                    onThisDaySection
+                }
+                conversationsSection
+            } else {
+                let waiting = tr("רק רגע", "Just a moment")
+                if reduceMotion {
+                    Text(waiting).foregroundStyle(.secondary)
+                } else {
+                    ProgressView(waiting)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical)
+                }
+            }
+        }
+        .listSectionSpacing(.compact)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    var body: some View {
+        historyList
         .accessibilityIdentifier("historyScreen")
         .fileImporter(isPresented: $choosingRecording, allowedContentTypes: [.audio, .movie]) { picked in
             guard case .success(let url) = picked else { return }
@@ -325,27 +441,35 @@ struct HistoryView: View {
                 TranscribeRecordingView(model: transcribing)
             }
         }
+        .safeAreaInset(edge: .top) { exportNotice }
         .alert(recordingProblem ?? "", isPresented: Binding(get: { recordingProblem != nil }, set: { if !$0 { recordingProblem = nil } })) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         }
-        .searchable(text: $query, prompt: tr("חיפוש במה שנאמר", "Search what was said"))
-        .task(id: query) {
+        .searchable(text: $query, isPresented: $searchPresented, prompt: tr("חיפוש במה שנאמר", "Search what was said"))
+        .task(id: search.query) {
             // Every search reads every saved conversation from disk. Wait
             // for a pause in typing, then do it off the main thread, so a
             // year of history doesn't freeze the keyboard.
-            if !query.isEmpty {
+            if !search.query.isEmpty {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
+            } else {
+                illustratedSearch = false
             }
             await reloadInBackground()
         }
         .navigationTitle(tr("היסטוריה", "History"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !sessions.isEmpty {
+            if search.showsAll, !sessions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(
-                        item: AllConversationsExport(store: viewModel.historyStore, marksUncertain: viewModel.display.markUncertainLines, currentLanguageCode: viewModel.settings.languageCode),
+                        item: AllConversationsExport(
+                            store: viewModel.historyStore,
+                            marksUncertain: viewModel.display.markUncertainLines,
+                            currentLanguageCode: viewModel.settings.languageCode,
+                            onSkipped: { exportSkipped = $0 }
+                        ),
                         preview: SharePreview(tr("כל השיחות מתוך אוזן", "All conversations from Ozen"))
                     ) {
                         Label(tr("שיתוף כל השיחות", "Share all conversations"), systemImage: "square.and.arrow.up")
@@ -358,7 +482,7 @@ struct HistoryView: View {
                 } label: {
                     Label(tr("מחיקת הכול", "Delete all"), systemImage: "trash")
                 }
-                .disabled(sessions.isEmpty)
+                .disabled(!search.showsAll || (sessions.isEmpty && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(
@@ -373,7 +497,7 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: {
-            Text(tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted."))
+            Text(retentionMessage)
         }
         .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: $deleteFailed) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
@@ -391,7 +515,8 @@ struct HistoryView: View {
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: { session in
-            Text(session.title ?? CaptionLayout.directed(session.preview, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode)))
+            let name = session.title ?? CaptionLayout.directed(session.preview, languageCode: session.languageCode(orCurrent: viewModel.settings.languageCode))
+            Text(name + "\n\n" + HistoryView.separateClipsNote())
         }
         .confirmationDialog(tr("למחוק את כל השיחות השמורות?", "Delete all saved conversations?"), isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
             Button(tr("מחיקת הכול", "Delete all"), role: .destructive) {
@@ -401,6 +526,7 @@ struct HistoryView: View {
                     viewModel.noteDeleteFailure(error)
                     deleteFailed = true
                 }
+                loadedQuery = nil
                 reload()
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
@@ -415,7 +541,8 @@ struct HistoryView: View {
         Binding(
             get: { viewModel.historyRetention },
             set: { choice in
-                if expiredCount(under: choice) != 0 {
+                guard let count = expiredCount(under: choice) else { return }
+                if count != 0 {
                     pendingRetention = choice
                 } else {
                     apply(choice)
@@ -424,8 +551,16 @@ struct HistoryView: View {
         )
     }
 
+    private var retentionMessage: String {
+        let kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+        guard let cutoff = pendingRetention?.cutoff(now: Date().timeIntervalSince1970),
+              let damagedDates, damagedDates.contains(where: { $0 < cutoff }) else { return kept }
+        return tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
+    }
+
     private func expiredCount(under retention: HistoryRetention) -> Int? {
-        retention.expiringCount(in: sessionsAreEveryConversation ? sessions : nil, now: Date().timeIntervalSince1970)
+        guard let damagedDates else { return nil }
+        return retention.expiringCount(in: sessions, damagedDates: damagedDates, now: Date().timeIntervalSince1970)
     }
 
     private func apply(_ retention: HistoryRetention) {
@@ -459,17 +594,78 @@ struct HistoryView: View {
     }
 
     private func reloadInBackground() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         let store = viewModel.historyStore
-        let text = query
-        let (found, size) = await Task.detached(priority: .userInitiated) {
-            (text.isEmpty ? store.listSummaries() : store.search(text), store.totalSizeOnDisk())
+        let text = search.query
+        let protected = viewModel.protectedHistoryIDs
+        let problemAudio = viewModel.problemAudio
+        let (listing, size, pendingAudio) = await Task.detached(priority: .userInitiated) {
+            let listing = store.historyForDisplay(query: text, protecting: protected)
+            let pending = text.isEmpty && listing.summaries.isEmpty && problemAudio?.hasPendingDeletion() == true
+            return (listing, text.isEmpty ? store.totalSizeOnDisk() : 0, pending)
         }.value
         // A newer search may have finished first; only the current one wins.
-        guard text == query else { return }
-        sessions = found
-        sessionsAreEveryConversation = text.isEmpty
+        guard !Task.isCancelled, generation == loadGeneration, text == search.query else { return }
+        loadedQuery = text
+        sessions = listing.summaries
+        hasPendingAudioDeletion = pendingAudio
+        damagedDates = listing.damagedDates
+        unreadable = listing.unreadable
         totalSize = size
-        speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: found, everyConversation: text.isEmpty)
+        speakerFilter = TranscriptSessionSummary.speakerFilter(speakerFilter, keptAfterLoading: listing.summaries, everyConversation: text.isEmpty)
+    }
+}
+
+private struct HistorySearchIllustration: View {
+    @Binding var settled: Bool
+    let hasSpeaker: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
+
+    private var lens: some View {
+        ZStack {
+            Capsule()
+                .fill(OzenPalette.sky)
+                .frame(width: 9, height: 25)
+                .rotationEffect(.degrees(-45))
+                .offset(x: 21, y: 21)
+            Circle()
+                .fill(Color(rgb: CaptionColors.yellow))
+                .overlay { Circle().strokeBorder(OzenPalette.sky, lineWidth: 5) }
+            Circle()
+                .trim(from: 0.54, to: 0.70)
+                .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .padding(11)
+        }
+        .frame(width: 44, height: 44)
+    }
+
+    var body: some View {
+        let atRest = settled || reduceMotion
+        let scale: CGFloat = height == .compact || typeSize >= .xxLarge || hasSpeaker ? 0.65 : 1
+        ZStack(alignment: .topLeading) {
+            Capsule()
+                .fill(OzenPalette.sky.opacity(0.66))
+                .frame(width: 76, height: 11)
+                .offset(x: 6, y: 10)
+            Capsule()
+                .fill(OzenPalette.sky.opacity(0.34))
+                .frame(width: 56, height: 11)
+                .offset(x: 6, y: 30)
+            lens
+                .offset(x: atRest ? 52 : 24, y: atRest ? 17 : 9)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: atRest)
+        }
+        .frame(width: 112, height: 76, alignment: .topLeading)
+        .environment(\.layoutDirection, .leftToRight)
+        .scaleEffect(x: direction == .rightToLeft ? -scale : scale, y: scale)
+        .frame(width: 112 * scale, height: 76 * scale)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .onAppear { if !settled { settled = true } }
     }
 }
 
@@ -478,66 +674,90 @@ private struct SessionRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let session: TranscriptSessionSummary
     let languageCode: String
-    /// True while a search query is active, so the preview below (which
-    /// `TranscriptHistoryStore.search` fills with the matching line, not
-    /// always the conversation's first line) reads as a match rather than
-    /// a plain opening line.
-    var isSearchResult: Bool = false
+    let showsDate: Bool
+    let isSearchResult: Bool
 
-    // A long conversation's duration reads as a phrase ("3 שעות ו-27
-    // דקות" — "3 hours and 27 minutes"), not just a number, so at the
-    // largest accessibility text size it can wrap; a plain HStack then let
-    // it interleave with the time on the opposite side instead of sitting
-    // below it.
-    private var timeLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout())
+    private var preview: some View {
+        let isTitle = session.title == session.preview
+        let rtl = CaptionLayout.readsRightToLeft(session.preview, languageCode: languageCode)
+        return Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
+            .font(isTitle ? .headline : .body)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize || isSearchResult || isTitle ? nil : 2)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, isSearchResult ? 8 : 0)
+            .padding(.vertical, isSearchResult ? 5 : 0)
+            .background {
+                if isSearchResult {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(rgb: CaptionColors.highlightField(onDark: colorScheme == .dark)))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+    }
+
+    @ViewBuilder private var timing: some View {
+        let started = Date(timeIntervalSince1970: session.startedAt)
+        Text(started.formatted(inAppLanguage: showsDate ? .abbreviated : .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
+            .fontWeight(.semibold)
+            .foregroundStyle(.primary)
+        if let duration = session.durationSeconds {
+            Text(ConversationStats.minutesText(duration))
+        }
+    }
+
+    @ViewBuilder private var counts: some View {
+        Text(ConversationStats.linesText(session.segmentCount))
+        if session.starredCount > 0 {
+            Label("\(session.starredCount)", systemImage: "star.fill")
+                .foregroundStyle(.readable(.yellow))
+                .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
+        }
+    }
+
+    private func metadataPair<Content: View>(_ fields: Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) { fields }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) { fields }
+        }
+    }
+
+    private var metadata: some View {
+        let clock = timing
+        let totals = counts
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                clock
+                totals
+            }
+            .fixedSize()
+            VStack(alignment: .leading, spacing: 4) {
+                metadataPair(clock)
+                metadataPair(totals)
+            }
+        }
+        .font(.subheadline)
+        .monospacedDigit()
+        .foregroundStyle(.readable(.secondary))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let title = session.title {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = session.title, title != session.preview {
                 Text(title)
                     .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            timeLayout {
-                Text(Date(timeIntervalSince1970: session.startedAt).formatted(inAppLanguage: .omitted, time: .shortened, utcOffsetSeconds: session.utcOffsetSeconds))
-                    .font(session.title == nil ? .subheadline.weight(.semibold) : .subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let duration = session.durationSeconds {
-                    Text(ConversationStats.minutesText(duration))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
+            if !session.preview.isEmpty { preview }
             if !session.speakerNames.isEmpty {
                 Label(session.speakerNames.prefix(3).joined(separator: ", ") + (session.speakerNames.count > 3 ? tr(" ועוד", " and more") : ""), systemImage: "person.2")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(.readable(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if isSearchResult {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text(CaptionSpeechText.preview(session.preview, languageCode: languageCode))
-                    .font(.body)
-                    .lineLimit(2)
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 10) {
-                Text(ConversationStats.linesText(session.segmentCount))
-                if session.starredCount > 0 {
-                    Label("\(session.starredCount)", systemImage: "star.fill")
-                        .foregroundStyle(Color.yellow.readable(on: colorScheme))
-                        .accessibilityLabel(ConversationStats.linesText(session.starredCount, adjective: (singular: "מסומנת", plural: "מסומנות"), englishAdjective: "starred"))
-                }
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            metadata
         }
+        .padding(.vertical, 6)
     }
 }

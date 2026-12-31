@@ -4,7 +4,9 @@
 
 **All 110 clips were run again after the patch, on 2026-12-11: [see below](#all-110-clips-again-2026-12-11).**
 
-**Today a finished line reads at least 15 s of encoder window with Turbo and the ivrit.ai file only**; Ozen Hebrew, Small and Base read the line's own length plus 5 s (a phone fast and cool enough reads the full 30 s window instead, see `FinalPassWindow`), in live captions and in turning a recording into text ([the second run](#second-run-after-the-patch), 2026-12-09). Live passes read the short window with every model. The tables just below are the first run, made before whisper.cpp was patched: they overstate what the minimum gains. In them, "no minimum" is how the app behaved when they were run. Pooled over the nine readable languages, words wrong, plain / no minimum / 15 s: Turbo 4.9 / 54.7 / 22.1, Small 13.9 / 30.2 / 21.0, Base 23.2 / 39.7 / 33.3.
+After [the second run](#second-run-after-the-patch) on 2026-12-09, **only Turbo and the ivrit.ai file kept a 15 s minimum for a finished line**. Ozen Hebrew, Small and Base used the line's own length plus 5 s. A fast, cool phone could use the full 30 s window instead (see `FinalPassWindow`). These settings applied to finished lines in live captions and in turning a recording into text. Live passes used the short window with every model.
+
+The tables just below are from the first run, before the whisper.cpp patch. They overstate what the minimum gains. In them, "no minimum" is how the app behaved when they were run. Pooled over the nine readable languages, words wrong, plain / no minimum / 15 s: Turbo 4.9 / 54.7 / 22.1, Small 13.9 / 30.2 / 21.0, Base 23.2 / 39.7 / 33.3.
 
 Three ways of reading the same clips:
 
@@ -14,7 +16,9 @@ Three ways of reading the same clips:
 
 ## Which model a person gets
 
-The three general models are offered in all eleven languages, with one rating for all of them (`PhoneModelCatalog`: Turbo 5, Small 3, Base 2). Turbo is the catalog's default. The onboarding speed test then picks the most accurate model that keeps up: by `PhoneModelEstimate`, Turbo needs about 330 GFLOPS, Small about 53, Base about 12. Its own comment puts a flagship chip near 250, so most tested phones land on Small or Base, and Turbo is for the fastest phones, phones whose speed was never measured and have the memory for it, and people who choose it. All three were measured.
+At the first run, the three general models had the same ranking in all eleven languages (`PhoneModelCatalog` ranked Turbo 5, Small 3 and Base 2). Turbo was the catalog's default. The onboarding speed test picked the most accurate model that kept up. `PhoneModelEstimate` put Turbo at about 330 GFLOPS, Small at 53 and Base at 12, with a flagship chip near 250. Most tested phones landed on Small or Base. All three models were measured.
+
+The [Android source](../android/core/src/main/kotlin/com/arbelonson/ozen/core/PhoneModelCatalog.kt) also considers which models can write the language, the phone's memory and [measured error rates](../android/core/src/main/kotlin/com/arbelonson/ozen/core/MeasuredAccuracy.kt) where available. For help choosing a model, see [The speech model](getting-started.md#the-speech-model).
 
 ## Result
 
@@ -318,7 +322,7 @@ These are emulator seconds on two cores. Read them as an ordering and a rough ra
 - Plain whisper.cpp uses beam search; the app decodes greedily.
 - The fair score for these languages only evens out writing: case, punctuation, digit scripts, decimal commas, thousands marks (also space-grouped in French, Russian and Ukrainian, and lakh-grouped in Hindi), Arabic vowel marks and alef forms, Russian "yo". It does not turn number words into digits; the separate numbers-normalised score does, for English and Hebrew only, numbers up to 999,999.
 - Chinese: Base and Small often write Traditional characters, which count as errors against the Simplified references. Of the Han characters heard, those outside the Simplified GB2312 set were 22% for Base and 15% for Small (plain), 5% to 22% in the app, and 0% to 12% for Turbo. Their Chinese numbers overstate misread words, and a variant that writes more text can pick up more of these.
-- Before the patch, Hebrew was run in the app with Small only: 74.1% of words wrong without the minimum, 57.3% with it ([the Hebrew report](android-wer-fleurs.md#d35-the-15-s-finished-line-for-every-model)). Base and Turbo have not been run on Hebrew; the ivrit.ai file has, after the patch.
+- Of the three general models, only Small was run on the Hebrew clips before the patch. It got 74.1% of words wrong without the minimum and 57.3% with it ([the Hebrew report](android-wer-fleurs.md#d35-the-15-s-finished-line-for-every-model-but-small)). Later Hebrew runs included [the ivrit.ai file](android-wer-fleurs.md#after-the-stale-window-fix-the-ivritai-file-keeps-the-minimum) and [Base](android-wer-fleurs.md#quiet-sentence-endings-2026-12-10). This study did not measure Turbo on Hebrew.
 - Recording-to-text was not run over any clips; JVM tests cover the window it asks for.
 
 ## Decision
@@ -342,7 +346,7 @@ Still open:
 
     bash scripts/model-release/fetch-test-speech.sh --other
 
-writes the 110 wav files, `refs.jsonl` (with a `language` per clip) and the licence notes in `manifest.json` to `/srv/nas/Agents/night-shift/ozen/test-speech/other`. Then, on a builder laptop, with a models folder of its own so Turbo is not left in `~/ozen-models`:
+writes the 110 wav files, `refs.jsonl` (with a `language` per clip) and the licence notes in `manifest.json` to `/srv/nas/Agents/night-shift/ozen/test-speech/other`. On a configured builder, use a free test emulator. The runner uninstalls Ozen and its tests from the emulator, removing their data. This command uses a separate models folder so Turbo stays out of `~/ozen-models`.
 
     c=com.arbelonson.ozen.whisper.WerBaselineDeviceTest
     OZEN_MODELS_DIR=$PWD/android/app/build/wer-models \

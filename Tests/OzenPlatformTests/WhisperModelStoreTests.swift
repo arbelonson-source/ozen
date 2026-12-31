@@ -54,6 +54,20 @@ struct WhisperModelStoreTests {
         #expect(!FileManager.default.fileExists(atPath: bad.path))
     }
 
+    @Test("a complete tokenizer from a different family does not mask an incomplete download")
+    func unrelatedFamily() throws {
+        let (store, base) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let small = try writeTokenizer("{}", repo: "whisper-small", in: base)
+        let config = small.deletingLastPathComponent().appendingPathComponent("tokenizer_config.json")
+        try Data("{}".utf8).write(to: config)
+        _ = try writeTokenizer("{}", repo: "whisper-base", in: base)
+        #expect(store.hasCachedTokenizer(for: "small_216MB"))
+        #expect(!store.hasCachedTokenizer(for: "base"))
+        #expect(!store.hasCachedTokenizer(for: "unknown"))
+        #expect(store.hasCachedTokenizer(for: "small"))
+    }
+
     @Test("the tokenizer sits where WhisperKit's hub layout looks for it, beside the models")
     func layout() throws {
         let (store, base) = try makeStore()

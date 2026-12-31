@@ -163,8 +163,9 @@ private final class HeardReleases: @unchecked Sendable {
     var all: [HeardRelease] { lock.withLock { list } }
 }
 
-private func text(_ utterance: Int, _ words: String, final: Bool) -> String {
-    #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9}"#
+private func text(_ utterance: Int, _ words: String, final: Bool, endSeconds: Double? = nil) -> String {
+    let end = endSeconds.map { #","end_s":\#($0)"# } ?? ""
+    return #"{"type":"text","utterance":\#(utterance),"text":"\#(words)","final":\#(final),"confidence":0.9\#(end)}"#
 }
 
 /// A server that answers is never waited out, so a long handshake limit
@@ -711,6 +712,10 @@ struct HomeServerEngineTests {
         while clock.time < .seconds(60) {
             guard await clock.step(until: { await socket.isClosed }, when: { await socket.pings == 1 }) else { break }
         }
+        // An engine that never gave the connection up waits on a clock
+        // nobody moves now: without the end of the audio, which closes the
+        // connection, the wait below held the whole run for good.
+        feed.finish()
         let error = await ended.value
         if error == nil { Issue.record("the connection was kept") }
         #expect((error as? EngineUnavailability)?.kind == .homeServerUnreachable)
@@ -741,7 +746,8 @@ struct HomeServerEngineTests {
         ] {
             #expect(try pairing(link) == whole, "\(link)")
         }
-        #expect(try pairing("ozen:pair?address=192.168.1.20&code=example-code-123")?.address == "192.168.1.20")
+        #expect(try pairing("ozen:pair?address=wss://desktop.tail.ts.net&code=example-code-123")?.address == "wss://desktop.tail.ts.net")
+        #expect(HomeServerPairing.isRefusedLink(try #require(URL(string: "ozen:pair?address=192.168.1.20&code=example-code-123"))))
         for link in [
             "ozen:pair?address=wss://192.168.1.20:8766&code=",
             "ozen:pair?address=ws://8.8.8.8:8765&code=example-code-123",
@@ -765,7 +771,8 @@ struct HomeServerEngineTests {
             #expect(HomeServerPairing(url: url) == nil, "\(link)")
             #expect(HomeServerPairing.isPairingLink(url), "\(link)")
         }
-        #expect(HomeServerPairing(url: try #require(URL(string: "ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123")))?.pin == nil)
+        let unpinned = try #require(URL(string: "ozen://pair?address=wss://desktop.tail.ts.net&code=example-code-123"))
+        #expect(try #require(HomeServerPairing(url: unpinned)).pin == nil)
     }
 
     @Test("the address field keeps what was typed when its row comes back, and otherwise shows the saved address")
@@ -831,6 +838,53 @@ struct HomeServerEngineTests {
         #expect(try await run(loud, replyEvery: 5) == nil)
         let garbage = try await run(loud, replyEvery: 5) { _ in "<html>502 Bad Gateway</html>" }
         #expect((garbage as? EngineUnavailability)?.kind == .homeServerUnreachable)
+    }
+
+    @Test("a fan turning up in a quiet room is not speech the computer failed to answer", .timeLimit(.minutes(1)))
+    func louderFanIsNotUnansweredSpeech() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = server.stream(languageCode: "he", audio: audio)
+        // Six quiet seconds, six in which the fan gets 12 dB louder, four at
+        // that level, in pieces the size some Bluetooth microphones give.
+        for index in 0..<160 {
+            let level = 0.0008 * pow(10, Double(min(max(index - 60, 0), 60)) * 0.2 / 20)
+            feed.yield([Float](repeating: Float(level), count: 1600))
+        }
+        feed.finish()
+        for try await _ in tokens {}
+        #expect(await socket.sentBytes == 160 * 3200)
+    }
+
+    @Test("only voiced blocks on the wire count toward the stall limit", .timeLimit(.minutes(1)))
+    func unansweredSpeechOnTheWire() async {
+        func send(_ sample: (Int) -> Float) async -> (Error?, Int) {
+            let socket = ScriptedSocket(helloReply: ready)
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), handshakeSeconds: answeredSeconds, stallSeconds: 2)
+            let (audio, feed) = AsyncStream<[Float]>.makeStream()
+            let tokens = server.stream(languageCode: "he", audio: audio)
+            for index in 0..<45 {
+                feed.yield((0..<1600).map { sample(index * 1600 + $0) })
+            }
+            feed.finish()
+            do {
+                for try await _ in tokens {}
+                return (nil, await socket.sentBytes)
+            } catch {
+                return (error, await socket.sentBytes)
+            }
+        }
+
+        let burst = await send { $0 < 688 ? 0.3 : 0 }
+        #expect(burst.0 == nil)
+        #expect(burst.1 == 45 * 3200)
+        let quiet = await send { $0.isMultiple(of: 2) ? 33.0 / 32768 : -33.0 / 32768 }
+        #expect(quiet.0 == nil)
+        #expect(quiet.1 == 45 * 3200)
+        let stuck = await send { ($0 / 688).isMultiple(of: 2) ? 0.3 : 0 }
+        #expect((stuck.0 as? EngineUnavailability)?.kind == .homeServerUnreachable)
+        #expect(stuck.1 == 40 * 3200)
     }
 
     @Test("a computer that says why it closed after ready is told apart from one that cannot be reached, and is still retried")
@@ -987,6 +1041,30 @@ struct HomeServerEngineTests {
         #expect(await engine(ScriptedSocket(helloReply: ready), address: "http://x").checkAvailability(languageCode: "he").unavailability?.kind == .homeServerUnreachable)
     }
 
+    @Test("a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning", .timeLimit(.minutes(1)))
+    func slowComputerFramesAreIgnored() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine(socket).stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "shalom", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":24}"#)
+        await socket.deliver(#"{"type":"skipped","seconds":95,"end_s":102.0}"#)
+        await socket.deliver(text(0, "shalom", final: true))
+        await socket.deliver(text(1, "ma nishma", final: false))
+        await socket.deliver(#"{"type":"behind","seconds":0}"#)
+        await socket.deliver(text(1, "ma nishma savta", final: true))
+        var tokens: [TranscriptToken] = []
+        while tokens.count < 4, let token = try await iterator.next() { tokens.append(token) }
+        #expect(tokens.map(\.text) == ["shalom", "shalom", "ma nishma", "ma nishma savta"])
+        #expect(tokens.map(\.isFinal) == [false, true, false, true])
+        #expect(tokens.allSatisfy { !$0.isCutOff })
+        #expect(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
+        #expect(tokens[1].utteranceID != tokens[2].utteranceID)
+        feed.finish()
+        await socket.close()
+    }
+
     @Test("replies become tokens: one id per line, a new id for the next, an empty final keeps the words, the end closes cleanly", .timeLimit(.minutes(1)))
     func streams() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(1, "", final: true)])
@@ -1018,6 +1096,67 @@ struct HomeServerEngineTests {
         #expect(await socket.sentTexts.first?.contains(#""purpose":"captions""#) == true)
     }
 
+    @Test("the home computer keeps a preview without counting a lost line", .timeLimit(.minutes(1)))
+    func countedPreview() async throws {
+        let dropped = DroppedLines()
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [text(0, "תודה שצפיתם", final: true)])
+        let engine = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: Connector(socket: socket), droppedLines: dropped)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = engine.stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(text(0, "שלום", final: false))
+        #expect(try await iterator.next()?.text == "שלום")
+        feed.finish()
+        let kept = try #require(try await iterator.next())
+        #expect(kept.isFinal && kept.text == "שלום")
+        #expect(try await iterator.next() == nil)
+        #expect(dropped.summary == DroppedLines().summary)
+    }
+
+    @Test("Delayed home captions follow final audio boundaries even across empty and filtered lines", .timeLimit(.minutes(1)))
+    func delayedSpeechBounds() async throws {
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [
+            text(0, "See you tomorrow", final: false, endSeconds: 3.5),
+            text(0, "", final: true, endSeconds: 3.3),
+            text(1, "", final: true, endSeconds: 4),
+            text(2, "תודה שצפיתם", final: true, endSeconds: 5.125),
+            text(2, "Too late", final: true, endSeconds: 6),
+            text(3, "Please call me", final: false, endSeconds: 7.5),
+        ])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "he", audio: audio)
+        feed.yield(Array(repeating: 0.1, count: 119_992))
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        #expect(heard.map(\.text) == ["See you tomorrow", "See you tomorrow", "Please call me", CaptionStabilizer.markingCutOff("Please call me")])
+        #expect(heard.map(\.speechStartSample) == [0, 0, 82_000, 82_000])
+        #expect(heard.map(\.speechEndSample) == [56_000, 52_800, 119_992, 119_992])
+    }
+
+    @Test("An unknown, backwards or future final loses timing until the next valid boundary", .timeLimit(.minutes(1)))
+    func unreliableSpeechBounds() async throws {
+        let ends: [Double?] = [2, 1, 1.5, 3, 4, nil, 5, 6, 8.001, 7, 8]
+        let frames = ends.enumerated().map { text($0.offset, "Please call me", final: true, endSeconds: $0.element) }
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: frames)
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "he", audio: audio)
+        feed.yield(Array(repeating: 0.1, count: 128_000))
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        #expect(heard.map(\.speechStartSample) == [0, nil, nil, nil, 48_000, nil, nil, 80_000, nil, nil, 112_000])
+        #expect(heard.map(\.speechEndSample) == [32_000, nil, nil, nil, 64_000, nil, nil, 96_000, nil, nil, 128_000])
+    }
+
+    @Test("Invalid optional home timing never discards the words")
+    func invalidEndSeconds() {
+        for value in ["null", "true", #""1.2""#, "0", "-1", "1e30", "1e308"] {
+            let frame = #"{"type":"text","utterance":0,"text":"Hello","final":true,"end_s":\#(value)}"#
+            #expect(HomeServerMessage(json: frame) == .text(utterance: 0, text: "Hello", isFinal: true, confidence: nil, segments: nil))
+        }
+    }
+
     @Test("after a long conversation, a late frame for a line just finished still isn't shown again", .timeLimit(.minutes(1)))
     func lateFrameAfterManyLines() async throws {
         let socket = ScriptedSocket(helloReply: ready)
@@ -1043,18 +1182,19 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, let end)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
         #expect(unscored == nil)
         #expect(none == nil)
+        #expect(end == nil)
     }
 
     @Test("the first frame says hello as the server reads it: version, token, language, the names list, why the phone came and which phone, the beam only when picked")
@@ -1082,7 +1222,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
@@ -1108,6 +1248,21 @@ struct HomeServerEngineTests {
         await socket.deliver(text(4, "תודה", final: true))
         feed.finish()
         #expect(try await iterator.next()?.text == "תודה")
+        #expect(try await iterator.next() == nil)
+    }
+
+    @Test("two listed words called in the list's order are a line from the home computer too, unless the model was unsure", .timeLimit(.minutes(1)))
+    func listedWordsCalled() async throws {
+        let socket = ScriptedSocket(helloReply: ready)
+        let server = engine(socket)
+        await server.setVocabulary(["דנה", "הצילו"])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        var iterator = server.stream(languageCode: "he", audio: audio).makeAsyncIterator()
+        await socket.until { !$0.sentTexts.isEmpty }
+        await socket.deliver(#"{"type":"text","utterance":0,"text":"דנה, הצילו.","final":true,"segments":[{"text":"דנה, הצילו.","no_speech":0.0,"logprob":-1.1,"compression":1.0}]}"#)
+        await socket.deliver(#"{"type":"text","utterance":1,"text":"דנה, הצילו!","final":true,"segments":[{"text":"דנה, הצילו!","no_speech":0.0,"logprob":-0.2,"compression":1.0}]}"#)
+        #expect(try await iterator.next()?.text == "דנה, הצילו!")
+        feed.finish()
         #expect(try await iterator.next() == nil)
     }
 

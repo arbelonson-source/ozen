@@ -21,13 +21,49 @@ import Foundation
 /// chunk. `onChunk` hears of every chunk the moment it arrives, glitches
 /// already turned to silence, before any consumer has touched it.
 public struct AudioFanOut: Sendable {
-    public let outputs: [AsyncStream<[Float]>]
+    private final class Buffers: Sendable {
+        let streams: [AsyncStream<[Float]>]
+        let sinks: [AsyncStream<[Float]>.Continuation]
+        let handedOut = ArrivalCounter()
+        let engineSamples = ArrivalCounter()
+
+        init(count: Int, limit: Int) {
+            let pairs = (0..<max(count, 1)).map { _ in
+                AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(max(limit, 1)))
+            }
+            streams = pairs.map { $0.stream }
+            sinks = pairs.map { $0.continuation }
+        }
+
+        func finish() {
+            for sink in sinks { sink.finish() }
+        }
+    }
+
+    private final class Delivery: @unchecked Sendable {
+        let lock = NSLock()
+        let count: Int
+        let limit: Int
+        var buffers: Buffers
+        var samples = 0
+        var finished = false
+
+        init(count: Int, limit: Int) {
+            self.count = count
+            self.limit = limit
+            buffers = Buffers(count: count, limit: limit)
+        }
+    }
+
+    private let delivery: Delivery
     private let pump: Task<Void, Never>
-    private let handedOut = ArrivalCounter()
+    private var current: Buffers { delivery.lock.withLock { delivery.buffers } }
+    public var outputs: [AsyncStream<[Float]>] { current.streams }
+    var engineSamples: ArrivalCounter { current.engineSamples }
 
     /// Chunks handed to the outputs so far, counted before any consumer can
     /// read them: one that counts its own reads knows what still waits.
-    var delivered: Int { handedOut.value }
+    var delivered: Int { current.handedOut.value }
 
     /// Chunks each output holds for a consumer that isn't reading: two
     /// minutes or more of audio at the chunk sizes microphones deliver,
@@ -41,32 +77,47 @@ public struct AudioFanOut: Sendable {
         onGlitch: @escaping @Sendable () -> Void = {},
         onChunk: @escaping @Sendable ([Float]) -> Void = { _ in }
     ) {
-        var streams: [AsyncStream<[Float]>] = []
-        var continuations: [AsyncStream<[Float]>.Continuation] = []
-        for _ in 0..<max(count, 1) {
-            let (stream, continuation) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(max(bufferLimit, 1)))
-            streams.append(stream)
-            continuations.append(continuation)
-        }
-        outputs = streams
-
-        let sinks = continuations
-        pump = Task { [handedOut] in
-            for await chunk in source {
+        delivery = Delivery(count: count, limit: bufferLimit)
+        pump = Task { [delivery] in
+            for await incoming in source {
                 if Task.isCancelled { break }
-                let glitched = !chunk.allSatisfy(\.isFinite)
-                let chunk = glitched ? Self.withoutGlitches(chunk) : chunk
+                // Claim one side of Clear for the entire chunk. Callbacks
+                // and consumers never run under the lock.
+                let buffers = delivery.lock.withLock {
+                    delivery.samples += incoming.count
+                    return delivery.buffers
+                }
+                let glitched = !incoming.allSatisfy(\.isFinite)
+                let chunk = glitched ? Self.withoutGlitches(incoming) : incoming
                 if glitched { onGlitch() }
                 onChunk(chunk)
-                handedOut.increment()
-                for sink in sinks {
-                    sink.yield(chunk)
+                buffers.engineSamples.increment(by: chunk.count)
+                buffers.handedOut.increment()
+                if case .dropped(let lost) = buffers.sinks[0].yield(chunk) {
+                    buffers.engineSamples.increment(by: -lost.count)
                 }
+                for sink in buffers.sinks.dropFirst() { sink.yield(chunk) }
             }
-            for sink in sinks {
-                sink.finish()
+            let last = delivery.lock.withLock {
+                delivery.finished = true
+                return delivery.buffers
             }
+            last.finish()
         }
+    }
+
+    /// Only before attaching consumers. Returns the microphone position
+    /// since this fan started, including chunks lost to buffer overflow.
+    func discardBeforeListening() -> Int {
+        let fresh = Buffers(count: delivery.count, limit: delivery.limit)
+        let (old, position, finished) = delivery.lock.withLock {
+            let old = delivery.buffers
+            delivery.buffers = fresh
+            return (old, delivery.samples, delivery.finished)
+        }
+        old.finish()
+        if finished { fresh.finish() }
+        return position
     }
 
     static func withoutGlitches(_ chunk: [Float]) -> [Float] {

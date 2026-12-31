@@ -50,6 +50,22 @@ class FlowAudioFanOutTest {
     }
 
     @Test
+    fun `every output keeps what each chunk was recorded from, a glitched chunk too`() = runTest {
+        val source = Channel<CapturedChunk>(Channel.UNLIMITED)
+        val fan = FlowAudioFanOut(source.receiveAsFlow(), backgroundScope, count = 2)
+
+        source.trySend(CapturedChunk(floatArrayOf(1f), playback = true))
+        source.trySend(CapturedChunk(floatArrayOf(Float.NaN), playback = true))
+        source.trySend(CapturedChunk(floatArrayOf(3f), playback = false))
+        source.close()
+
+        for (output in fan.taggedOutputs) {
+            val received = output.toList().map { it.samples.toList() to it.playback }
+            assertEquals(listOf(listOf(1f) to true, listOf(0f) to true, listOf(3f) to false), received)
+        }
+    }
+
+    @Test
     fun `a slow consumer does not lose chunks while the fast one races ahead`() = runTest {
         val source = Channel<FloatArray>(Channel.UNLIMITED)
         val fan = FlowAudioFanOut(backgroundScope, source.receiveAsFlow(), count = 2)
@@ -85,6 +101,27 @@ class FlowAudioFanOutTest {
 
         val abandoned = fan.outputs[1].toList().map { it[0] }
         assertEquals((15 until 25).map { it.toFloat() }, abandoned)
+    }
+
+    @Test
+    fun clearBeforeListeningDrainsEveryOutputAfterUnequalChunksOverflow() = runTest {
+        val source = Channel<FloatArray>(Channel.UNLIMITED)
+        val fan = FlowAudioFanOut(backgroundScope, source.receiveAsFlow(), count = 3, bufferLimit = 2)
+        source.trySend(floatArrayOf(1f))
+        source.trySend(floatArrayOf(2f, 2f))
+        source.trySend(floatArrayOf(3f, 3f, 3f))
+        testScheduler.runCurrent()
+        assertEquals(5L, fan.engineSamples)
+
+        fan.discardBeforeListening()
+        assertEquals(0L, fan.engineSamples)
+        val fresh = floatArrayOf(4f, 5f, 6f, 7f)
+        source.trySend(fresh)
+        source.close()
+        for (output in fan.outputs) {
+            assertEquals(fresh.toList(), output.toList().single().toList())
+        }
+        assertEquals(4L, fan.engineSamples)
     }
 
     @Test

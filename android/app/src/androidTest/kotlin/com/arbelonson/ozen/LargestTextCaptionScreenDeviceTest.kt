@@ -1,20 +1,29 @@
 package com.arbelonson.ozen
 
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.BatteryWarning
+import com.arbelonson.ozen.core.DisplayPreferences
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEventCatalog
@@ -23,6 +32,7 @@ import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.tr
 import java.util.UUID
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -80,21 +90,25 @@ class LargestTextCaptionScreenDeviceTest {
     private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
 
-    private fun atTheLargestText(size: String, sideways: Boolean = false, language: AppLanguage = AppLanguage.English) {
+    private fun atTheLargestText(size: String, sideways: Boolean = false, language: AppLanguage = AppLanguage.English) =
+        resizeWindow(size, sideways, language, 2f)
+
+    private fun resizeWindow(size: String, sideways: Boolean, language: AppLanguage, fontScale: Float) {
         app.settings.change { it.appLanguage = language }
-        shell("settings put system font_scale 2.0")
+        shell("settings put system font_scale $fontScale")
         shell("wm size $size")
         shell("wm density 360")
         shell("settings put system accelerometer_rotation 0")
-        shell("settings put system user_rotation ${if (sideways) 1 else 0}")
+        if (!sideways) shell("settings put system user_rotation 0")
         compose.activityRule.scenario.recreate()
+        if (sideways) compose.turnTheScreen(sideways = true)
         val (width, height) = size.split("x").map { it.toInt() }
         val expected = if (sideways) height to width else width to height
         compose.waitUntil(15_000) {
             runCatching {
                 val configuration = compose.activity.resources.configuration
                 val window = compose.activity.windowManager.currentWindowMetrics.bounds
-                configuration.fontScale == 2f && configuration.densityDpi == 360 && window.width() == expected.first && window.height() == expected.second
+                configuration.fontScale == fontScale && configuration.densityDpi == 360 && window.width() == expected.first && window.height() == expected.second
             }.getOrDefault(false)
         }
         compose.waitForIdle()
@@ -106,14 +120,14 @@ class LargestTextCaptionScreenDeviceTest {
         "Yes",
     )
 
-    private fun showCaptions() {
+    private fun showCaptions(interrupted: Boolean = false) {
         val start = System.currentTimeMillis() / 1_000.0 - 60
         val lines = said.mapIndexed { index, text ->
             TranscriptSegment(UUID.randomUUID(), text, isCommitted = true, startTimestamp = start + index * 8, lastUpdateTimestamp = start + index * 8 + 6)
         }
         compose.runOnUiThread {
             CaptionState.clear()
-            CaptionState.show(PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = false, scheduledRetry = null, segments = lines, listeningStartedAt = start, languageCode = "en")
+            CaptionState.show(PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = interrupted, scheduledRetry = null, segments = lines, listeningStartedAt = start, languageCode = "en")
         }
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
@@ -142,10 +156,136 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun continueAfterACallIsVisibleWithoutScrollingAtDoubleTextSize() {
+        atTheLargestText("720x1080", language = AppLanguage.Hebrew)
+        showCaptions(interrupted = true)
+        val button = compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()
+        assertTrue("Continue clipped after a call: ${button.size}, shown ${button.boundsInRoot}", wholly(button))
+    }
+
+    @Test
     fun inHalfASplitScreenAtTheLargestTextACaptionLineStillShowsBesideTheButtons() {
         atTheLargestText("720x640")
         showCaptions()
         assertTheNewestLineShowsAndEveryButtonCanBeReached("half a split screen")
+    }
+
+    // A taller status bar can take the same room from a 640 px window.
+    @Test
+    fun theNewestLineStillFitsWhenSystemBarsTakeMoreOfTheShortWindow() {
+        atTheLargestText("720x528")
+        showCaptions()
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("short window with system bars")
+    }
+
+    @Test
+    fun atMaximumPinchTheNewestLineAndThePauseButtonFitInAShortWindow() {
+        app.settings.change { it.display = it.display.copy(fontSize = 30.0) }
+        resizeWindow("720x520", sideways = false, language = AppLanguage.English, fontScale = 1f)
+        showCaptions()
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            pinch(center - Offset(30f, 0f), center - Offset(240f, 0f), center + Offset(30f, 0f), center + Offset(240f, 0f), 400)
+        }
+        compose.waitUntil(5_000) { app.settings.current.value.display.fontSize == DisplayPreferences.maximumFontSize }
+        compose.waitForIdle()
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("maximum pinch in a short window")
+    }
+
+    private val speaker = "Community centre reception and booking desk"
+
+    private fun showTalk(lines: List<TranscriptSegment>) {
+        compose.runOnUiThread {
+            CaptionState.show(
+                PipelinePhase.Listening, engine = TranscriptionEngineKind.WhisperKit, interruptedBySystem = false,
+                scheduledRetry = null, segments = lines, listeningStartedAt = lines.first().startTimestamp,
+                languageCode = "en", speakerName = { if (it.speakerClusterID == 1) speaker else null },
+            )
+        }
+        compose.waitForIdle()
+    }
+
+    private fun talkBeforeVoiceMatch(): List<TranscriptSegment> {
+        app.settings.change { it.display = it.display.copy(fontSize = 30.0, showSpeakerNames = true) }
+        atTheLargestText("720x1600")
+        val start = System.currentTimeMillis() / 1_000.0 - 48
+        val lines = ('A'..'X').mapIndexed { index, letter ->
+            val at = start + index * 2
+            TranscriptSegment(UUID.randomUUID(), "Line $letter", isCommitted = true, startTimestamp = at, lastUpdateTimestamp = at)
+        }
+        compose.runOnUiThread { CaptionState.clear() }
+        showTalk(lines)
+        assertAtBottom(lines.last())
+        return lines
+    }
+
+    private fun assertAtBottom(last: TranscriptSegment) {
+        val list = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode()
+        val words = compose.onNode(hasText(last.text), useUnmergedTree = true).fetchSemanticsNode()
+        // The resized window can lay out again between node lookups. Measure both in one frame.
+        compose.runOnIdle {
+            val viewport = list.boundsInRoot
+            assertTrue("newest words clipped: ${words.boundsInRoot} in $viewport", wholly(words))
+            assertEquals(viewport.bottom, words.positionInRoot.y + words.size.height, 1f)
+        }
+    }
+
+    @Test
+    fun aLateNameOnThePreviousLineKeepsTheNewestWordsAtTheBottom() {
+        val lines = talkBeforeVoiceMatch()
+        val previous = lines.lastIndex - 1
+        compose.onNode(hasText(lines[previous].text)).assertIsDisplayed()
+        val latestHeight = compose.onNode(hasText(lines.last().text)).fetchSemanticsNode().size.height
+        showTalk(lines.toMutableList().apply { this[previous] = lines[previous].copy(speakerClusterID = 1) })
+        val label = compose.onNode(hasText(speaker), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("the label must displace a whole line", label.size.height > latestHeight)
+        assertAtBottom(lines.last())
+        compose.onNode(hasText(jumpToLatestTitle(0))).assertDoesNotExist()
+    }
+
+    @Test
+    fun aLateNameWhileRereadingKeepsTheReadingPositionUntilJumpingBack() {
+        val lines = talkBeforeVoiceMatch()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.waitForIdle()
+        val anchor = compose.onNode(hasText(lines[2].text))
+        val top = anchor.fetchSemanticsNode().positionInRoot.y
+        val jump = compose.onNode(hasText(jumpToLatestTitle(0)))
+        jump.assertIsDisplayed()
+        showTalk(lines.toMutableList().apply { this[3] = lines[3].copy(speakerClusterID = 1) })
+        compose.onNode(hasText(speaker), useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(top, anchor.fetchSemanticsNode().positionInRoot.y, 1f)
+        compose.onNode(hasText(lines.last().text)).assertIsNotDisplayed()
+        jump.assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertAtBottom(lines.last())
+        jump.assertDoesNotExist()
+    }
+
+    @Test
+    fun returningToTheBottomByAccessibilityFollowsAWrappingPartial() {
+        val lines = talkBeforeVoiceMatch()
+        val at = lines.last().lastUpdateTimestamp + 1.0
+        val partial = TranscriptSegment(UUID.randomUUID(), "Meet", isCommitted = false, startTimestamp = at, lastUpdateTimestamp = at)
+        showTalk(lines + partial)
+        assertAtBottom(partial)
+        val height = compose.onNode(hasText(partial.text)).fetchSemanticsNode().size.height
+
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(2)
+        compose.waitForIdle()
+        val jump = compose.onNode(hasText(jumpToLatestTitle(0)))
+        jump.assertIsDisplayed()
+        compose.onNode(hasText(partial.text)).assertIsNotDisplayed()
+        list.performScrollToIndex(lines.size)
+        compose.waitForIdle()
+        assertAtBottom(partial)
+
+        val wrapped = partial.copy(text = "Meet at the park gate", lastUpdateTimestamp = at + 0.5)
+        showTalk(lines + wrapped)
+        val words = compose.onNode(hasText(wrapped.text)).fetchSemanticsNode()
+        assertTrue("the partial must wrap", words.size.height > height)
+        assertAtBottom(wrapped)
+        jump.assertDoesNotExist()
     }
 
     private fun wordsBrokenIn(node: SemanticsNode): List<String> {
@@ -167,6 +307,50 @@ class LargestTextCaptionScreenDeviceTest {
         }
         assertTrue("$language: no text layout to measure for $unmeasured", unmeasured.isEmpty())
         assertTrue("$language: words broken in two at the largest text: $broken", broken.isEmpty())
+    }
+
+    @Test
+    fun aCriticalAlarmLeavesPauseAndTheNewestCaptionVisibleInAShortWindow() =
+        checkShortAlarm(AppLanguage.English)
+
+    @Test
+    fun aHebrewCriticalAlarmFitsWithPauseAndTheNewestCaptionInAShortWindow() =
+        checkShortAlarm(AppLanguage.Hebrew)
+
+    private fun checkShortAlarm(language: AppLanguage) {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        resizeWindow("720x640", sideways = false, language = language, fontScale = 1f)
+        showCaptions()
+        val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = alarm, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val pause = compose.onNode(hasTestTag(STATUS_BUTTON) and hasText(tr("השהיית כתוביות", "Pause captions")))
+        if (!wholly(pause.fetchSemanticsNode())) pause.performScrollTo()
+        val button = pause.fetchSemanticsNode()
+        val newest = compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()
+        val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Alarm name clipped: size ${title.size}, shown ${title.boundsInRoot}", wholly(title))
+        assertTrue("Pause clipped during alarm: size ${button.size}, shown ${button.boundsInRoot}", wholly(button))
+        assertTrue("Newest caption clipped during alarm: size ${newest.size}, shown ${newest.boundsInRoot}", wholly(newest))
+    }
+
+    @Test
+    fun aCriticalAlarmLeavesTheNewestCaptionVisibleAtTheLargestText() {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        atTheLargestText("720x1280")
+        showCaptions()
+        val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.sound(SoundAlert(event = alarm, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("alarm name cut off: size ${title.size}, shown ${title.boundsInRoot}", wholly(title))
+        assertTheNewestLineShowsAndEveryButtonCanBeReached("during a carbon monoxide alert")
     }
 
     @Test

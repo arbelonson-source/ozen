@@ -77,7 +77,7 @@ final class LiveRecordingHost: RecordingTranscribeHost {
     }
 
     func stopCaptions() async {
-        await viewModel.perform(.stopCaptions)
+        await viewModel.stopCaptions(byHand: false)
     }
 
     func beginRecordingTranscription() {

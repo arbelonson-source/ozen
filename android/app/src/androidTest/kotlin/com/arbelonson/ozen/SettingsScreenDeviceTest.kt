@@ -83,9 +83,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -125,6 +122,7 @@ import com.arbelonson.ozen.core.SoundObservation
 import com.arbelonson.ozen.core.RecordingImport
 import com.arbelonson.ozen.core.SavedSpeaker
 import com.arbelonson.ozen.core.SpeakerProfile
+import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.ui.test.assertIsEnabled
 import java.io.File
 import java.io.IOException
@@ -164,6 +162,7 @@ class SettingsScreenDeviceTest {
     private lateinit var engineBefore: TranscriptionEngineKind
     private lateinit var serviceBefore: CloudProvider
     private lateinit var addressBefore: String
+    private var pinBefore: String? = null
     private var acknowledgedBefore: Set<CloudProvider> = emptySet()
     private var codeBefore: String? = null
     private var beamBefore = 0
@@ -208,6 +207,7 @@ class SettingsScreenDeviceTest {
         engineBefore = app.settings.current.value.engine
         serviceBefore = app.settings.current.value.cloudProvider
         addressBefore = app.settings.current.value.homeServerAddress
+        pinBefore = app.settings.current.value.homeServerCertificatePin
         acknowledgedBefore = app.settings.current.value.cloudSoundAcknowledged
         codeBefore = app.homeServerCode.read()
         beamBefore = app.settings.current.value.homeServerBeam
@@ -226,6 +226,7 @@ class SettingsScreenDeviceTest {
         app.homeServerCode.remove()
         app.settings.change {
             it.homeServerAddress = ""
+            it.homeServerCertificatePin = null
             it.cloudSoundAcknowledged = emptySet()
         }
     }
@@ -242,6 +243,7 @@ class SettingsScreenDeviceTest {
             it.engine = engineBefore
             it.cloudProvider = serviceBefore
             it.homeServerAddress = addressBefore
+            it.homeServerCertificatePin = pinBefore
             it.cloudSoundAcknowledged = acknowledgedBefore
             it.homeServerBeam = beamBefore
             it.cloudModel = modelBefore
@@ -870,6 +872,26 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun pastingOnlyDirectionMarksDoesNotAskForConsentOnDoneOrClose() {
+        val service = CloudProvider.Deepgram
+        app.settings.change { it.cloudSoundAcknowledged = emptySet() }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Cloud transcription").performScrollTo().performClick()
+        compose.onNodeWithText(service.displayName).performScrollTo().performClick()
+        val field = compose.onNodeWithText("Paste your " + service.displayName + " key here")
+        field.performScrollTo().performTextInput("\u2067 \u200F\u2069")
+        compose.onNodeWithText("Save key").assertDoesNotExist()
+        field.performImeAction()
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("Close").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Send the audio to " + service.displayName + "?").assertDoesNotExist()
+        compose.onNodeWithText("The key wasn’t saved. Try again.").assertDoesNotExist()
+        assertTrue(app.settings.current.value.cloudSoundAcknowledged.isEmpty())
+        assertFalse(app.cloudKeys.hasKey(service))
+    }
+
+    @Test
     fun aKeyTypedForAServiceNeverAgreedToIsNotSavedWhenSettingsCloseAndNothingIsSent() {
         app.settings.change { it.cloudSoundAcknowledged = emptySet() }
         compose.onNodeWithText("Settings").performClick()
@@ -985,12 +1007,13 @@ class SettingsScreenDeviceTest {
     fun aComputerPairedFromItsLinkWhileSettingsAreOpenShowsItsCodeAsSaved() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.onNodeWithText("The pairing code from the computer").performScrollTo()
+        compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://192.168.1.21:8765")
+        compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput(UUID.randomUUID().toString())
         compose.onNodeWithText("Pairing code saved on the phone").assertDoesNotExist()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
-        assertEquals("example-code-123", app.homeServerCode.read())
+        assertTrue(app.homeServerCode.read() == "example-code-123")
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.waitUntil(5_000) { compose.onAllNodesWithText(worked).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
@@ -998,6 +1021,10 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Pairing code saved on the phone").performScrollTo()
         compose.onNodeWithText("Delete code").performScrollTo()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
+        assertTrue("Closing Settings replaced the scanned code", app.homeServerCode.read() == "example-code-123")
     }
 
     @Test
@@ -1005,26 +1032,39 @@ class SettingsScreenDeviceTest {
         val worked = "Connected with the code you scanned. Captions come from the computer at home."
         compose.runOnUiThread {
             app.pairing.paired.value = true
-            app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123")
+            app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
         }
         compose.onNodeWithText("Connect to the home computer?").assertExists()
         compose.onNodeWithText(worked).assertDoesNotExist()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithText("Connect to the home computer?").assertDoesNotExist()
-        compose.onNodeWithText(worked).assertExists()
+        // The new link closed the last pairing's message: "Connected" right after Cancel would read as if Cancel had connected.
+        compose.onNodeWithText(worked, substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aLinkToAComputerWithoutAnEncryptedPinnedAddressIsTurnedDownAndSaysWhy() {
+        val before = app.settings.current.value.homeServerAddress
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.onNodeWithText("Ozen didn’t use this link").assertExists()
+        compose.onNodeWithText("Connect to the home computer?").assertDoesNotExist()
+        compose.onNodeWithText("The home computer link didn’t come through").assertDoesNotExist()
+        compose.onNode(hasText("Close") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Ozen didn’t use this link").assertDoesNotExist()
+        assertEquals(before, app.settings.current.value.homeServerAddress)
     }
 
     @Test
     fun turningThePhoneRightAfterConnectingFromAPairingLinkStillSavesTheCodeAndShowsIt() {
         compose.onNodeWithText("Settings").performClick()
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
-        compose.runOnUiThread { app.pairing.open("ozen://pair?address=ws://192.168.1.20:8765&code=example-code-123") }
+        compose.runOnUiThread { app.pairing.open("ozen://pair?address=wss://192.168.1.20:8766&code=example-code-123&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk") }
         compose.onNodeWithText("Connect").performClick()
         compose.activityRule.scenario.recreate()
         compose.waitUntil(5_000) { app.homeServerCode.read() == "example-code-123" }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Connect").assertDoesNotExist()
-        assertEquals("ws://192.168.1.20:8765", app.settings.current.value.homeServerAddress)
+        assertEquals("wss://192.168.1.20:8766", app.settings.current.value.homeServerAddress)
     }
 
     @Test
@@ -1113,11 +1153,14 @@ class SettingsScreenDeviceTest {
         compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Computer address").performScrollTo().performTextInput("ws://10.0.2.2:9")
         keyboardAway()
-        assertReadableOnWhite("Pairing code saved on the phone")
+        assertReadableOnCard("Pairing code saved on the phone")
         compose.onNodeWithText("Test connection").performScrollTo().performClick()
         waitForNoAnswerFromTheComputer()
-        assertReadableOnWhite("No answer from the computer")
+        assertReadableOnCard("No answer from the computer")
     }
+
+    private fun vocabularyField() =
+        compose.onNode(hasSetTextAction() and hasText("Name or word") and hasImeAction(ImeAction.Done))
 
     @Test
     fun namesAndWordsAreAddedFirstListedOnceAndDeletedInSettings() {
@@ -1127,7 +1170,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Names and special words") and hasText("Empty")).assertExists()
         compose.onNodeWithText("Names and special words").performClick()
         compose.onNodeWithText("No names yet").assertExists()
-        val field = compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done))
+        val field = vocabularyField()
         field.performTextInput("Shira")
         compose.onNodeWithText("Add").performClick()
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary == listOf("Shira") }
@@ -1150,8 +1193,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Names and special words").performScrollTo()
         compose.onNode(hasText("Names and special words") and hasText("1")).assertExists()
 
-        compose.onNodeWithText("Names and special words").performClick()
-        val word = compose.onNode(hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).fetchSemanticsNode()
+        // The keyboard may still be sliding in, and a touch aimed at the row then lands beside it.
+        compose.onNodeWithText("Names and special words").performSemanticsAction(SemanticsActions.OnClick)
+        val drLevi = hasText("Dr. Levi") and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose.waitUntil(5_000) { compose.onAllNodes(drLevi).fetchSemanticsNodes().isNotEmpty() }
+        val word = compose.onNode(drLevi).fetchSemanticsNode()
         val delete = word.config[SemanticsActions.CustomActions].single { it.label == "Delete" }
         compose.runOnUiThread { delete.action() }
         compose.waitUntil(5_000) { app.settings.current.value.vocabulary.isEmpty() }
@@ -1259,7 +1305,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Deepgram").performScrollTo().performClick()
         compose.onNodeWithText("Paste your Deepgram key here").performScrollTo().performTextInput("dg-rotate")
         compose.onNodeWithText("Paste your Deepgram key here").performImeAction()
-        compose.waitUntil(5_000) { app.cloudKeys.read(CloudProvider.Deepgram) != null }
+        keyboardAway()
+        compose.waitUntil(5_000) {
+            app.cloudKeys.read(CloudProvider.Deepgram) != null &&
+                compose.onAllNodesWithText("Delete key").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Delete key").performScrollTo().performClick()
         assertQuestionSurvivesTurning("Delete the cloud key?")
     }
@@ -1323,6 +1373,8 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to true) }
 
+        // The delete dialog can return focus to the entry field as it closes.
+        keyboardAway()
         compose.onNodeWithText("Back").performClick()
         compose.onNodeWithText("Important words").performScrollTo()
         compose.onNode(hasText("Important words") and hasText("1")).assertExists()
@@ -1476,18 +1528,18 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText(BLOCKED).assertDoesNotExist()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo().performClick()
-            compose.onNodeWithText("Sent. Lock the phone, and it will arrive within 10 seconds").assertExists()
+            compose.onNodeWithText("Lock the phone now. In about 10 seconds, check for the test alert.").assertExists()
             Thread.sleep(8_000)
             assertTrue(tests().isEmpty())
             val until = System.currentTimeMillis() + 6_000
             while (tests().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
             val posted = tests().single().notification
             assertEquals("Test: doorbell", posted.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(AlertNotifier.CHANNEL_ID, posted.channelId)
+            assertEquals(AlertNotifier.IMPORTANT_SOUNDS_CHANNEL_ID, posted.channelId)
 
             compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
             compose.waitUntil(5_000) { !app.settings.current.value.notifyWhenInBackground }
-            compose.onNodeWithText("Sent. Lock the phone, and it will arrive within 10 seconds").assertDoesNotExist()
+            compose.onNodeWithText("Lock the phone now. In about 10 seconds, check for the test alert.").assertDoesNotExist()
         } finally {
             manager.cancel("test-alert", 0)
         }
@@ -1514,13 +1566,32 @@ class SettingsScreenDeviceTest {
         }
     }
 
+    private fun visitNotificationSettings(change: () -> Unit) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+
+        compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
+        // WindowManager can already show Settings while the input dispatcher still drops Back.
+        var focused = ""
+        val ready = within(10_000) {
+            focused = automation.inputWindow()
+            "AppNotificationSettingsActivity" in focused
+        }
+        assertTrue("Expected notification settings to receive Back, focused window was $focused", ready)
+        change()
+        shell("input keyevent KEYCODE_BACK")
+        compose.waitUntil(10_000) {
+            // ActivityScenario.state throws during the brief RESTARTED stage.
+            compose.runOnUiThread {
+                val activity = compose.activity
+                activity.lifecycle.currentState == Lifecycle.State.RESUMED && activity.hasWindowFocus()
+            }
+        }
+    }
+
     @Test
     fun notificationsTurnedOffInThePhoneAreSaidLeadToItsSettingsAndAreCheckedAgainOnReturn() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val shell = { command: String ->
-            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
-        }
-        val focused = { shell("dumpsys window").lineSequence().firstOrNull { "mCurrentFocus" in it }.orEmpty() }
         val allowedBefore = AlertNotifier.allowed
         val lockScreenBefore = ListeningService.shown
         app.settings.change { it.notifyWhenInBackground = true }
@@ -1530,15 +1601,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText(BLOCKED).performScrollTo()
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").assertDoesNotExist()
-            compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
-            val until = System.currentTimeMillis() + 10_000
-            while ("AppNotificationSettingsActivity" !in focused() && System.currentTimeMillis() < until) Thread.sleep(200)
-            assertTrue(focused(), "AppNotificationSettingsActivity" in focused())
-
-            AlertNotifier.allowed = { true }
-            shell("input keyevent KEYCODE_BACK")
-            val back = System.currentTimeMillis() + 10_000
-            while (app.packageName !in focused() && System.currentTimeMillis() < back) Thread.sleep(200)
+            visitNotificationSettings { AlertNotifier.allowed = { true } }
             compose.waitUntil(5_000) { compose.onAllNodesWithText(BLOCKED).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo()
         } finally {
@@ -1549,11 +1612,6 @@ class SettingsScreenDeviceTest {
 
     @Test
     fun lockScreenCaptionsSayWhenOzensNotificationsAreOffLeadToTheirSettingsAndAreCheckedAgainOnReturn() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val shell = { command: String ->
-            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
-        }
-        val focused = { shell("dumpsys window").lineSequence().firstOrNull { "mCurrentFocus" in it }.orEmpty() }
         val allowedBefore = AlertNotifier.allowed
         val shownBefore = ListeningService.shown
         val lockScreenBefore = app.settings.current.value.display.lockScreenCaptions
@@ -1567,16 +1625,9 @@ class SettingsScreenDeviceTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK_SCREEN_BLOCKED).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("Captions on the lock screen too").performClick()
             compose.onNodeWithText(LOCK_SCREEN_BLOCKED).performScrollTo()
-            compose.onNodeWithText("Open the phone’s settings").performScrollTo().performClick()
-            val until = System.currentTimeMillis() + 10_000
-            while ("AppNotificationSettingsActivity" !in focused() && System.currentTimeMillis() < until) Thread.sleep(200)
-            assertTrue(focused(), "AppNotificationSettingsActivity" in focused())
-
-            ListeningService.shown = { true }
-            shell("input keyevent KEYCODE_BACK")
-            val back = System.currentTimeMillis() + 10_000
-            while (app.packageName !in focused() && System.currentTimeMillis() < back) Thread.sleep(200)
+            visitNotificationSettings { ListeningService.shown = { true } }
             compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK_SCREEN_BLOCKED).fetchSemanticsNodes().isEmpty() }
+            compose.onNode(hasText("Captions on the lock screen too") and isToggleable()).performScrollTo().assertIsOn()
         } finally {
             AlertNotifier.allowed = allowedBefore
             ListeningService.shown = shownBefore
@@ -1591,10 +1642,11 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Names and special words").performScrollTo().performClick()
         compose.onNodeWithText("200 / 200").assertExists()
-        compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done)).performTextInput("One more")
+        val field = vocabularyField()
+        field.performTextInput("One more")
         compose.onNodeWithText("The list is full. Delete a word to add another.").assertExists()
         compose.onNodeWithText("Add").assertIsNotEnabled()
-        compose.onNode(hasSetTextAction() and hasImeAction(ImeAction.Done)).performImeAction()
+        field.performImeAction()
         compose.waitForIdle()
         assertEquals(full, app.settings.current.value.vocabulary)
     }
@@ -1637,9 +1689,11 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
             compose.onNodeWithText("Setting up the home computer").assertExists()
-            val steps = listOf("1. A suitable computer", "2. Download the setup file on the computer", "3. Double-click it and answer its questions", "4. Type in the address and code it shows")
+            val steps = listOf("1. A suitable computer", "2. Download the setup file on the computer", "3. Double-click it and answer its questions", "4. Scan the QR code on the computer")
             for (step in steps) compose.onNodeWithText(step).performScrollTo().assertExists()
-            compose.onNodeWithText("Under it are the computer’s address and a pairing code", substring = true).performScrollTo().assertExists()
+            compose.onNodeWithText("Use your phone’s camera or QR scanner", substring = true).performScrollTo().assertExists()
+            compose.onNodeWithText("The address and pairing code are below the square", substring = true).assertExists()
+            compose.onNodeWithText("Typing a plain home address sends sound without encryption", substring = true).assertExists()
             compose.onNodeWithText("iPhone", substring = true).assertDoesNotExist()
             compose.onNodeWithText(HomeServer.setupDownload.toString()).performScrollTo().assertExists()
             compose.onNodeWithText("A computer that has gone to sleep doesn’t answer", substring = true).performScrollTo().assertExists()
@@ -1671,12 +1725,12 @@ class SettingsScreenDeviceTest {
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
-            compose.onNodeWithText("When the computer is off or out of reach, a phone that already has the backup downloaded keeps writing captions by itself, and goes back to the computer once it answers again. Without the backup, captions wait for the computer.").performScrollTo().assertExists()
+            compose.onNodeWithText("When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.").performScrollTo().assertExists()
             compose.onNodeWithText("Back").performClick()
 
             app.settings.change { it.spokenLanguage = UILanguage.German }
             compose.onNodeWithText("How to set up the home computer").performScrollTo().performClick()
-            compose.onNodeWithText("When the computer is off or out of reach, a phone that already has the backup downloaded keeps writing captions by itself, and goes back to the computer once it answers again. Without the backup, captions wait for the computer.").performScrollTo().assertExists()
+            compose.onNodeWithText("When the computer is off or out of reach, the phone keeps writing captions if the backup is ready. It switches back when the computer responds again. If the backup isn’t ready, captions wait for the computer.").performScrollTo().assertExists()
         } finally {
             app.settings.change { it.spokenLanguage = languageBefore }
         }
@@ -1707,19 +1761,23 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Stage").assertExists()
             compose.onNodeWithText(DiagnosticsReport.stage(app.captions.pipeline.phase)).assertExists()
             val events = hasAnyAncestor(hasTestTag(DIAGNOSTICS_EVENTS))
-            val givenBack = compose.onAllNodes(hasText("audio given back", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            val taken = compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().minOf { it.positionInRoot.y }
-            assertTrue("the newest event is not at the top", givenBack < taken)
-            val calls = { compose.onAllNodes(hasText("audio taken by a call or another app", substring = true) and events).fetchSemanticsNodes().size }
-            val before = calls()
+            fun latest(text: String) = compose.onAllNodes(hasText(text, substring = true) and events)
+                .fetchSemanticsNodes().minOf { it.positionInRoot.y }
+            val givenBack = "audio given back"
+            val taken = "audio taken by a call or another app"
+            assertTrue("the newest event is not at the top", latest(givenBack) < latest(taken))
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(true) }
-            compose.waitUntil(5_000) { calls() == before + 1 }
+            // The page refreshes every two seconds on the Compose clock.
+            compose.mainClock.advanceTimeBy(2_000)
+            // Adding a call can push an earlier one out of the twelve shown.
+            compose.waitUntil(5_000) { latest(taken) < latest(givenBack) }
             compose.runOnUiThread { app.captions.pipeline.systemInterruptionChanged(false) }
 
             compose.onNodeWithText("Copy report").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Copied").fetchSemanticsNodes().isNotEmpty() }
             var copied = ""
             copied = copiedText().toString()
+            compose.runOnUiThread { assertSensitiveClipboard("Ozen diagnostics report") }
             assertTrue(copied, copied.startsWith("Ozen diagnostics\nphase: "))
             assertTrue(copied, copied.contains("home server: 192.168.1.20:8765 code saved: true"))
             val eventsInReport = copied.substringBefore("journal, previous runs included")
@@ -2530,6 +2588,44 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun theNightSmokeTestFollowsTheEmergencyChannelEvenWhenItIsSilent() {
+        val allowedBefore = AlertNotifier.allowed
+        val alarmsBefore = AlertNotifier.alarmsAllowed
+        val postableBefore = AlertNotifier.alarmsPostable
+        val test = "Test that an alert arrives when the phone is locked"
+        app.settings.change { it.notifyWhenInBackground = true }
+        try {
+            AlertNotifier.allowed = { true }
+            AlertNotifier.alarmsAllowed = { false }
+            AlertNotifier.alarmsPostable = { false }
+            AlertNotifier.alarmsOverrideDoNotDisturb = { false }
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
+            compose.onNodeWithText("Emergency alerts are turned off in the phone", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(test).assertDoesNotExist()
+
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            AlertNotifier.allowed = { false }
+            AlertNotifier.alarmsPostable = { true }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(test).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Emergency alerts are set to silent", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Ozen’s notifications are turned off", substring = true).assertDoesNotExist()
+            compose.onNodeWithText(test).performScrollTo().assertIsDisplayed()
+
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            AlertNotifier.alarmsPostable = { false }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(test).assertDoesNotExist()
+        } finally {
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsAllowed = alarmsBefore
+            AlertNotifier.alarmsPostable = postableBefore
+        }
+    }
+
+    @Test
     fun theNightPageNamesEmergencyAlertsTurnedOffAndPutsNotificationsTurnedOffAboveTheSteps() {
         val allowedBefore = AlertNotifier.allowed
         val alarmsBefore = AlertNotifier.alarmsAllowed
@@ -2587,7 +2683,7 @@ class SettingsScreenDeviceTest {
         compose.onNodeWithText(batteryAdvice).performScrollTo().assertExists()
         compose.onNodeWithText("Open the battery list").performScrollTo().performClick()
         compose.waitUntil(5_000) { opened.get() == 1 }
-        compose.onNodeWithText("On silent, alerts don’t vibrate either", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText("Silent mode can mute vibrations too.", substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("Test that an alert arrives when the phone is locked").performScrollTo().assertExists()
 
         exempt.set(true)
@@ -2607,20 +2703,20 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
-    fun eachStepOfAlertsThroughTheNightIsOneScreenReaderStopThatSaysItsStatusWithItsButtonApart() {
+    fun nightStepHeadingsSayTheirStatusApartFromInstructionsAndButtons() {
         NightAlerts.batteryExempt = { false }
         AlertNotifier.alarmsOverrideDoNotDisturb = { true }
         app.settings.change { it.notifyWhenInBackground = true }
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
-        val battery = compose.onNode(
-            hasText("Battery") and hasText(batteryAdvice) and hasStateDescription("Needs checking"),
-        )
-        battery.performScrollTo().assert(!hasClickAction())
+        compose.onNode(hasText("Battery") and isHeading() and hasStateDescription("Needs checking"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText(batteryAdvice).performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
-        compose.onNode(
-            hasText("Urgent sounds in Do Not Disturb") and hasText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.") and hasStateDescription("Completed"),
-        ).performScrollTo().assertExists()
+        compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
+            .performScrollTo().assert(!hasClickAction())
+        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+            .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()
     }
@@ -2989,29 +3085,18 @@ class SettingsScreenDeviceTest {
      * for, and a show asked for by the last field can still arrive after
      * that, so the keyboard has to stay away for a while.
      */
-    private fun keyboardAway() {
-        val window = compose.activity.window
-        val hide = { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
-        compose.runOnUiThread { hide() }
-        var awaySince: Long? = null
-        compose.waitUntil(10_000) {
-            val up = compose.runOnUiThread {
-                val shown = (ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
-                if (shown) hide()
-                shown
-            }
-            val now = SystemClock.uptimeMillis()
-            if (up) awaySince = null else if (awaySince == null) awaySince = now
-            awaySince?.let { now - it >= 1_000 } == true
-        }
-        compose.waitForIdle()
-    }
+    private fun keyboardAway() = hideKeyboardAndWait(compose, compose.activity.window)
 
-    private fun assertReadableOnWhite(text: String) {
+    private fun assertReadableOnCard(text: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(text, substring = true).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val colour = layouts.single().layoutInput.style.color
-        val ratio = ContrastRatio.ratio(Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()), colour.alpha.toDouble(), Triple(1.0, 1.0, 1.0))
+        val card = OzenColors.scheme(dark = false).surfaceContainer
+        val ratio = ContrastRatio.ratio(
+            Triple(colour.red.toDouble(), colour.green.toDouble(), colour.blue.toDouble()),
+            colour.alpha.toDouble(),
+            Triple(card.red.toDouble(), card.green.toDouble(), card.blue.toDouble()),
+        )
         assertTrue("$text: $ratio to 1", ratio >= 4.5)
     }
 

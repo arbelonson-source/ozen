@@ -375,11 +375,25 @@ public enum HebrewText {
     /// left unmatched.
     public static func stripAttachedPrefix(from word: String, leaving stem: String) -> Bool {
         if word == stem { return true }
-        if everydayWordsNotNames[stem]?.contains(word) == true { return false }
+        let everyday = everydayWordsNotNames[stem]
+        if everyday?.contains(word) == true { return false }
         for prefix in attachedPrefixes where word == prefix + stem {
-            return true
+            guard let everyday else { return true }
+            return !(1..<prefix.count).contains { everyday.contains(String(word.dropFirst($0))) }
         }
         return hasArabicPrefix(word, leaving: stem) || hasAmharicPrefix(word, leaving: stem)
+    }
+
+    // "To Gabi", "from Dina" and "in giving" also spell common words.
+    // Require the rest of the saved phrase. Other forms can be different
+    // names even with the same surname, such as Sagi and Guy.
+    static func startsSavedPhrase(_ word: String, stem: String, wordCount: Int) -> Bool {
+        guard wordCount > 1, word.count == stem.count + 1, word.hasSuffix(stem) else { return false }
+        switch word {
+        case "\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}",
+             "\u{05D1}\u{05DE}\u{05EA}\u{05DF}": return true
+        default: return false
+        }
     }
 
     /// Amharic glues "to", "in", "from" and "of" onto the next word the same
@@ -452,25 +466,25 @@ public enum HebrewText {
         "טל": ["בטל"],
         "חן": ["לחן"],
         "גל": ["הגל"],
-        "ים": ["הים", "לים", "בים"],
+        "\u{05D9}\u{05DD}": ["\u{05D4}\u{05D9}\u{05DD}", "\u{05DC}\u{05D9}\u{05DD}", "\u{05D1}\u{05D9}\u{05DD}", "\u{05DE}\u{05D9}\u{05DD}", "\u{05D5}\u{05DE}\u{05D9}\u{05DD}", "\u{05E9}\u{05DE}\u{05D9}\u{05DD}", "\u{05E9}\u{05D9}\u{05DD}", "\u{05D5}\u{05E9}\u{05D9}\u{05DD}"],
         "גיל": ["בגיל", "הגיל", "לגיל"],
         // Common names of her generation, and the words they hide in:
         // a job, kosher and the minister; a camp; the uncle; Sharon.
         "שרה": ["משרה", "ומשרה", "כשרה", "השרה", "והשרה", "שהשרה"],
         "חנה": ["מחנה", "ומחנה"],
         "דוד": ["הדוד", "והדוד", "שהדוד", "כשהדוד"],
-        "רון": ["שרון", "ושרון"],
+        "\u{05E8}\u{05D5}\u{05DF}": ["\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}"],
         // Found in real speech the home computer wrote: "pains of" (as in
         // headaches), "full", "buildings of"; and a name never takes "the".
         "אבי": ["כאבי", "וכאבי"],
         "לאה": ["מלאה", "ומלאה", "שמלאה", "הלאה", "והלאה"],
         "בר": ["כבר", "וכבר", "שבר", "ושבר", "הבר"],
-        "אלה": ["כאלה", "וכאלה", "האלה", "והאלה"],
-        "שי": ["ששי", "וששי"],
+        "\u{05D0}\u{05DC}\u{05D4}": ["\u{05DB}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05DB}\u{05D0}\u{05DC}\u{05D4}", "\u{05D4}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05D4}\u{05D0}\u{05DC}\u{05D4}", "\u{05E9}\u{05D0}\u{05DC}\u{05D4}", "\u{05D5}\u{05E9}\u{05D0}\u{05DC}\u{05D4}"],
+        "\u{05E9}\u{05D9}": ["\u{05E9}\u{05E9}\u{05D9}", "\u{05D5}\u{05E9}\u{05E9}\u{05D9}", "\u{05DE}\u{05E9}\u{05D9}", "\u{05D5}\u{05DE}\u{05E9}\u{05D9}"],
         "נתן": ["שנתן", "כשנתן", "ושנתן"],
         "בני": ["מבני", "ומבני"],
         "מרים": ["המרים", "והמרים", "שהמרים"],
-        "אור": ["האור", "באור", "לאור"],
+        "\u{05D0}\u{05D5}\u{05E8}": ["\u{05D4}\u{05D0}\u{05D5}\u{05E8}", "\u{05D1}\u{05D0}\u{05D5}\u{05E8}", "\u{05DC}\u{05D0}\u{05D5}\u{05E8}", "\u{05DE}\u{05D0}\u{05D5}\u{05E8}"],
         "שיר": ["השיר", "לשיר", "בשיר"],
         "אביב": ["באביב", "האביב"],
         "אדם": ["האדם", "והאדם", "לאדם", "באדם"],
@@ -480,16 +494,102 @@ public enum HebrewText {
         // A doctor's abbreviated title ("ד״ר") after the article spells the
         // name Hadar, which is said far more often than "the Dr.".
         "דר": ["הדר", "והדר", "שהדר", "להדר", "בהדר", "מהדר", "כשהדר", "וכשהדר", "ושהדר", "שמהדר"],
+        // Common names and the everyday words they hide in, from a list of
+        // names crossed with how often each word is used: "about" and
+        // "when" (Gabi, Asher), "state" (Dina), "my husband" (Ali),
+        // "sixth" (Yishai), "orange" (Tom). Words the reader may well mean
+        // by the name ("to Yaron") stay out.
+        "\u{05D2}\u{05D1}\u{05D9}": ["\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05D5}\u{05DC}\u{05D2}\u{05D1}\u{05D9}", "\u{05E9}\u{05DC}\u{05D2}\u{05D1}\u{05D9}"],
+        "\u{05D3}\u{05D9}\u{05E0}\u{05D4}": ["\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}", "\u{05D5}\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}", "\u{05E9}\u{05DE}\u{05D3}\u{05D9}\u{05E0}\u{05D4}"],
+        "\u{05D0}\u{05E9}\u{05E8}": ["\u{05DB}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05DB}\u{05D0}\u{05E9}\u{05E8}", "\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05E9}\u{05DE}\u{05D0}\u{05E9}\u{05E8}", "\u{05D1}\u{05D0}\u{05E9}\u{05E8}", "\u{05D5}\u{05D1}\u{05D0}\u{05E9}\u{05E8}"],
+        "\u{05D7}\u{05D9}\u{05D9}\u{05DD}": ["\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05E9}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DB}\u{05E9}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05E9}\u{05D1}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DC}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05D5}\u{05DC}\u{05D7}\u{05D9}\u{05D9}\u{05DD}", "\u{05DE}\u{05D4}\u{05D7}\u{05D9}\u{05D9}\u{05DD}"],
+        "\u{05DE}\u{05D9}\u{05DB}\u{05D4}": ["\u{05E9}\u{05DE}\u{05D9}\u{05DB}\u{05D4}", "\u{05D5}\u{05E9}\u{05DE}\u{05D9}\u{05DB}\u{05D4}"],
+        "\u{05D2}\u{05D3}\u{05D9}": ["\u{05D1}\u{05D2}\u{05D3}\u{05D9}", "\u{05D5}\u{05D1}\u{05D2}\u{05D3}\u{05D9}", "\u{05E9}\u{05D1}\u{05D2}\u{05D3}\u{05D9}"],
+        "\u{05E2}\u{05D3}\u{05D4}": ["\u{05D5}\u{05E2}\u{05D3}\u{05D4}", "\u{05D4}\u{05E2}\u{05D3}\u{05D4}", "\u{05D5}\u{05D4}\u{05E2}\u{05D3}\u{05D4}"],
+        "\u{05E6}\u{05D1}\u{05D9}": ["\u{05DE}\u{05E6}\u{05D1}\u{05D9}", "\u{05D5}\u{05DE}\u{05E6}\u{05D1}\u{05D9}"],
+        "\u{05E9}\u{05DE}\u{05D7}\u{05D4}": ["\u{05D1}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D5}\u{05D1}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D4}\u{05E9}\u{05DE}\u{05D7}\u{05D4}", "\u{05D5}\u{05D4}\u{05E9}\u{05DE}\u{05D7}\u{05D4}"],
+        "\u{05D5}\u{05E8}\u{05D3}": ["\u{05D4}\u{05D5}\u{05E8}\u{05D3}", "\u{05D5}\u{05D4}\u{05D5}\u{05E8}\u{05D3}", "\u{05DE}\u{05D5}\u{05E8}\u{05D3}", "\u{05E9}\u{05D5}\u{05E8}\u{05D3}"],
+        "\u{05E8}\u{05D6}": ["\u{05D1}\u{05E8}\u{05D6}", "\u{05D5}\u{05D1}\u{05E8}\u{05D6}"],
+        "\u{05DE}\u{05D5}\u{05E8}": ["\u{05E9}\u{05DE}\u{05D5}\u{05E8}", "\u{05D5}\u{05E9}\u{05DE}\u{05D5}\u{05E8}"],
+        "\u{05EA}\u{05D5}\u{05DD}": ["\u{05D1}\u{05EA}\u{05D5}\u{05DD}", "\u{05D5}\u{05D1}\u{05EA}\u{05D5}\u{05DD}", "\u{05DB}\u{05EA}\u{05D5}\u{05DD}", "\u{05D5}\u{05DB}\u{05EA}\u{05D5}\u{05DD}"],
+        "\u{05E8}\u{05D5}\u{05E0}\u{05D9}": ["\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}", "\u{05D5}\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}"],
+        "\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}": ["\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}", "\u{05D5}\u{05DB}\u{05E8}\u{05D5}\u{05E0}\u{05D9}\u{05EA}"],
+        "\u{05E8}\u{05D9}\u{05E0}\u{05D4}": ["\u{05DE}\u{05E8}\u{05D9}\u{05E0}\u{05D4}", "\u{05D5}\u{05DE}\u{05E8}\u{05D9}\u{05E0}\u{05D4}"],
+        "\u{05E8}\u{05D5}\u{05EA}": ["\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05EA}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05EA}"],
+        "\u{05E8}\u{05D5}\u{05EA}\u{05D9}": ["\u{05E9}\u{05E8}\u{05D5}\u{05EA}\u{05D9}", "\u{05D5}\u{05E9}\u{05E8}\u{05D5}\u{05EA}\u{05D9}"],
+        "\u{05E0}\u{05E2}\u{05D4}": ["\u{05D4}\u{05E0}\u{05E2}\u{05D4}", "\u{05DE}\u{05E0}\u{05E2}\u{05D4}"],
+        "\u{05DC}\u{05D9}\u{05D0}\u{05EA}": ["\u{05DE}\u{05DC}\u{05D9}\u{05D0}\u{05EA}"],
+        "\u{05D0}\u{05E4}\u{05E8}\u{05EA}": ["\u{05DE}\u{05D0}\u{05E4}\u{05E8}\u{05EA}"],
+        "\u{05D2}\u{05D9}\u{05D0}": ["\u{05E9}\u{05D2}\u{05D9}\u{05D0}", "\u{05D5}\u{05E9}\u{05D2}\u{05D9}\u{05D0}", "\u{05D4}\u{05D2}\u{05D9}\u{05D0}"],
+        "\u{05D2}\u{05D9}\u{05DC}\u{05D4}": ["\u{05DE}\u{05D2}\u{05D9}\u{05DC}\u{05D4}", "\u{05D5}\u{05DE}\u{05D2}\u{05D9}\u{05DC}\u{05D4}"],
+        "\u{05D3}\u{05DC}\u{05D9}\u{05D4}": ["\u{05DE}\u{05D3}\u{05DC}\u{05D9}\u{05D4}", "\u{05D5}\u{05DE}\u{05D3}\u{05DC}\u{05D9}\u{05D4}"],
+        "\u{05D7}\u{05D9}\u{05D4}": ["\u{05E9}\u{05D7}\u{05D9}\u{05D4}", "\u{05D5}\u{05E9}\u{05D7}\u{05D9}\u{05D4}", "\u{05D4}\u{05D7}\u{05D9}\u{05D4}", "\u{05D5}\u{05D4}\u{05D7}\u{05D9}\u{05D4}"],
+        "\u{05D8}\u{05D5}\u{05D1}\u{05D4}": ["\u{05D4}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05D5}\u{05D4}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05DC}\u{05D8}\u{05D5}\u{05D1}\u{05D4}", "\u{05D5}\u{05DC}\u{05D8}\u{05D5}\u{05D1}\u{05D4}"],
+        "\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}": ["\u{05D4}\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}", "\u{05D5}\u{05D4}\u{05D9}\u{05D4}\u{05D5}\u{05D3}\u{05D9}\u{05EA}"],
+        "\u{05D9}\u{05E4}\u{05D4}": ["\u{05D4}\u{05D9}\u{05E4}\u{05D4}", "\u{05D5}\u{05D4}\u{05D9}\u{05E4}\u{05D4}"],
+        "\u{05D9}\u{05E8}\u{05D3}\u{05DF}": ["\u{05D4}\u{05D9}\u{05E8}\u{05D3}\u{05DF}", "\u{05D5}\u{05D4}\u{05D9}\u{05E8}\u{05D3}\u{05DF}"],
+        "\u{05D9}\u{05E9}\u{05D9}": ["\u{05E9}\u{05D9}\u{05E9}\u{05D9}", "\u{05D5}\u{05E9}\u{05D9}\u{05E9}\u{05D9}", "\u{05E9}\u{05DC}\u{05D9}\u{05E9}\u{05D9}"],
+        "\u{05DE}\u{05EA}\u{05DF}": ["\u{05D1}\u{05DE}\u{05EA}\u{05DF}"],
+        "\u{05E0}\u{05EA}\u{05D9}": ["\u{05E9}\u{05E0}\u{05EA}\u{05D9}", "\u{05D5}\u{05E9}\u{05E0}\u{05EA}\u{05D9}"],
+        "\u{05E1}\u{05EA}\u{05D9}\u{05D5}": ["\u{05D4}\u{05E1}\u{05EA}\u{05D9}\u{05D5}", "\u{05D5}\u{05D4}\u{05E1}\u{05EA}\u{05D9}\u{05D5}", "\u{05D1}\u{05E1}\u{05EA}\u{05D9}\u{05D5}"],
+        "\u{05E2}\u{05D5}\u{05DE}\u{05E8}": ["\u{05D4}\u{05E2}\u{05D5}\u{05DE}\u{05E8}", "\u{05D1}\u{05E2}\u{05D5}\u{05DE}\u{05E8}"],
+        "\u{05E4}\u{05E8}\u{05D9}": ["\u{05DB}\u{05E4}\u{05E8}\u{05D9}", "\u{05D5}\u{05DB}\u{05E4}\u{05E8}\u{05D9}"],
+        "\u{05E6}\u{05D9}\u{05D5}\u{05DF}": ["\u{05DC}\u{05E6}\u{05D9}\u{05D5}\u{05DF}", "\u{05D4}\u{05E6}\u{05D9}\u{05D5}\u{05DF}", "\u{05D5}\u{05D4}\u{05E6}\u{05D9}\u{05D5}\u{05DF}"],
+        "\u{05E6}\u{05D9}\u{05DC}\u{05D4}": ["\u{05D4}\u{05E6}\u{05D9}\u{05DC}\u{05D4}", "\u{05D5}\u{05D4}\u{05E6}\u{05D9}\u{05DC}\u{05D4}", "\u{05DE}\u{05E6}\u{05D9}\u{05DC}\u{05D4}"],
+        "\u{05E7}\u{05E8}\u{05DF}": ["\u{05E9}\u{05E7}\u{05E8}\u{05DF}", "\u{05D5}\u{05E9}\u{05E7}\u{05E8}\u{05DF}", "\u{05D4}\u{05E7}\u{05E8}\u{05DF}", "\u{05D5}\u{05D4}\u{05E7}\u{05E8}\u{05DF}"],
+        "\u{05E8}\u{05DF}": ["\u{05DE}\u{05E8}\u{05DF}", "\u{05E9}\u{05DE}\u{05E8}\u{05DF}"],
+        "\u{05E8}\u{05DD}": ["\u{05DB}\u{05E8}\u{05DD}", "\u{05D5}\u{05DB}\u{05E8}\u{05DD}", "\u{05D1}\u{05E8}\u{05DD}"],
+        "\u{05E8}\u{05E4}\u{05D9}": ["\u{05DE}\u{05E8}\u{05E4}\u{05D9}"],
+        "\u{05E8}\u{05E2}\u{05E0}\u{05DF}": ["\u{05DC}\u{05E8}\u{05E2}\u{05E0}\u{05DF}", "\u{05DE}\u{05E8}\u{05E2}\u{05E0}\u{05DF}", "\u{05D5}\u{05DE}\u{05E8}\u{05E2}\u{05E0}\u{05DF}"],
+        "\u{05E9}\u{05E8}\u{05D5}\u{05DF}": ["\u{05D4}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}", "\u{05D5}\u{05DB}\u{05E9}\u{05E8}\u{05D5}\u{05DF}"],
+        "\u{05EA}\u{05DE}\u{05D9}": ["\u{05DB}\u{05EA}\u{05DE}\u{05D9}", "\u{05D5}\u{05DB}\u{05EA}\u{05DE}\u{05D9}"],
+        "\u{05D1}\u{05E8}\u{05DB}\u{05D4}": ["\u{05D4}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D5}\u{05D4}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D1}\u{05D1}\u{05E8}\u{05DB}\u{05D4}", "\u{05D5}\u{05D1}\u{05D1}\u{05E8}\u{05DB}\u{05D4}"],
+        "\u{05DC}\u{05D9}\u{05DC}\u{05D9}": ["\u{05E9}\u{05DC}\u{05D9}\u{05DC}\u{05D9}", "\u{05D5}\u{05E9}\u{05DC}\u{05D9}\u{05DC}\u{05D9}"],
+        "\u{05DC}\u{05D9}\u{05D4}": ["\u{05DB}\u{05DC}\u{05D9}\u{05D4}", "\u{05D5}\u{05DB}\u{05DC}\u{05D9}\u{05D4}"],
+        "\u{05DE}\u{05D0}\u{05D9}": ["\u{05D1}\u{05DE}\u{05D0}\u{05D9}", "\u{05D5}\u{05D1}\u{05DE}\u{05D0}\u{05D9}", "\u{05E9}\u{05DE}\u{05D0}\u{05D9}", "\u{05D5}\u{05E9}\u{05DE}\u{05D0}\u{05D9}"],
+        "\u{05E0}\u{05D5}\u{05D9}\u{05D4}": ["\u{05D1}\u{05E0}\u{05D5}\u{05D9}\u{05D4}", "\u{05D5}\u{05D1}\u{05E0}\u{05D5}\u{05D9}\u{05D4}", "\u{05E9}\u{05E0}\u{05D5}\u{05D9}\u{05D4}"],
+        "\u{05E0}\u{05D5}\u{05D9}": ["\u{05D1}\u{05E0}\u{05D5}\u{05D9}", "\u{05D5}\u{05D1}\u{05E0}\u{05D5}\u{05D9}", "\u{05DE}\u{05E0}\u{05D5}\u{05D9}", "\u{05D5}\u{05DE}\u{05E0}\u{05D5}\u{05D9}", "\u{05E9}\u{05E0}\u{05D5}\u{05D9}"],
+        "\u{05E0}\u{05D5}\u{05E8}\u{05D4}": ["\u{05DE}\u{05E0}\u{05D5}\u{05E8}\u{05D4}", "\u{05D5}\u{05DE}\u{05E0}\u{05D5}\u{05E8}\u{05D4}"],
+        "\u{05E2}\u{05D5}\u{05D6}": ["\u{05DE}\u{05E2}\u{05D5}\u{05D6}"],
+        "\u{05E2}\u{05D9}\u{05D3}\u{05D5}": ["\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05D5}", "\u{05D5}\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05D5}"],
+        "\u{05E2}\u{05D9}\u{05D3}\u{05DF}": ["\u{05D4}\u{05E2}\u{05D9}\u{05D3}\u{05DF}", "\u{05D1}\u{05E2}\u{05D9}\u{05D3}\u{05DF}"],
+        "\u{05E6}\u{05D5}\u{05E8}": ["\u{05DE}\u{05E6}\u{05D5}\u{05E8}", "\u{05D5}\u{05DE}\u{05E6}\u{05D5}\u{05E8}"],
+        "\u{05E7}\u{05D9}\u{05DD}": ["\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05D5}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05E9}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05DC}\u{05D4}\u{05E7}\u{05D9}\u{05DD}", "\u{05DE}\u{05E7}\u{05D9}\u{05DD}", "\u{05D5}\u{05DE}\u{05E7}\u{05D9}\u{05DD}", "\u{05E9}\u{05E7}\u{05D9}\u{05DD}"],
+        "\u{05DE}\u{05DC}\u{05DB}\u{05D4}": ["\u{05DE}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D5}\u{05DE}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D4}\u{05DE}\u{05DC}\u{05DB}\u{05D4}", "\u{05D5}\u{05D4}\u{05DE}\u{05DC}\u{05DB}\u{05D4}"],
+        "\u{05D0}\u{05D5}\u{05E8}\u{05D4}": ["\u{05D5}\u{05DC}\u{05DB}\u{05D0}\u{05D5}\u{05E8}\u{05D4}"],
+        "\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}": ["\u{05D4}\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}", "\u{05D5}\u{05D4}\u{05D0}\u{05DE}\u{05D9}\u{05EA}\u{05D9}"],
+        "\u{05D1}\u{05DC}\u{05D4}": ["\u{05DE}\u{05D1}\u{05DC}\u{05D4}", "\u{05D5}\u{05DE}\u{05D1}\u{05DC}\u{05D4}"],
+        "\u{05D3}\u{05D5}\u{05E8}": ["\u{05DB}\u{05D3}\u{05D5}\u{05E8}", "\u{05D5}\u{05DB}\u{05D3}\u{05D5}\u{05E8}", "\u{05D4}\u{05D3}\u{05D5}\u{05E8}", "\u{05D5}\u{05D4}\u{05D3}\u{05D5}\u{05E8}"],
+        "\u{05D3}\u{05D5}\u{05E8}\u{05D9}": ["\u{05DB}\u{05D3}\u{05D5}\u{05E8}\u{05D9}", "\u{05D5}\u{05DB}\u{05D3}\u{05D5}\u{05E8}\u{05D9}"],
+        "\u{05D4}\u{05D2}\u{05E8}": ["\u{05DE}\u{05D4}\u{05D2}\u{05E8}", "\u{05D5}\u{05DE}\u{05D4}\u{05D2}\u{05E8}"],
+        "\u{05D4}\u{05DC}\u{05DF}": ["\u{05DC}\u{05D4}\u{05DC}\u{05DF}", "\u{05D5}\u{05DC}\u{05D4}\u{05DC}\u{05DF}", "\u{05E9}\u{05DC}\u{05D4}\u{05DC}\u{05DF}"],
+        "\u{05D5}\u{05E8}\u{05D3}\u{05D4}": ["\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}", "\u{05D5}\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}", "\u{05DC}\u{05D4}\u{05D5}\u{05E8}\u{05D3}\u{05D4}"],
+        "\u{05D9}\u{05E2}\u{05E8}\u{05D4}": ["\u{05E9}\u{05D9}\u{05E2}\u{05E8}\u{05D4}", "\u{05D5}\u{05E9}\u{05D9}\u{05E2}\u{05E8}\u{05D4}"],
+        "\u{05DC}\u{05D1}": ["\u{05DB}\u{05DC}\u{05D1}", "\u{05D5}\u{05DB}\u{05DC}\u{05D1}", "\u{05E9}\u{05DC}\u{05D1}", "\u{05D5}\u{05E9}\u{05DC}\u{05D1}"],
+        "\u{05E1}\u{05D5}\u{05E4}\u{05D9}": ["\u{05D4}\u{05E1}\u{05D5}\u{05E4}\u{05D9}", "\u{05D5}\u{05D4}\u{05E1}\u{05D5}\u{05E4}\u{05D9}", "\u{05D1}\u{05E1}\u{05D5}\u{05E4}\u{05D9}"],
+        "\u{05E9}\u{05D0}\u{05D5}\u{05DC}": ["\u{05DC}\u{05E9}\u{05D0}\u{05D5}\u{05DC}", "\u{05D5}\u{05DC}\u{05E9}\u{05D0}\u{05D5}\u{05DC}"],
+        "\u{05E9}\u{05D5}\u{05DF}": ["\u{05DC}\u{05E9}\u{05D5}\u{05DF}", "\u{05D5}\u{05DC}\u{05E9}\u{05D5}\u{05DF}", "\u{05E9}\u{05E9}\u{05D5}\u{05DF}", "\u{05E9}\u{05DE}\u{05E9}\u{05D5}\u{05DF}"],
+        "\u{05E8}\u{05E0}\u{05D9}": ["\u{05E9}\u{05DE}\u{05E8}\u{05E0}\u{05D9}"],
+        "\u{05EA}\u{05E8}\u{05E6}\u{05D4}": ["\u{05E9}\u{05EA}\u{05E8}\u{05E6}\u{05D4}", "\u{05D5}\u{05E9}\u{05EA}\u{05E8}\u{05E6}\u{05D4}"],
+        "\u{05E2}\u{05DC}\u{05D9}": ["\u{05D1}\u{05E2}\u{05DC}\u{05D9}", "\u{05D5}\u{05D1}\u{05E2}\u{05DC}\u{05D9}", "\u{05E9}\u{05D1}\u{05E2}\u{05DC}\u{05D9}"],
+        "\u{05D7}\u{05E1}\u{05DF}": ["\u{05DE}\u{05D7}\u{05E1}\u{05DF}", "\u{05D5}\u{05DE}\u{05D7}\u{05E1}\u{05DF}"],
+        "\u{05E7}\u{05E8}\u{05D9}\u{05DF}": ["\u{05DC}\u{05D4}\u{05E7}\u{05E8}\u{05D9}\u{05DF}", "\u{05DE}\u{05E7}\u{05E8}\u{05D9}\u{05DF}"],
         // Arabic names hiding in everyday words: "actual" (so Ali), "at the
         // age of" (with Omar), "with hope", "in good (faith)"; and names that
         // start with the article's letters: "to despair" (Elias), "for the
         // important" (Ilham).
         "علي": ["فعلي"],
         "عمر": ["بعمر"],
-        "امل": ["بامل"],
+        "امل": ["بامل", "كامل", "وكامل"],
         "حسن": ["بحسن"],
         "الياس": ["للياس"],
         "الهام": ["للهام"],
+        // "Generous" (so Reem), "we have" (Dina), India (Hind), "her
+        // mouth" (Maha).
+        "ريم": ["كريم", "وكريم"],
+        "دينا": ["لدينا", "ولدينا", "فلدينا"],
+        "هند": ["الهند", "والهند", "بالهند", "للهند"],
+        "مها": ["فمها"],
         // Russian and Ukrainian names whose case forms spell a common word:
         // "hello" on the phone (Alla), "when" (Kolya), "ago" and "that's
         // why" (Toma), "cute" and "dear" (Mila), "on the left" (Lev).
@@ -498,6 +598,21 @@ public enum HebrewText {
         "тома": ["тому"],
         "мила": ["мило", "милой"],
         "лев": ["левом"],
+        // "Need" (Nadya), "any" (Lyuba), "bones" (Kostya), "that's why"
+        // (Tom), "data" (Dana), "people" (Lyuda), "has" (Maya).
+        "надя": ["надо"],
+        "люба": ["любой"],
+        "костя": ["костей"],
+        "том": ["тому"],
+        "дана": ["дано", "дані"],
+        "женя": ["жена", "жены", "жену", "женой"],
+        "люда": ["люди", "людей"],
+        "леся": ["леса", "лесу"],
+        "нина": ["нині"],
+        "мая": ["має", "маю"],
+        "рада": ["ради"],
+        "ната": ["нато"],
+        "аня": ["ані"],
     ]
 
     /// The Hebrew geresh, and the plain and typographic apostrophes a
@@ -528,6 +643,8 @@ public enum HebrewText {
         }
         let core = normalize(String(String.UnicodeScalarView(scalars[..<markerIndex])))
         let ending = normalize(String(String.UnicodeScalarView(scalars[scalars.index(after: markerIndex)...])))
+        // "Don't" is no Don and "can't" no Can: that ending is never a nickname's.
+        if ending == "t", core.hasSuffix("n") { return [] }
         guard ending == "ה", core.count > 2, core.hasSuffix("ל") else { return [core] }
         return [core, normalize(String(core.dropLast()))]
     }
@@ -634,6 +751,7 @@ public enum HebrewText {
     /// name: "שיר לי" ("a song for me") must not read as "שירלי".
     static let wordsThatNeverEndAName: Set<String> = [
         "לי", "לו", "לה", "לך", "לנו", "לכם", "להם", "של", "את", "עם", "על", "אל", "כי", "גם", "זה", "זו", "לא",
+        "\u{05DE}\u{05D4}", "\u{05DE}\u{05D9}", "\u{05DB}\u{05DC}",
     ]
 
     /// A word with each final letter written as its ordinary form, the
@@ -664,7 +782,7 @@ public enum HebrewText {
     /// one of the attached prepositions ("le-savta'le", "to grandma'le").
     public static func stripAttachedPrefixOrVariant(rawWord: String, normalizedWord: String, leaving stem: String) -> Bool {
         if stripAttachedPrefix(from: normalizedWord, leaving: stem) { return true }
-        if hasFinalLetterCandidate(rawWord) {
+        if hasFinalLetterCandidate(splittingPresentationForms(rawWord)) {
             let typed = typedSpelling(rawWord)
             if typed != normalizedWord, stripAttachedPrefix(from: typed, leaving: stem) { return true }
         }
@@ -767,6 +885,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
         let raw: String
         let normalized: String
         let trimmed: String
+        let endsSentence: Bool
         /// Read with `HebrewText.normalize`, as `droppingCutOffWord` reads
         /// the words after a cut-off one.
         private(set) lazy var isBlank: Bool = HebrewText.normalize(raw).isEmpty
@@ -776,6 +895,8 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             self.raw = raw
             normalized = HebrewText.normalizeCaptionWord(raw)
             trimmed = KeywordAlertMatcher.trimmingEdgePunctuation(raw)
+            let last = raw.last { !"\"'”’»›)]}\u{05F3}\u{05F4}".contains($0) }
+            endsSentence = last.map { ".!?\u{2026}".contains($0) } ?? false
         }
 
         func reading(for phrase: String, _ plan: Plan, language: String) -> Reading {
@@ -817,6 +938,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
 
         private(set) lazy var startsPhrase: Bool =
             HebrewText.stripAttachedPrefixOrVariant(rawWord: raw, normalizedWord: normalized, leaving: plan.words[0])
+                || HebrewText.startsSavedPhrase(normalized, stem: plan.words[0], wordCount: plan.words.count)
 
         private(set) lazy var isJoinedPair: Bool =
             HebrewText.stripAttachedPrefix(from: HebrewText.foldingFinalLetters(normalized), leaving: plan.joined)
@@ -928,6 +1050,7 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
                     guard !word.normalized.isEmpty, !next.normalized.isEmpty,
                           !HebrewText.wordsThatTakeNoName.contains(word.normalized),
                           !HebrewText.wordsThatNeverEndAName.contains(next.normalized),
+                          !caption[index].endsSentence,
                           word.gluesWith(next) else { continue }
                     let matchedText = caption[index].trimmed + " " + caption[index + 1].trimmed
                     let match = KeywordMatch(alertID: alert.id, phrase: alert.phrase, matchedText: matchedText, wordIndex: index)

@@ -12,6 +12,21 @@ struct SessionJournalTests {
             .appendingPathComponent("journal.log")
     }
 
+    @Test("a failed caption removal is reported and can be retried after reopening")
+    func retryCaptionRemoval() {
+        let url = temporaryFile()
+        let blocked = SessionJournal(fileURL: url, flushAfter: 600) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        blocked.append("listening", at: 10)
+        blocked.append("  line (1): keep until removal succeeds", at: 11)
+        #expect(!blocked.removeEntries(where: ProblemSnapshot.isCaptionLine))
+
+        let reopened = SessionJournal(fileURL: url)
+        #expect(reopened.entries().contains { ProblemSnapshot.isCaptionLine($0.text) })
+        #expect(reopened.removeEntries(where: ProblemSnapshot.isCaptionLine))
+        #expect(reopened.entries().map(\.text) == ["listening"])
+        #expect(reopened.removeEntries(where: ProblemSnapshot.isCaptionLine))
+    }
+
     @Test("what one run of the app wrote is there for the next one to read")
     func survivesRelaunch() throws {
         let url = temporaryFile()
@@ -147,11 +162,11 @@ struct SessionJournalTests {
     }
 
     @Test("an error that runs to paragraphs stays one line, and a short one")
-    func longText() {
+    func longText() throws {
         let journal = SessionJournal(fileURL: temporaryFile())
         journal.append("first\nsecond\tthird " + String(repeating: "x", count: 2_000), at: 1)
         let entries = journal.entries()
-        #expect(entries.count == 1)
+        try #require(entries.count == 1)
         #expect(entries[0].text.hasPrefix("first second third x"))
         #expect(entries[0].text.count <= SessionJournal.textLimit + 1)
     }

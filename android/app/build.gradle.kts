@@ -75,6 +75,7 @@ android {
     sourceSets {
         getByName("test") {
             kotlin.srcDir("../core/src/testSupport/kotlin")
+            kotlin.srcDir("../core/src/testSupportJvm/kotlin")
         }
         getByName("androidTest") {
             kotlin.srcDir("../core/src/testSupport/kotlin")
@@ -134,5 +135,7 @@ dependencies {
 tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("ozen.fixtures", rootProject.file("../Tests/Fixtures").absolutePath)
+    inputs.file(rootProject.file("../Tests/Fixtures/logic/alert-channels.json"))
     inputs.file(rootProject.file("../Tests/Fixtures/logic/long-lecture.json"))
+    inputs.file(rootProject.file("../Tests/Fixtures/logic/first-appearance-start.json"))
 }

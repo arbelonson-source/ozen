@@ -2,6 +2,8 @@ package com.arbelonson.ozen.core
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -72,6 +74,20 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
  * backups itself (a no-backup directory or backup rules).
  */
 class ProblemAudioStore(val directory: File, val keep: Int = 5) {
+    @Volatile private var deletions = 0L
+
+    // Mark on the UI thread, write on the worker. Delete all either removes
+    // a completed write or prevents an older mark from recreating the clip.
+    fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant): () -> File? {
+        if (samples.isEmpty()) return { null }
+        val atMark = deletions
+        return {
+            synchronized(this) {
+                if (atMark == deletions) save(samples, sampleRate, at) else null
+            }
+        }
+    }
+
     fun save(samples: FloatArray, sampleRate: Int, at: Instant): File? {
         if (samples.isEmpty()) return null
         val file = File(directory, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}.wav")
@@ -89,15 +105,35 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
         return file
     }
 
+    private fun isClip(name: String): Boolean = name.startsWith("problem-") && name.endsWith(".wav")
+
     fun clips(): List<File> {
+        if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return emptyList()
         val names = directory.list()?.toList() ?: emptyList()
-        return names.filter { it.startsWith("problem-") && it.endsWith(".wav") }
+        return names.filter(::isClip)
             .sortedDescending()
             .map { File(directory, it) }
+            .filter { Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
     }
 
     fun remove(file: File) {
         file.delete()
+    }
+
+    // An unreadable folder must leave Delete all available for another try.
+    fun hasPendingDeletion(): Boolean = deletionTargets()?.isNotEmpty() ?: true
+
+    private fun deletionTargets(): List<File>? = try {
+        val folder = directory.toPath()
+        when {
+            Files.notExists(folder, NOFOLLOW_LINKS) -> emptyList()
+            !Files.isDirectory(folder, NOFOLLOW_LINKS) -> null
+            else -> directory.listFiles()?.filter { file ->
+                isClip(file.name) || (file.name.startsWith("private-") && file.name.endsWith(".tmp"))
+            }
+        }
+    } catch (_: SecurityException) {
+        null
     }
 
     /**
@@ -105,9 +141,23 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
      * voice, and deleting everything must not leave it behind - nor the
      * copy a save the system cut short left in the folder.
      */
+    @Synchronized
     fun deleteAll() {
-        for (clip in clips()) remove(clip)
-        for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
+        deletions++
+        val files = deletionTargets() ?: throw IOException("Could not list problem clips")
+        var failed = false
+        for (file in files) {
+            try {
+                val path = file.toPath()
+                if (Files.isRegularFile(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+                else if (!Files.notExists(path, NOFOLLOW_LINKS)) failed = true
+            } catch (_: IOException) {
+                failed = true
+            } catch (_: SecurityException) {
+                failed = true
+            }
+        }
+        if (failed) throw IOException("Could not delete all problem clips")
     }
 
     /**
@@ -126,8 +176,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
                 continue
             }
             if (instant.toEpochMilli() / 1000.0 >= olderThan) continue
-            remove(clip)
-            deleted += 1
+            if (clip.delete()) deleted += 1
         }
         return deleted
     }

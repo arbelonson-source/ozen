@@ -36,82 +36,125 @@ struct SoundAlertsView: View {
         List {
             Section {
                 Toggle(tr("התראות על צלילים", "Sound alerts"), isOn: $viewModel.soundAlertPreferences.isEnabled)
+                    .fontWeight(.semibold)
                 floorPicker
                     .disabled(!viewModel.soundAlertPreferences.isEnabled)
+                alertNote(
+                    tr("אוזן היא כלי עזר, ולא מערכת התרעה מאושרת. אל תסתמכו עליה במצבים שבהם אפשר להיפגע או בשעת חירום: השאירו את גלאי העשן במקומם, ואת ההתרעות של פיקוד העורף פעילות.", "Ozen is a helper, not a certified alarm. Don’t rely on it where you could be hurt or in an emergency: keep your smoke alarms, and keep official emergency alerts turned on."),
+                    systemImage: "exclamationmark.triangle.fill"
+                )
             } footer: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(tr("אוזן היא כלי עזר, ולא מערכת התרעה מאושרת. אל תסתמכו עליה במצבים שבהם אפשר להיפגע או בשעת חירום: השאירו את גלאי העשן במקומם, ואת ההתרעות של פיקוד העורף פעילות.", "Ozen is a helper, not a certified alarm. Don’t rely on it where you could be hurt or in an emergency: keep your smoke alarms, and keep official emergency alerts turned on."))
-                    Text(tr("הזיהוי נעשה בטלפון בלבד, על אותו קול שמשמש לכתוביות. אותו צליל לא יופיע שוב במשך 20 שניות.", "Detection happens only on the phone, using the same audio as the captions. The same sound won’t appear again for 20 seconds."))
-                    // The Night alerts checklist's own words, which are the
-                    // phone's: in Hebrew this line named Focus and its app
-                    // list with words a Hebrew iPhone's Settings don't use.
-                    Text(tr("בהגדרות ← ריכוז, ב״שינה״ וב״נא לא להפריע״, הוסיפו את אוזן לרשימת היישומים המורשים. התראות על צלילים דחופים יכולות להופיע בזמן ריכוז אם התראות רגישות לזמן מופעלות גם לאוזן וגם במצב הריכוז הפעיל.", "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus."))
-                }
+                Text(tr("הזיהוי נעשה בטלפון בלבד, על אותו קול שמשמש לכתוביות. אותו צליל לא יופיע שוב במשך 20 שניות.", "Detection happens only on the phone, using the same audio as the captions. The same sound won’t appear again for 20 seconds."))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             SoundsOnlySection(viewModel: viewModel)
-            cameraLightSection
-            if viewModel.soundAlertPreferences.isEnabled {
-                Section { NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground) }
-            }
-
+            notificationSection
             vibrationSamples
-
-            ForEach(grouped, id: \.0) { importance, events in
-                Section {
-                    ForEach(events) { event in
-                        SoundEventRow(
-                            event: event,
-                            isSupported: SoundEventCatalog.sameSound(as: event.identifier).contains { viewModel.isSoundEventSupported($0) },
-                            isOn: Binding(
-                                get: { !viewModel.soundAlertPreferences.isMuted(event.identifier) },
-                                set: { viewModel.setSoundEvent(event.identifier, muted: !$0) }
-                            ),
-                            nearMiss: viewModel.pipeline.soundNearMisses.entry(for: event),
-                            isSensitive: Binding(
-                                get: { viewModel.soundAlertPreferences.isSensitive(event.identifier) },
-                                set: { viewModel.setSoundEvent(event.identifier, sensitive: $0) }
-                            )
-                        )
-                        .disabled(!viewModel.soundAlertPreferences.isEnabled
-                                  || importance < viewModel.soundAlertPreferences.minimumImportance)
-                    }
-                } header: {
-                    Label(Self.groupName(importance), systemImage: Self.groupImage(importance))
-                } footer: {
-                    if !viewModel.soundAlertPreferences.isEnabled || importance < viewModel.soundAlertPreferences.minimumImportance {
-                        Text(Self.silencedGroupNote(alertsOn: viewModel.soundAlertPreferences.isEnabled, floor: viewModel.soundAlertPreferences.minimumImportance))
-                    }
-                }
-            }
 
             if viewModel.knownSoundIdentifiers == nil {
                 Section {
-                    Text(tr("אי אפשר לבדוק אילו צלילים המכשיר הזה מזהה; כל הצלילים מוצגים.", "Can’t check which sounds this device recognizes; all sounds are shown."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    alertNote(
+                        tr("אי אפשר לבדוק אילו צלילים המכשיר הזה מזהה; כל הצלילים מוצגים.", "Can’t check which sounds this device recognizes; all sounds are shown."),
+                        systemImage: "questionmark.circle.fill"
+                    )
                 }
             }
+
+            ForEach(grouped, id: \.0) { importance, events in
+                soundGroup(importance, events: events)
+            }
         }
+        .headerProminence(.increased)
         .accessibilityIdentifier("soundAlertsScreen")
         .navigationTitle(tr("צלילים בבית", "Sounds at home"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var cameraLightSection: some View {
-        Section {
+    private var iconAndText: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+    }
+
+    private func alertNote(_ message: String, systemImage: String) -> some View {
+        iconAndText {
+            Image(systemName: systemImage)
+                .foregroundStyle(.readable(.orange))
+                .accessibilityHidden(true)
+            Text(message)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline)
+    }
+
+    private var notificationSection: some View {
+        let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences)
+        return Section {
             if CameraTorch.exists {
-                Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
-                    .accessibilityIdentifier("flashCameraLightToggle")
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
+                        .accessibilityIdentifier("flashCameraLightToggle")
+                    Text(tr("המתג הזה פועל רק כשהטלפון לא נעול ואוזן מוצגת על המסך.", "This switch works only when the phone is unlocked and Ozen is on screen."))
+                        .font(.footnote)
+                        .foregroundStyle(.readable(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Label(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), systemImage: "flashlight.off.fill")
+            }
+            if advice != nil {
+                NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground)
+            }
+        } footer: {
+            if let advice {
+                Text(advice)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    /// Each kind of alert vibrates differently, which only helps once she
-    /// knows which is which: these let her, or whoever sets the phone up
-    /// with her, feel each one.
+    static func focusAdvice(for preferences: SoundAlertPreferences) -> String? {
+        guard preferences.isEnabled else { return nil }
+        return tr("בהגדרות ← ריכוז, ב״שינה״ וב״נא לא להפריע״, הוסיפו את אוזן לרשימת היישומים המורשים. התראות על צלילים דחופים יכולות להופיע בזמן ריכוז אם התראות רגישות לזמן מופעלות גם לאוזן וגם במצב הריכוז הפעיל.", "In Settings > Focus, allow Ozen under Apps for Sleep and Do Not Disturb. Urgent sound alerts may get through Focus if Time Sensitive notifications are enabled for Ozen and the active Focus.")
+    }
+
+    private func soundGroup(_ importance: SoundEvent.Importance, events: [SoundEvent]) -> some View {
+        let note = Self.silencedGroupNote(for: importance, preferences: viewModel.soundAlertPreferences)
+        return Section {
+            if let note {
+                alertNote(note, systemImage: "bell.slash.fill")
+            }
+            ForEach(events) { event in
+                SoundEventRow(
+                    event: event,
+                    isSupported: SoundEventCatalog.sameSound(as: event.identifier).contains { viewModel.isSoundEventSupported($0) },
+                    isOn: Binding(
+                        get: { !viewModel.soundAlertPreferences.isMuted(event.identifier) },
+                        set: { viewModel.setSoundEvent(event.identifier, muted: !$0) }
+                    ),
+                    nearMiss: viewModel.pipeline.soundNearMisses.entry(for: event),
+                    isSensitive: Binding(
+                        get: { viewModel.soundAlertPreferences.isSensitive(event.identifier) },
+                        set: { viewModel.setSoundEvent(event.identifier, sensitive: $0) }
+                    )
+                )
+                .disabled(note != nil)
+                .accessibilityHint(note ?? "")
+            }
+        } header: {
+            Label {
+                Text(Self.groupName(importance))
+            } icon: {
+                Image(systemName: Self.groupImage(importance))
+                    .foregroundStyle(.readable(Self.tint(importance)))
+                    .accessibilityHidden(true)
+            }
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+        }
+    }
+
     private var vibrationSamples: some View {
         Section {
             sampleButton(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), vibration: .pattern(for: .critical), importance: .critical)
@@ -121,6 +164,8 @@ struct SoundAlertsView: View {
             sampleButton(tr("מישהו מתחיל לדבר אחרי שקט", "Someone starts speaking after silence"), vibration: .speechResumed)
         } header: {
             Text(tr("הרטט של כל התראה", "How each alert feels"))
+                .textCase(nil)
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text(tr("כשהאפליקציה פתוחה, לכל סוג התראה רטט שונה, כך שאפשר לדעת מה קרה גם בלי להסתכל. הקישו כדי לנסות.", "When the app is open, each kind of alert vibrates differently, so you can tell what happened without looking. Tap to feel it."))
         }
@@ -133,13 +178,26 @@ struct SoundAlertsView: View {
             AlertHapticPlayer.shared.play(vibration)
             viewModel.flashCameraLight(for: vibration, importance: importance)
         } label: {
-            Label(title, systemImage: "iphone.radiowaves.left.and.right")
+            iconAndText {
+                Image(systemName: "iphone.radiowaves.left.and.right")
+                    .accessibilityHidden(true)
+                Text(title)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(title)
         .accessibilityHint(tr("הקישו כדי להרגיש את הרטט", "Tap to feel the vibration"))
     }
 
-    /// Under a group whose switches stay as they were saved but can't alert,
-    /// so a doorbell that still reads "on" isn't trusted to wake anyone.
+    // A saved switch can still read "on" even when the whole group is silent.
+    static func silencedGroupNote(for group: SoundEvent.Importance, preferences: SoundAlertPreferences) -> String? {
+        guard !preferences.isEnabled || group < preferences.minimumImportance else { return nil }
+        return silencedGroupNote(alertsOn: preferences.isEnabled, floor: preferences.minimumImportance)
+    }
+
     static func silencedGroupNote(alertsOn: Bool, floor: SoundEvent.Importance) -> String {
         alertsOn
             ? tr("על הצלילים האלה לא תקבלו התראה עכשיו, כי למעלה נבחר ״%1״.", "You won’t be alerted to these sounds now, because “%1” is chosen above.", args: ["\(floorName(floor))"])
@@ -178,50 +236,52 @@ struct SoundAlertsView: View {
     }
 }
 
-private struct SoundEventRow: View {
+struct SoundEventLabel: View {
+    let event: SoundEvent
+    let isSupported: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
+
+    var body: some View {
+        let layout = BannerIconLayout.layout(at: dynamicTypeSize)
+        layout {
+            Image(systemName: event.systemImage)
+                .accessibilityHidden(true)
+                .foregroundStyle(.readable(SoundAlertsView.tint(event.importance)))
+                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : iconWidth)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(event.name)
+                if !isSupported {
+                    Text(tr("לא נתמך במכשיר הזה", "Not supported on this device"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct SoundEventRow: View {
     let event: SoundEvent
     let isSupported: Bool
     @Binding var isOn: Bool
     let nearMiss: SoundNearMisses.Entry?
     @Binding var isSensitive: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    // The symbol grows with the text: at the largest sizes a fixed 28
-    // points let it spill over the sound's name.
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
-
-    private var nudgeLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout())
-    }
+    @Environment(\.isEnabled) private var groupIsEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $isOn) {
-                HStack(spacing: 12) {
-                    Image(systemName: event.systemImage)
-                        .accessibilityHidden(true)
-                        .foregroundStyle(.readable(SoundAlertsView.tint(event.importance)))
-                        .frame(width: iconWidth)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(event.name)
-                        if !isSupported {
-                            Text(tr("לא נתמך במכשיר הזה", "Not supported on this device"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                SoundEventLabel(event: event, isSupported: isSupported)
             }
             .disabled(!isSupported)
             .foregroundStyle(isSupported ? .primary : .secondary)
             .accessibilityIdentifier("soundRow-\(event.identifier)")
 
-            // Offered after a near miss, and kept while it is on: a sound
-            // marked sensitive stops being a near miss, and if the lower
-            // floor then brings false alarms she needs the way back without
-            // turning the sound off altogether.
-            if isSupported, isOn, nearMiss != nil || isSensitive {
+            // Keep the undo action after a near miss clears, but only
+            // promise an alert when this group can actually sound.
+            if groupIsEnabled, isSupported, isOn, nearMiss != nil || isSensitive {
                 sensitivityNudge(nearMiss)
             }
         }
@@ -232,21 +292,22 @@ private struct SoundEventRow: View {
         let caption = nearMiss.map {
             tr("נשמע ב־%1%, קצת חלש מדי", "Heard at %1%, a bit too faint", args: ["\(Int(($0.bestConfidence * 100).rounded()))"])
         } ?? tr("יש התראה גם על צליל חלש. הקישו כדי לבטל.", "Alerts on a faint sound too. Tap to undo.")
-        nudgeLayout {
+        VStack(alignment: .leading, spacing: 6) {
             Text(caption)
-                .font(.caption)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
-            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
             let toggleName = tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too")
             Toggle(isOn: $isSensitive) {
                 Text(toggleName)
-                    .font(.caption.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 44)
             }
             .toggleStyle(.button)
-            .accessibilityLabel(toggleName + ". " + caption)
+            .accessibilityLabel(event.name + ". " + toggleName + ". " + caption)
+            .accessibilityIdentifier("soundSensitivityToggle-\(event.identifier)")
         }
-        .accessibilityIdentifier("soundSensitivityToggle-\(event.identifier)")
     }
 }

@@ -171,6 +171,8 @@ data class EngineUnavailability(
     val downloadMegabytes: Int? = null,
     /** For `NotEnoughStorage`: how much more room has to be freed, when known. */
     val missingMegabytes: Int? = null,
+    /** The download lost its connection. Keep this reason if it then has to wait for Wi-Fi. */
+    val connectionLost: Boolean = false,
 ) : Exception() {
     enum class Kind(val rawValue: String) {
         PermissionDenied("permissionDenied"),
@@ -372,6 +374,17 @@ interface TranscriptionEngine {
      * at a pause waits for this to be false, or restarting cuts that speech off.
      */
     val hasUndecodedSpeech: Boolean get() = false
+
+    /** Samples classified by this stream, including replay. */
+    val intakeSamples: Long? get() = null
+
+    /**
+     * How many final lines the current stream has yielded so far. The
+     * pipeline handles them a moment after they are yielded, so a model
+     * taking over also waits until it has handled this many, or the restart
+     * drops the last line.
+     */
+    val finalsYielded: Int get() = 0
 
     /** Whether this engine says when its stream is connected ([setConnectionReport]). */
     val reportsConnection: Boolean get() = false

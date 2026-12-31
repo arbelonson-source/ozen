@@ -48,6 +48,7 @@ import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.ScheduledRetry
+import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.WhisperModelCatalog
@@ -95,6 +96,11 @@ class PhasePresentation private constructor(
     val isBusy: Boolean = false,
     val action: Action = Action.None,
 ) {
+    fun withSoundWarning(stopped: Boolean): PhasePresentation =
+        if (!stopped) this else PhasePresentation(
+            title, StoppedCaptionsNotice.withSoundWarning(detail), systemImage, tint, progress, isBusy, action,
+        )
+
     enum class Action {
         None,
         Start,
@@ -162,6 +168,7 @@ class PhasePresentation private constructor(
         get() {
             val detail = detail ?: return null
             if (action == Action.None) return detail
+            if (action == Action.StopSpeaking) return detail.substringBefore(" · ")
             val hints = listOf(
                 tr("הקישו כדי להשהות", "Tap to pause"),
                 tr("הקישו כדי להמשיך", "Tap to continue"),
@@ -217,6 +224,8 @@ class PhasePresentation private constructor(
             pausedForRecording: Boolean = false,
             soundAlertsPaused: Boolean = false,
             coveredByStarterModel: Boolean = false,
+            soundAlertsNotWorking: Boolean = false,
+            soundsOnlyStartingAgain: Boolean = false,
         ): PhasePresentation {
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
@@ -227,18 +236,25 @@ class PhasePresentation private constructor(
             val onlySounds = soundsOnly && !pausedForSpeech && (phase == PipelinePhase.Idle || phase == PipelinePhase.Paused)
             if (onlySounds && interruptedBySystem) {
                 return PhasePresentation(
-                    title = tr("ההתראות על צלילים מושהות בגלל שיחה", "Sound alerts paused for a call"),
-                    detail = tr("הן ימשיכו לבד כשהשיחה תסתיים", "They’ll continue on their own when the call ends"),
+                    title = tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app"),
+                    detail = tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
                 )
             }
             if (onlySounds && !pausedForRecording) {
+                // The night notification shows this title, and someone asleep
+                // trusts it for a smoke alarm: sounds alone being chosen is
+                // not enough to say that they are listened for.
                 return PhasePresentation(
-                    title = tr("מאזינה לצלילים בלבד", "Listening for sounds only"),
+                    title = when {
+                        soundsOnlyStartingAgain -> tr("ההתראות על צלילים מופעלות מחדש", "Sound alerts are starting again")
+                        soundAlertsNotWorking -> StoppedCaptionsNotice.soundAlertsNotWorkingTitle()
+                        else -> tr("מאזינה לצלילים בלבד", "Listening for sounds only")
+                    },
                     detail = tr("הקישו כדי להחזיר כתוביות", "Tap to bring captions back"),
                     systemImage = "ear",
-                    tint = PhaseTint.Active,
+                    tint = if (soundsOnlyStartingAgain || soundAlertsNotWorking) PhaseTint.Attention else PhaseTint.Active,
                     action = if (phase == PipelinePhase.Idle) Action.Start else Action.Resume,
                 )
             }
@@ -348,6 +364,10 @@ class PhasePresentation private constructor(
                     coverReason == EngineUnavailability.Kind.HomeServerUnreachable &&
                     HomeServer.languageCoverDetail(coverDetail, spokenLanguage) != null ->
                     listening(HomeServer.languageCoverDetail(coverDetail, spokenLanguage)!!, Action.Pause)
+
+                coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer &&
+                    coverReason == EngineUnavailability.Kind.HomeServerUnreachable && coverDetail == HomeServer.CODE_NOT_OPENED ->
+                    listening(HomeServer.codeNotOpenedTitle() + " · " + tr("הקישו כדי להשהות", "Tap to pause"), Action.Pause)
 
                 coveringForCloud && coveredEngine == TranscriptionEngineKind.HomeServer ->
                     listening(
@@ -479,15 +499,17 @@ class PhasePresentation private constructor(
             ) {
                 // Without the phone's own model nothing can cover for the
                 // computer, so the way out is a backup, not another retry.
+                val backupDetail = if (scheduledRetry != null) {
+                    tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
+                } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability) || HomeServer.codeNotOpened(failure.engineUnavailability)) {
+                    tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
+                } else {
+                    HomeServer.unreachableBackupDetail()
+                }
                 result = PhasePresentation(
                     title = result.title,
-                    detail = if (scheduledRetry != null) {
-                        tr("מנסים שוב אוטומטית · הקישו כדי להוסיף גיבוי בטלפון", "Trying again on its own · Tap to add a backup on the phone")
-                    } else if (HomeServer.answeredWrongly(failure.engineUnavailability) || HomeServer.languageNotCovered(failure.engineUnavailability)) {
-                        tr("הקישו כדי להוסיף גיבוי בטלפון", "Tap to add a backup on the phone")
-                    } else {
-                        HomeServer.unreachableBackupDetail()
-                    },
+                    // A code that keeps not opening is the phone's own trouble: the restart advice stays beside the backup.
+                    detail = if (HomeServer.codeNotOpened(failure.engineUnavailability)) HomeServer.codeNotOpenedAdvice() + " · " + backupDetail else backupDetail,
                     systemImage = result.systemImage,
                     tint = PhaseTint.Attention,
                     isBusy = scheduledRetry != null,
@@ -770,6 +792,14 @@ class PhasePresentation private constructor(
                         systemImage = "globe",
                         tint = PhaseTint.Attention,
                         action = Action.OpenEngineSettings,
+                    )
+                } else if (HomeServer.codeNotOpened(engineFailure)) {
+                    PhasePresentation(
+                        title = HomeServer.codeNotOpenedTitle(),
+                        detail = HomeServer.codeNotOpenedAdvice() + " · " + tr("הקישו כדי לנסות שוב", "Tap to try again"),
+                        systemImage = "key",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
                     )
                 } else if (HomeServer.answeredWrongly(engineFailure)) {
                     PhasePresentation(

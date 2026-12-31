@@ -2673,6 +2673,574 @@
   {
    "alerts": [
     {
+     "phrase": "גבי"
+    },
+    {
+     "phrase": "דינה"
+    },
+    {
+     "phrase": "אשר"
+    },
+    {
+     "phrase": "חיים"
+    },
+    {
+     "phrase": "מיכה"
+    },
+    {
+     "phrase": "גדי"
+    },
+    {
+     "phrase": "עדה"
+    },
+    {
+     "phrase": "צבי"
+    },
+    {
+     "phrase": "שמחה"
+    },
+    {
+     "phrase": "ורד"
+    },
+    {
+     "phrase": "רז"
+    },
+    {
+     "phrase": "מור"
+    }
+   ],
+   "text": "לגבי ולגבי שלגבי מדינה ומדינה שמדינה כאשר וכאשר מאשר ומאשר שמאשר באשר ובאשר החיים והחיים שהחיים כשהחיים בחיים ובחיים שבחיים לחיים ולחיים מהחיים שמיכה ושמיכה בגדי ובגדי שבגדי ועדה העדה והעדה מצבי ומצבי בשמחה ובשמחה השמחה והשמחה הורד והורד מורד שורד ברז וברז שמור ושמור",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 1",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "תום"
+    },
+    {
+     "phrase": "רוני"
+    },
+    {
+     "phrase": "רונית"
+    },
+    {
+     "phrase": "רינה"
+    },
+    {
+     "phrase": "רות"
+    },
+    {
+     "phrase": "רותי"
+    },
+    {
+     "phrase": "נעה"
+    },
+    {
+     "phrase": "ליאת"
+    },
+    {
+     "phrase": "אפרת"
+    },
+    {
+     "phrase": "גיא"
+    },
+    {
+     "phrase": "גילה"
+    },
+    {
+     "phrase": "דליה"
+    }
+   ],
+   "text": "בתום ובתום כתום וכתום כרוני וכרוני כרונית וכרונית מרינה ומרינה שרות ושרות כשרות וכשרות שרותי ושרותי הנעה מנעה מליאת מאפרת שגיא ושגיא הגיא מגילה ומגילה מדליה ומדליה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 2",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "חיה"
+    },
+    {
+     "phrase": "טובה"
+    },
+    {
+     "phrase": "יהודית"
+    },
+    {
+     "phrase": "יפה"
+    },
+    {
+     "phrase": "ירדן"
+    },
+    {
+     "phrase": "ישי"
+    },
+    {
+     "phrase": "מתן"
+    },
+    {
+     "phrase": "נתי"
+    },
+    {
+     "phrase": "סתיו"
+    },
+    {
+     "phrase": "עומר"
+    },
+    {
+     "phrase": "פרי"
+    },
+    {
+     "phrase": "ציון"
+    }
+   ],
+   "text": "שחיה ושחיה החיה והחיה הטובה והטובה לטובה ולטובה היהודית והיהודית היפה והיפה הירדן והירדן שישי ושישי שלישי במתן שנתי ושנתי הסתיו והסתיו בסתיו העומר בעומר כפרי וכפרי לציון הציון והציון",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 3",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "צילה"
+    },
+    {
+     "phrase": "קרן"
+    },
+    {
+     "phrase": "רן"
+    },
+    {
+     "phrase": "רם"
+    },
+    {
+     "phrase": "רפי"
+    },
+    {
+     "phrase": "רענן"
+    },
+    {
+     "phrase": "שרון"
+    },
+    {
+     "phrase": "תמי"
+    },
+    {
+     "phrase": "ברכה"
+    },
+    {
+     "phrase": "לילי"
+    },
+    {
+     "phrase": "ליה"
+    },
+    {
+     "phrase": "מאי"
+    }
+   ],
+   "text": "הצילה והצילה מצילה שקרן ושקרן הקרן והקרן מרן שמרן כרם וכרם ברם מרפי לרענן מרענן ומרענן השרון כשרון וכשרון כתמי וכתמי הברכה והברכה בברכה ובברכה שלילי ושלילי כליה וכליה במאי ובמאי שמאי ושמאי",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 4",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נויה"
+    },
+    {
+     "phrase": "נוי"
+    },
+    {
+     "phrase": "נורה"
+    },
+    {
+     "phrase": "עוז"
+    },
+    {
+     "phrase": "עידו"
+    },
+    {
+     "phrase": "עידן"
+    },
+    {
+     "phrase": "צור"
+    },
+    {
+     "phrase": "קים"
+    },
+    {
+     "phrase": "מלכה"
+    },
+    {
+     "phrase": "אורה"
+    },
+    {
+     "phrase": "אמיתי"
+    },
+    {
+     "phrase": "בלה"
+    }
+   ],
+   "text": "בנויה ובנויה שנויה בנוי ובנוי מנוי ומנוי שנוי מנורה ומנורה מעוז העידו והעידו העידן בעידן מצור ומצור הקים והקים שהקים להקים מקים ומקים שקים ממלכה וממלכה המלכה והמלכה ולכאורה האמיתי והאמיתי מבלה ומבלה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 5",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דור"
+    },
+    {
+     "phrase": "דורי"
+    },
+    {
+     "phrase": "הגר"
+    },
+    {
+     "phrase": "הלן"
+    },
+    {
+     "phrase": "ורדה"
+    },
+    {
+     "phrase": "יערה"
+    },
+    {
+     "phrase": "לב"
+    },
+    {
+     "phrase": "סופי"
+    },
+    {
+     "phrase": "שאול"
+    },
+    {
+     "phrase": "שון"
+    },
+    {
+     "phrase": "רני"
+    },
+    {
+     "phrase": "תרצה"
+    }
+   ],
+   "text": "כדור וכדור הדור והדור כדורי וכדורי מהגר ומהגר להלן ולהלן שלהלן הורדה והורדה להורדה שיערה ושיערה כלב וכלב שלב ושלב הסופי והסופי בסופי לשאול ולשאול לשון ולשון ששון שמשון שמרני שתרצה ושתרצה",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 6",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "עלי"
+    },
+    {
+     "phrase": "חסן"
+    },
+    {
+     "phrase": "קרין"
+    },
+    {
+     "phrase": "אלה"
+    },
+    {
+     "phrase": "ים"
+    },
+    {
+     "phrase": "שי"
+    },
+    {
+     "phrase": "רון"
+    },
+    {
+     "phrase": "אור"
+    }
+   ],
+   "text": "בעלי ובעלי שבעלי מחסן ומחסן להקרין מקרין שאלה ושאלה מים ומים שמים שים ושים משי ומשי כשרון וכשרון מאור",
+   "note": "everyday words that spell a prefix and a common name: Hebrew, 7",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "امل"
+    },
+    {
+     "phrase": "ريم"
+    },
+    {
+     "phrase": "دينا"
+    },
+    {
+     "phrase": "هند"
+    },
+    {
+     "phrase": "مها"
+    }
+   ],
+   "text": "كامل وكامل كريم وكريم لدينا ولدينا فلدينا الهند والهند بالهند للهند فمها",
+   "note": "everyday words that spell a prefix and a common name: Arabic",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "надя"
+    },
+    {
+     "phrase": "люба"
+    },
+    {
+     "phrase": "костя"
+    },
+    {
+     "phrase": "том"
+    },
+    {
+     "phrase": "дана"
+    },
+    {
+     "phrase": "женя"
+    },
+    {
+     "phrase": "люда"
+    },
+    {
+     "phrase": "леся"
+    },
+    {
+     "phrase": "нина"
+    },
+    {
+     "phrase": "мая"
+    },
+    {
+     "phrase": "рада"
+    },
+    {
+     "phrase": "ната"
+    },
+    {
+     "phrase": "аня"
+    }
+   ],
+   "text": "надо любой костей тому дано дані жена жены жену женой люди людей леса лесу нині має маю ради нато ані",
+   "note": "everyday words that read as a case form of a common name: Russian and Ukrainian",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גבי"
+    },
+    {
+     "phrase": "דינה"
+    },
+    {
+     "phrase": "אשר"
+    },
+    {
+     "phrase": "עלי"
+    }
+   ],
+   "text": "דיברתי עם גבי ודינה הלכה לאשר ושעלי יבוא",
+   "note": "the same names still fire alone and behind other prefixes",
+   "matches": [
+    {
+     "phrase": "גבי",
+     "matchedText": "גבי",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "דינה",
+     "matchedText": "ודינה",
+     "wordIndex": 3
+    },
+    {
+     "phrase": "אשר",
+     "matchedText": "לאשר",
+     "wordIndex": 5
+    },
+    {
+     "phrase": "עלי",
+     "matchedText": "ושעלי",
+     "wordIndex": 6
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Надя"
+    },
+    {
+     "phrase": "Люба"
+    },
+    {
+     "phrase": "Том"
+    }
+   ],
+   "text": "Наде и Любе и Тома",
+   "note": "the same Russian names still fire in their other case forms",
+   "matches": [
+    {
+     "phrase": "Надя",
+     "matchedText": "Наде",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Люба",
+     "matchedText": "Любе",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "Том",
+     "matchedText": "Тома",
+     "wordIndex": 4
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "שלמה"
+    },
+    {
+     "phrase": "מיכל"
+    }
+   ],
+   "text": "של מה זה מי כל האנשים",
+   "note": "two everyday words side by side are not glued into a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה הבן. ציון בא מחר",
+   "note": "a name is not glued across the end of a sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן.” ציון בא מחר",
+   "note": "a period before a closing quotation mark ends the sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Maryann"
+    }
+   ],
+   "text": "“Mary.” Ann is here",
+   "note": "a quoted English sentence cannot supply half a name",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "“זה בן?” ציון בא מחר",
+   "note": "a quoted question ends the sentence",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן!״ ציון בא מחר",
+   "note": "a Hebrew double quote after an exclamation mark does not hide the boundary",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה בן…׳ ציון בא מחר",
+   "note": "a Hebrew single quote after an ellipsis does not hide the boundary",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "זה (\"בן.\") ציון בא מחר",
+   "note": "a sentence can end inside nested quotes and parentheses",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "בנציון"
+    }
+   ],
+   "text": "“בן” ציון בא מחר",
+   "note": "a closing quote alone leaves a split name intact",
+   "matches": [
+    {
+     "phrase": "בנציון",
+     "matchedText": "בן ציון",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Can"
+    },
+    {
+     "phrase": "Won"
+    }
+   ],
+   "text": "I don't know, I can't and I won’t",
+   "note": "an English n't is not a nickname ending",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Don"
+    },
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "Don't call Don or Dana'le",
+   "note": "the names themselves and a nickname ending still fire",
+   "matches": [
+    {
+     "phrase": "Don",
+     "matchedText": "Don",
+     "wordIndex": 2
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "Dana'le",
+     "wordIndex": 4
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
      "phrase": "Dan"
     }
    ],
@@ -3037,6 +3605,96 @@
      "phrase": "קופת חולים",
      "matchedText": "קופת חולים",
      "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גבי"
+    }
+   ],
+   "text": "גבי יש עדכון לגבי מחר",
+   "note": "only the first word is a name. The later word means about",
+   "matches": [
+    {
+     "phrase": "גבי",
+     "matchedText": "גבי",
+     "wordIndex": 0
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "נוי"
+    }
+   ],
+   "text": "בית שבנוי היטב",
+   "note": "an extra Hebrew prefix still leaves the word meaning built",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "מתן עזרה"
+    }
+   ],
+   "text": "הצוות עוסק במתן עזרה ראשונה",
+   "matches": [
+    {
+     "phrase": "מתן עזרה",
+     "matchedText": "במתן עזרה",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "דינה לוי"
+    }
+   ],
+   "text": "קיבלתי הודעה מדינה לוי",
+   "matches": [
+    {
+     "phrase": "דינה לוי",
+     "matchedText": "מדינה לוי",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גדי ים"
+    }
+   ],
+   "text": "קניתי בגדי ים",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גיא כהן"
+    }
+   ],
+   "text": "שגיא כהן הגיע",
+   "matches": []
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "גבי לוי"
+    }
+   ],
+   "text": "התקשרתי לגבי לוי",
+   "note": "a matching surname disambiguates the prefixed first name",
+   "matches": [
+    {
+     "phrase": "גבי לוי",
+     "matchedText": "לגבי לוי",
+     "wordIndex": 1
     }
    ]
   },
@@ -4859,6 +5517,42 @@
      "wordIndex": 1
     }
    ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDana ש\ufb3eDana ו\ufb3bDana בא",
+   "note": "Hebrew final letters: a prefix whose last letter is written with its dagesh as one presentation-form letter (a mem, a kaf) still finds a name written in other letters behind it",
+   "matches": [
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3eDana",
+     "wordIndex": 0
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ש\ufb3eDana",
+     "wordIndex": 1
+    },
+    {
+     "phrase": "Dana",
+     "matchedText": "ו\ufb3bDana",
+     "wordIndex": 2
+    }
+   ]
+  },
+  {
+   "alerts": [
+    {
+     "phrase": "Dana"
+    }
+   ],
+   "text": "ו\ufb3eDanaher ט\ufb3eDana בא",
+   "note": "Hebrew final letters: a presentation-form mem does not make the name fire inside a longer word, or behind letters that are not a prefix",
+   "matches": []
   }
  ]
 }

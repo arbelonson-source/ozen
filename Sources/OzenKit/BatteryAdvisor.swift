@@ -67,6 +67,17 @@ public struct BatteryAdvisor: Sendable, Equatable {
 
     private var warnedLow = false
     private var warnedCritical = false
+    private var dismissed = false
+    private var current: BatteryWarning?
+    public private(set) var warningCount = 0
+
+    public func banner(watching: Bool) -> BatteryWarning? {
+        watching && !dismissed ? current : nil
+    }
+
+    public mutating func dismiss() {
+        dismissed = true
+    }
 
     public init(lowThreshold: Float = 0.20, criticalThreshold: Float = 0.10, rearmMargin: Float = 0.05) {
         self.lowThreshold = lowThreshold
@@ -78,11 +89,14 @@ public struct BatteryAdvisor: Sendable, Equatable {
     /// until they are stopped or paused. A failure counts too: captions
     /// retrying, or the microphone kept on for sounds alone, run the
     /// battery down, and the moment between two attempts took the warning
-    /// down, never to come back once given.
+    /// down, never to come back once given. A refused microphone permission
+    /// is the exception: nothing runs and nothing retries until the person
+    /// changes it in Settings.
     public static func watches(_ phase: PipelinePhase, soundsOnly: Bool = false) -> Bool {
         switch phase {
         case .idle, .paused: return soundsOnly
-        case .requestingMicrophonePermission, .preparingEngine, .startingAudio, .listening, .failed: return true
+        case .requestingMicrophonePermission, .preparingEngine, .startingAudio, .listening: return true
+        case .failed(let failure): return failure.kind != .microphonePermissionDenied
         }
     }
 
@@ -91,22 +105,21 @@ public struct BatteryAdvisor: Sendable, Equatable {
     /// once per threshold per discharge.
     public mutating func update(level: Float?, isPluggedIn: Bool) -> BatteryWarning? {
         self.isPluggedIn = isPluggedIn
+        current = nil
         guard let level, level >= 0 else { return nil }
         if level > lowThreshold + rearmMargin { warnedLow = false }
         if level > criticalThreshold + rearmMargin { warnedCritical = false }
-        guard !isPluggedIn else { return nil }
+        let critical = level <= criticalThreshold
+        guard !isPluggedIn, critical || level <= lowThreshold else { return nil }
 
         let percent = Int((level * 100).rounded())
-        if level <= criticalThreshold, !warnedCritical {
-            warnedCritical = true
-            // Past the low mark too: don't follow up with a stale "low".
-            warnedLow = true
-            return .critical(percent: percent)
-        }
-        if level <= lowThreshold, !warnedLow {
-            warnedLow = true
-            return .low(percent: percent)
-        }
-        return nil
+        current = critical ? .critical(percent: percent) : .low(percent: percent)
+        let alreadyWarned = critical ? warnedCritical : warnedLow
+        guard !alreadyWarned else { return nil }
+        if critical { warnedCritical = true }
+        warnedLow = true
+        dismissed = false
+        warningCount += 1
+        return current
     }
 }

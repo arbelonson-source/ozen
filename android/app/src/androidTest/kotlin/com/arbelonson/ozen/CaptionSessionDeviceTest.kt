@@ -3,6 +3,8 @@ package com.arbelonson.ozen
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -18,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
+import com.arbelonson.ozen.core.AwaySoundRecord
 import com.arbelonson.ozen.core.BackupModelStatus
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.EngineUnavailability
@@ -59,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -317,8 +321,8 @@ class CaptionSessionDeviceTest {
             }
             assertNotNull("never listened for sounds alone: ${CaptionState.screen.value.phase}", listening)
             shell("dumpsys battery set level 14")
-            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery != null } }?.battery
-            assertTrue("warned $warned", warned is BatteryWarning.Low && warned.percent in 14..15)
+            val warned = withTimeoutOrNull(10_000) { CaptionState.screen.first { it.battery == BatteryWarning.Low(14) } }?.battery
+            assertEquals("the banner should follow the level", BatteryWarning.Low(14), warned)
             assertEquals("buzzed $buzzed", listOf(CaptionSession.BATTERY_BUZZ), buzzed.filter { it == CaptionSession.BATTERY_BUZZ })
             delay(12_000)
             assertEquals("the warning went while the captions kept retrying: ${CaptionState.screen.value.phase}", warned, CaptionState.screen.value.battery)
@@ -854,7 +858,7 @@ class CaptionSessionDeviceTest {
     fun pairingWithTheHomeComputerTakesOverFromAPhoneWithoutItsModel(): Unit = runBlocking {
         val work = File(context.cacheDir, "caption-pairing-test").apply { deleteRecursively(); mkdirs() }
         val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
-        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher())
+        val codes = HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher(), settings)
         val session = withContext(Dispatchers.Main) {
             CaptionState.clear()
             CaptionSession(
@@ -867,13 +871,13 @@ class CaptionSessionDeviceTest {
                 historyFolder = File(work, "history"),
             )
         }
-        val pairing = PairingRequests(settings, codes::save).apply { onPaired = session::settingsChanged }
+        val pairing = PairingRequests(codes).apply { onPaired = session::settingsChanged }
         try {
             withContext(Dispatchers.Main) { session.listen() }
             val stopped = withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.modelMissing } }
             assertNotNull("a fresh phone did not stop on its missing model: ${CaptionState.screen.value.phase}", stopped)
             withContext(Dispatchers.Main) {
-                pairing.open("ozen://pair?address=ws://10.0.2.2:9&code=devicetest")
+                pairing.open("ozen://pair?address=wss://10.0.2.2:9&code=devicetest&pin=EqUZTsqNgJ8Ol0fkhpLbMwToY-7X9n7_oEzJ2hZACBk")
                 assertTrue(pairing.acceptPending())
             }
             val tookOver = withTimeoutOrNull(30_000) {
@@ -917,6 +921,15 @@ class CaptionSessionDeviceTest {
             val kept = clips.clips().single()
             assertTrue(SessionJournal(journal).entries().any { it.text == "  sound saved: ${kept.name}" })
 
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val writes = mainThreadWrites(listOf("ProblemAudioStore")) {
+                    val held = session.pipeline.segments.lastOrNull()?.id ?: UUID.randomUUID()
+                    assertTrue("held line lost its sound", session.markProblem(heldLine = held))
+                    assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                }
+                assertEquals("held line wrote audio on the main thread", emptyList<String>(), writes)
+            }
+
             withContext(Dispatchers.Main) { session.savedConversations.deleteAll() }
             assertTrue("delete all left the sound behind", clips.clips().isEmpty())
 
@@ -925,6 +938,134 @@ class CaptionSessionDeviceTest {
             assertTrue(clips.clips().isEmpty())
         } finally {
             withContext(Dispatchers.Main) { session.close() }
+        }
+    }
+
+    @Test
+    fun returningWithoutAMissedSoundDoesNotWritePreferences() {
+        val name = "empty-away-sounds-${UUID.randomUUID()}"
+        val backing = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        var edits = 0
+        val preferences = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                edits++
+                return backing.edit()
+            }
+        }
+        try {
+            val store = PreferencesAwaySoundStore(preferences)
+            store.record = null
+            assertEquals("Clearing an empty store requested a write", 0, edits)
+            store.record = "saved alert"
+            assertEquals("saved alert", store.record)
+            store.record = null
+            assertNull(store.record)
+            assertEquals(2, edits)
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test
+    fun aSoundAndAReturnDuringTheFirstReadKeepBothAlertsInOrder(): Unit = runBlocking {
+        val work = File(context.cacheDir, "delayed-sounds-test").apply { deleteRecursively(); mkdirs() }
+        val now = System.currentTimeMillis() / 1_000.0
+        val alarm = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = now - 60)
+        val bell = SoundAlert(event = SoundEventCatalog.event("door_bell")!!, confidence = 0.9, timestamp = now - 10)
+        val saved = AwaySoundRecord.encode(alarm)
+        val ready = CompletableDeferred<Unit>()
+        val store = object : AwaySoundStore {
+            override var record: String? = saved
+            override suspend fun loadRecord(): String? {
+                ready.await()
+                return record
+            }
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context, SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)),
+                modelFolder = File(work, "no-model"), historyFolder = File(work, "history"), awaySoundStore = store,
+            )
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                checkNotNull(session.pipeline.onSoundAlert).invoke(bell)
+                session.screenStarted()
+                assertEquals("Saved alerts changed before the first read finished", saved, store.record)
+                assertTrue(CaptionState.screen.value.missedSounds.isEmpty())
+            }
+            ready.complete(Unit)
+            val shown = withTimeoutOrNull(5_000) { CaptionState.screen.first { it.missedSounds.size == 2 } }
+            assertEquals(listOf(alarm.id, bell.id), shown?.missedSounds?.map { it.alert.id })
+            assertNull(store.record)
+        } finally {
+            ready.complete(Unit)
+            withContext(Dispatchers.Main) {
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlyTheLatestReturnAnnouncesASoundRepeatedDuringTheFirstRead(): Unit = runBlocking {
+        val work = File(context.cacheDir, "repeat-away-read-test").apply { deleteRecursively(); mkdirs() }
+        val now = System.currentTimeMillis() / 1_000.0
+        val old = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 0.9, timestamp = now - 180)
+        val recent = old.copy(id = UUID.randomUUID(), timestamp = now - 60)
+        val ready = CompletableDeferred<Unit>()
+        val store = object : AwaySoundStore {
+            override var record: String? = AwaySoundRecord.encode(old)
+            override suspend fun loadRecord(): String? {
+                ready.await()
+                return record
+            }
+        }
+        val session = withContext(Dispatchers.Main) {
+            CaptionState.clear()
+            CaptionSession(
+                context, SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()), ClipAudio(FloatArray(0)),
+                modelFolder = File(work, "no-model"), historyFolder = File(work, "history"), awaySoundStore = store,
+            )
+        }
+        val readerBefore = ScreenReader.isOn
+        val announceBefore = ScreenReader.announce
+        val holdBefore = AnnouncementHold.heldUntil
+        val spoken = CopyOnWriteArrayList<String>()
+        try {
+            withContext(Dispatchers.Main) {
+                assertTrue(session.screenStarted())
+                assertTrue(session.screenStopped())
+                checkNotNull(session.pipeline.onSoundAlert).invoke(recent)
+                assertTrue(session.screenStarted())
+                assertTrue(CaptionState.screen.value.missedSounds.isEmpty())
+                ScreenReader.isOn = { true }
+                ScreenReader.announce = { _, text -> spoken += text }
+            }
+            ready.complete(Unit)
+            val shown = withTimeoutOrNull(5_000) { CaptionState.screen.first { it.missedSound?.alert?.id == recent.id } }
+            withContext(Dispatchers.Main) {
+                assertEquals(listOf(recent.id), shown?.missedSounds?.map { it.alert.id })
+                val notes = listOf(old, recent).map { missedSoundNote(clockTime(it.timestamp)) }
+                assertEquals(listOf(notes.last()), spoken.flatMap { text -> notes.filter { it in text } })
+                assertNull(store.record)
+            }
+        } finally {
+            ready.complete(Unit)
+            withContext(Dispatchers.Main) {
+                ScreenReader.isOn = readerBefore
+                ScreenReader.announce = announceBefore
+                AnnouncementHold.heldUntil = holdBefore
+                session.close()
+                CaptionState.clear()
+            }
+            work.deleteRecursively()
         }
     }
 
@@ -1008,6 +1149,13 @@ class CaptionSessionDeviceTest {
             assertNotNull(withTimeoutOrNull(30_000) { CaptionState.screen.first { it.phase.failure?.engineUnavailability?.kind == EngineUnavailability.Kind.CloudKeyNeeded } })
             assertNotNull("never posted", withTimeoutOrNull(5_000) { while (notices().isEmpty()) delay(100) })
             assertEquals("Captions stopped", notices().single().notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            val body = notices().single().notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue(body.startsWith("Sound alerts stopped"))
+            assertTrue(body.contains("cloud transcription key"))
+            val status = withContext(Dispatchers.Main) { CaptionState.screen.value.status }
+            assertTrue(status.stateDetail.orEmpty().startsWith("Sound alerts stopped"))
+            assertEquals(PhasePresentation.Action.OpenEngineSettings, status.action)
+            assertFalse(withContext(Dispatchers.Main) { session.pipeline.isListeningForSoundsOnly })
             assertTrue("not tried again on coming back", withContext(Dispatchers.Main) { session.retriesOnReturn })
 
             withContext(Dispatchers.Main) { session.appIsActive = true }
@@ -1015,6 +1163,11 @@ class CaptionSessionDeviceTest {
             withContext(Dispatchers.Main) { session.appIsActive = false }
             delay(1_000)
             assertTrue("posted again after she saw it", notices().isEmpty())
+            withContext(Dispatchers.Main) { session.setSoundAlerts(settings.current.value.soundAlerts.copy(isEnabled = false)) }
+            val withoutAlerts = CaptionState.screen.value.status
+            assertEquals(status.title, withoutAlerts.title)
+            assertEquals(status.action, withoutAlerts.action)
+            assertEquals("Sound alerts stopped · " + withoutAlerts.detail, status.detail)
         } finally {
             withContext(Dispatchers.Main) {
                 session.close()
@@ -1748,11 +1901,7 @@ class CaptionSessionDeviceTest {
     fun aMemoryWarningWhileThePhoneSaysAReplyKeepsTheSpeechModel(): Unit = runBlocking {
         withLoadedModel("memory-warning-reply-test", delaySeconds = 600) { session ->
             withContext(Dispatchers.Main) { session.refreshVoice() }
-            val answered = withTimeoutOrNull(10_000) {
-                while (session.voice.installed.value == null) delay(100)
-                true
-            }
-            assertNotNull("the phone's speech engine never answered", answered)
+            session.voice.awaitEnglishVoice()
             withContext(Dispatchers.Main) {
                 assertTrue("the phone could not say the reply", session.speak("Yes, thank you"))
                 assertEquals(PipelinePhase.Paused, session.pipeline.phase)
@@ -1839,11 +1988,7 @@ class CaptionSessionDeviceTest {
             }
         }
         try {
-            val answered = withTimeoutOrNull(10_000) {
-                while (session.voice.installed.value == null) delay(100)
-                true
-            }
-            assertNotNull("the phone's speech engine never answered", answered)
+            session.voice.awaitEnglishVoice()
             body(session)
         } finally {
             withContext(Dispatchers.Main) {
@@ -2051,8 +2196,11 @@ class CaptionSessionDeviceTest {
         }
     }
 
-    /** The settings, history and shared-copy writes the main thread made while [work] ran there, as StrictMode saw them: each as the app's first steps that led to it. */
-    private suspend fun mainThreadWrites(work: suspend () -> Unit): List<String> {
+    /** The selected writes the main thread made while [work] ran there, as StrictMode saw them. */
+    private suspend fun mainThreadWrites(
+        sources: List<String> = listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy"),
+        work: suspend () -> Unit,
+    ): List<String> {
         val seen = CopyOnWriteArrayList<String>()
         val before = withContext(Dispatchers.Main) {
             StrictMode.getThreadPolicy().also {
@@ -2070,6 +2218,6 @@ class CaptionSessionDeviceTest {
         } finally {
             withContext(Dispatchers.Main) { StrictMode.setThreadPolicy(before) }
         }
-        return seen.filter { steps -> listOf("SettingsStore", "TranscriptHistory", "forgetSharedCopy").any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
+        return seen.filter { steps -> sources.any { it in steps } }.map { it.split(" < ").take(4).joinToString(" < ") }.distinct()
     }
 }

@@ -54,4 +54,21 @@ class AndroidInputChoiceTest {
         assertNull(AndroidInputChoice.systemDefault(listOf(builtIn)))
         assertEquals(builtIn.uid, AndroidInputChoice.resolve(listOf(builtIn, bluetooth, hearingAid), preferredUID = null, lastSelectedUID = null))
     }
+
+    @Test
+    fun `phone sound is never the only microphone`() {
+        assertNull(AndroidInputChoice.resolve(listOf(PhoneSound.entry), null, null))
+    }
+
+    @Test
+    fun `only Bluetooth microphones remain alongside phone sound`() {
+        assertEquals(bluetooth.uid, AndroidInputChoice.resolve(listOf(bluetooth, PhoneSound.entry), null, null))
+    }
+
+    @Test
+    fun `a returning microphone replaces a stale phone sound choice`() {
+        val inputs = listOf(builtIn, PhoneSound.entry)
+        assertEquals(builtIn.uid, AndroidInputChoice.resolve(inputs, null, PhoneSound.UID))
+        assertEquals(builtIn.uid, AndroidInputChoice.resolve(inputs, PhoneSound.UID, null))
+    }
 }

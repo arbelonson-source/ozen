@@ -1,19 +1,22 @@
 package com.arbelonson.ozen.core
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 enum class AudioPermission {
     Granted,
     Denied,
 }
 
+class CapturedChunk(val samples: FloatArray, val playback: Boolean)
+
 interface AudioCapturing {
     val availableInputs: List<AudioInputDescriptor>
     val selectedInputUID: String?
 
-    /** The listed input a recording is really routed to; null when none runs or the system can't say. */
     val inputInUse: AudioInputDescriptor? get() = null
 
+    val capturingPlayback: Boolean get() = false
     val inputLevel: Float
 
     var onInputsChanged: (() -> Unit)?
@@ -26,6 +29,8 @@ interface AudioCapturing {
     suspend fun prepareSession(preferredInputUID: String?)
 
     fun startCapture(): Flow<FloatArray>
+
+    fun startTaggedCapture(): Flow<CapturedChunk> = startCapture().map { CapturedChunk(it, playback = false) }
 
     fun stopCapture()
 

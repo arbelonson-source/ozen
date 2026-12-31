@@ -50,6 +50,24 @@ struct CloudCoverHomeComputerTests {
         #expect(phone.prepareCount == 0)
     }
 
+    @Test("holding a crashed backup leaves the paired computer and other phone models available")
+    func onlyTheCrashedBackupIsHeld() async {
+        for sameModel in [true, false] {
+            let (cloud, phone, home) = engines(phoneInstalled: true)
+            let captions = pipeline(cloud: cloud, phone: phone, home: home)
+            defer { captions.stop() }
+            var chosen = settings()
+            chosen.whisperModelVariant = sameModel ? "base" : "small"
+            captions.heldBackupVariant = "base"
+            await captions.start(settings: chosen)
+            #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == .cloud })
+            cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "connection lost"))
+            let expected: TranscriptionEngineKind = sameModel ? .homeServer : .whisperKit
+            #expect(await eventually { captions.phase == .listening && captions.activeEngineKind == expected })
+            #expect((phone.prepareCount == 0) == sameModel)
+        }
+    }
+
     @Test("the cloud answering again takes captions back from the home computer")
     func cloudComesBack() async {
         let (cloud, phone, home) = engines(phoneInstalled: false)

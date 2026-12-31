@@ -32,24 +32,27 @@ class ColourContrastSharedCasesTest {
 
     private fun androidPairs(): Map<String, Sample> {
         val pairs = LinkedHashMap<String, Sample>()
-        val looks = listOf(
-            "dark" to CaptionColours.look(DisplayPreferences.Theme.Dark),
-            "highContrast" to CaptionColours.look(DisplayPreferences.Theme.HighContrast),
-            "light" to CaptionColours.look(DisplayPreferences.Theme.Light),
-        )
-        for ((name, look) in looks) {
+        val highlight = CaptionColours.keywordHighlight
+        val onDark = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_DARK
+        val onLight = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT
+        for (theme in DisplayPreferences.Theme.entries) {
+            if (theme == DisplayPreferences.Theme.MatchPhone) continue
+            val name = theme.rawValue
+            val look = CaptionColours.look(theme)
             pairs["caption.$name.text"] = Sample(look.text, 1.0, look.background)
             pairs["caption.$name.pending"] = Sample(look.pendingText, look.pendingAlpha, look.background)
             pairs["caption.$name.number"] = Sample(look.numberText, 1.0, look.background)
             pairs["caption.$name.chrome"] = Sample(look.chrome, 1.0, look.background)
+            val field = if (look.isLight) onLight else onDark
+            val base = if (look.isLight) CaptionColours.white else CaptionColours.black
+            pairs["caption.$name.text.onHighlight"] = Sample(look.text, 1.0, highlight, field, base)
+            pairs["caption.$name.pending.onHighlight"] = Sample(look.pendingText, look.pendingAlpha, highlight, field, base)
+            pairs["caption.$name.number.onHighlight"] = Sample(look.numberText, 1.0, highlight, field, base)
         }
         CaptionColours.speakerOnDark.forEachIndexed { slot, colour -> pairs["speaker.onDark.$slot"] = Sample(colour, 1.0, CaptionColours.black) }
         CaptionColours.speakerOnLight.forEachIndexed { slot, colour -> pairs["speaker.onLight.$slot"] = Sample(colour, 1.0, CaptionColours.white) }
         pairs["speaker.unnamed.onDark"] = Sample(CaptionColours.unnamedSpeakerOnDark, 1.0, CaptionColours.black)
         pairs["speaker.unnamed.onLight"] = Sample(CaptionColours.unnamedSpeakerOnLight, 1.0, CaptionColours.white)
-        val highlight = CaptionColours.keywordHighlight
-        val onDark = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_DARK
-        val onLight = CaptionColours.KEYWORD_HIGHLIGHT_ALPHA_ON_LIGHT
         CaptionColours.speakerOnDark.forEachIndexed { slot, colour ->
             pairs["speaker.onDark.$slot.onHighlight"] = Sample(colour, 1.0, highlight, onDark, CaptionColours.black)
         }
@@ -58,6 +61,14 @@ class ColourContrastSharedCasesTest {
         }
         pairs["speaker.unnamed.onDark.onHighlight"] = Sample(CaptionColours.unnamedSpeakerOnDark, 1.0, highlight, onDark, CaptionColours.black)
         pairs["speaker.unnamed.onLight.onHighlight"] = Sample(CaptionColours.unnamedSpeakerOnLight, 1.0, highlight, onLight, CaptionColours.white)
+        for (dark in listOf(true, false)) {
+            val place = if (dark) "onDark" else "onLight"
+            val field = CaptionColours.highlightField(dark)
+            (if (dark) CaptionColours.speakerOnDark else CaptionColours.speakerOnLight).forEachIndexed { slot, colour ->
+                pairs["found.speaker.$place.$slot"] = Sample(colour, 1.0, field)
+            }
+            pairs["found.speaker.unnamed.$place"] = Sample(if (dark) CaptionColours.unnamedSpeakerOnDark else CaptionColours.unnamedSpeakerOnLight, 1.0, field)
+        }
         for (dark in listOf(false, true)) {
             pairs["notice.warning.${if (dark) "dark" else "light"}"] =
                 Sample(CaptionColours.onWarningContainer(dark), 1.0, CaptionColours.warningContainer(dark))

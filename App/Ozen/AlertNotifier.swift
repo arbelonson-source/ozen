@@ -24,6 +24,15 @@ nonisolated final class AlertNotifier: Sendable {
 
     init(center: any NotificationRequests = SystemNotificationRequests()) {
         self.center = center
+        requests.async { center.register(Self.categories) }
+    }
+
+    /// Each keeps its title when a locked phone hides previews (see
+    /// `AlertNotificationContent.categories`).
+    private static var categories: Set<UNNotificationCategory> {
+        Set(AlertNotificationContent.categories.map {
+            UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [], options: .hiddenPreviewsShowTitle)
+        })
     }
 
     /// Why the most recent notification couldn't be scheduled, or nil when
@@ -37,14 +46,35 @@ nonisolated final class AlertNotifier: Sendable {
     }
 
     /// Whether iOS will actually show the app's notifications: false when
-    /// they were turned off for Ozen, nil when nobody has been asked yet.
+    /// they were turned off for Ozen or have nowhere to appear (no lock
+    /// screen, no banners), including provisional delivery. Returns nil when nobody has been asked yet.
     func isAllowed() async -> Bool? {
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-        case .notDetermined: return nil
-        case .denied: return false
-        case .authorized, .provisional, .ephemeral: return true
-        @unknown default: return true
+        await reach().allowed
+    }
+
+    /// What the person's notification settings let an alert do.
+    func reach() async -> NotificationReach {
+        NotificationReach(Self.setup(from: await UNUserNotificationCenter.current().notificationSettings()))
+    }
+
+    private static func setup(from settings: UNNotificationSettings) -> NotificationSetup {
+        let authorization: NotificationSetup.Authorization
+        switch settings.authorizationStatus {
+        case .notDetermined: authorization = .notDetermined
+        case .denied: authorization = .denied
+        case .provisional: authorization = .provisional
+        case .ephemeral: authorization = .ephemeral
+        case .authorized: authorization = .authorized
+        @unknown default: authorization = .authorized
         }
+        return NotificationSetup(
+            authorization: authorization,
+            banners: settings.alertSetting == .enabled,
+            lockScreen: settings.lockScreenSetting == .enabled,
+            notificationCenter: settings.notificationCenterSetting == .enabled,
+            sound: settings.soundSetting == .enabled,
+            styleVisible: settings.alertStyle != .none
+        )
     }
 
     func post(_ content: AlertNotificationContent) {
@@ -81,6 +111,10 @@ nonisolated final class AlertNotifier: Sendable {
     /// the screen (see `LockScreenTest`).
     func armLockScreenTest() {
         lockScreenTest.arm(at: Date().timeIntervalSince1970)
+    }
+
+    var lockScreenTestDeadline: TimeInterval? {
+        lockScreenTest.deadline(at: Date().timeIntervalSince1970)
     }
 
     /// Called as Ozen goes to the background: sends an armed test.
@@ -125,6 +159,7 @@ nonisolated final class AlertNotifier: Sendable {
 
     private static func body(for content: AlertNotificationContent) -> UNMutableNotificationContent {
         let body = UNMutableNotificationContent()
+        body.categoryIdentifier = content.categoryIdentifier
         body.title = content.title
         body.body = content.body
         body.threadIdentifier = content.threadIdentifier
@@ -166,11 +201,20 @@ nonisolated protocol NotificationRequests: Sendable {
     func removePending(identifiers: [String])
     func removeDelivered(identifiers: [String])
     func deliveredNotifications(_ completion: @escaping @Sendable ([(identifier: String, date: Date)]) -> Void)
+    func register(_ categories: Set<UNNotificationCategory>)
+}
+
+nonisolated extension NotificationRequests {
+    func register(_ categories: Set<UNNotificationCategory>) {}
 }
 
 nonisolated struct SystemNotificationRequests: NotificationRequests {
     func add(_ request: UNNotificationRequest, completion: @escaping @Sendable ((any Error)?) -> Void) {
         UNUserNotificationCenter.current().add(request, withCompletionHandler: completion)
+    }
+
+    func register(_ categories: Set<UNNotificationCategory>) {
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
     }
 
     func removePending(identifiers: [String]) {
@@ -233,6 +277,12 @@ nonisolated private final class LockedLockScreenTest: @unchecked Sendable {
         lock.lock()
         test.arm(at: now)
         lock.unlock()
+    }
+
+    func deadline(at now: TimeInterval) -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return test.deadline(at: now)
     }
 
     func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {

@@ -51,6 +51,7 @@ sourceSets {
 sourceSets {
     test {
         kotlin.srcDir("src/testSupport/kotlin")
+        kotlin.srcDir("src/testSupportJvm/kotlin")
     }
 }
 

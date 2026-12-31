@@ -7,6 +7,27 @@ extension AnyTransition {
     }
 }
 
+struct PresentedAlertStack<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let soundID: UUID?
+    var keywordID: UUID? = nil
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let stack = VStack(spacing: 8) { content }
+        ViewThatFits(in: .vertical) {
+            stack.fixedSize(horizontal: false, vertical: true)
+            ScrollView { stack }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.visible)
+                .scrollIndicatorsFlash(onAppear: !reduceMotion)
+                // A new word starts at its beginning, but never scroll a
+                // reader away from a sound they are still reading.
+                .id(soundID ?? keywordID)
+        }
+    }
+}
+
 private struct AlertOverlay: ViewModifier {
     let viewModel: LiveCaptionViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,22 +62,37 @@ private struct AlertOverlay: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if shown != nil || shownHit != nil {
-                    VStack(spacing: 8) {
+                    PresentedAlertStack(soundID: shown?.id, keywordID: shownHit?.id) {
                         if let shown {
-                            SoundAlertBanner(alert: shown) {
+                            let close: () -> Void = {
+                                guard self.shown?.id == shown.id else { return }
                                 withAnimation(reduceMotion ? nil : .default) { self.shown = nil }
                                 viewModel.dismissSoundAlert(id: shown.id)
                             }
-                            .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                            SoundAlertBanner(alert: shown, onDismiss: close)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityAction(.escape) { close() }
+                                .transition(.banner(from: .top, reduceMotion: reduceMotion))
                         }
                         if let shownHit {
                             let line = viewModel.segments.first { $0.id == shownHit.segmentID }
-                            KeywordHitPill(hit: shownHit, speakerName: viewModel.speakerName(for: shownHit), line: line?.text, languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode) {
+                            let close: () -> Void = {
+                                guard self.shownHit?.id == shownHit.id else { return }
                                 withAnimation(reduceMotion ? nil : .default) { self.shownHit = nil }
                             }
-                                .transition(.banner(from: .top, reduceMotion: reduceMotion))
+                            KeywordHitPill(
+                                hit: shownHit, speakerName: viewModel.speakerName(for: shownHit),
+                                line: line?.text,
+                                languageCode: line?.languageCode(orCurrent: viewModel.settings.languageCode) ?? viewModel.settings.languageCode,
+                                onDismiss: close
+                            )
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityAction(.escape) { close() }
+                            .transition(.banner(from: .top, reduceMotion: reduceMotion))
                         }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(1)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }

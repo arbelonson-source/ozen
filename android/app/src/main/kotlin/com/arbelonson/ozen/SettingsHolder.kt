@@ -2,6 +2,7 @@ package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.SettingsStore
+import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -50,7 +51,7 @@ class SettingsHolder(
 
     fun changeInTurn(edit: (AppSettings) -> Unit): () -> Boolean {
         add(edit, asked = false)
-        return ::written
+        return { written() }
     }
 
     private fun add(edit: (AppSettings) -> Unit, asked: Boolean): Boolean = synchronized(oneChangeAtATime) {
@@ -61,13 +62,18 @@ class SettingsHolder(
         first
     }
 
-    private fun written(): Boolean {
+    fun confirmsHomeServerCode(id: UUID?): Boolean = store.confirmsHomeServerCode(id)
+
+    fun saveBeforePublishing(edit: (AppSettings) -> Unit): Boolean = written(edit)
+
+    private fun written(onSuccess: ((AppSettings) -> Unit)? = null): Boolean {
         var before: AppSettings? = null
         var askAgain = false
         val saved = synchronized(oneWriteAtATime) {
             val (next, taken) = synchronized(oneChangeAtATime) { state.value to unwritten.size }
+            val candidate = if (onSuccess == null) next else next.copy().also(onSuccess)
             val held = try {
-                save(next)
+                save(candidate)
             } catch (_: Exception) {
                 null
             }
@@ -76,9 +82,9 @@ class SettingsHolder(
                 unwritten.subList(0, taken).clear()
                 writeAsked = unwritten.any { it.asked }
                 askAgain = writeAsked
-                if (held != null && held != next) {
+                if (held != null && (onSuccess != null || held != next)) {
                     state.value = held.copy().also { settings -> since.forEach { it.apply(settings) } }
-                    before = next
+                    if (held != candidate) before = candidate
                 }
             }
             settingsUnreadable.value = store.isUnreadable

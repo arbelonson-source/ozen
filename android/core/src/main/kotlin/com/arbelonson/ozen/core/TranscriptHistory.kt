@@ -10,6 +10,7 @@ import java.nio.file.attribute.FileTime
 import java.text.BreakIterator
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -402,8 +403,10 @@ data class StarredLine(
     val utcOffsetSeconds: Int? = null,
     /** See [TranscriptSessionRecord.timeZoneId]. */
     val timeZoneId: String? = null,
+    val fromRecording: Boolean = false,
 ) {
     val id: UUID get() = segment.id
+    val recordingPosition: Double? get() = if (fromRecording) segment.startTimestamp - sessionStartedAt else null
 
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     fun utcOffsetSeconds(at: Double): Int? = TranscriptSessionRecord.zoneOffset(timeZoneId, at) ?: utcOffsetSeconds
@@ -436,6 +439,8 @@ data class StarredConversation(
             }
     }
 }
+
+data class ExportAllOutcome(val wroteAny: Boolean, val skipped: Int)
 
 /**
  * A lightweight stand-in for a [TranscriptSessionRecord] used for listing
@@ -470,6 +475,8 @@ data class TranscriptSessionSummary(
     val languageCode: String? = null,
     /** See [TranscriptSessionRecord.utcOffsetSeconds]. */
     val utcOffsetSeconds: Int? = null,
+    /** Only on search results, never written to the summary cache. */
+    internal val searchFallback: Boolean = false,
 ) {
     /**
      * Up to the last line when the conversation was never closed: the
@@ -678,9 +685,21 @@ data class TranscriptSessionSummary(
 class TranscriptHistoryStore(
     private val directory: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    /**
+     * False when the store is made on the main thread: its owner then calls
+     * [sweepStrayTemporaries] on another one, and the store's first save,
+     * edit, delete or listing runs the sweep first if it has not run yet.
+     */
+    sweepsOnOpen: Boolean = true,
 ) {
     /** Test-only: runs between an edit's read of a conversation file and its write. */
     internal var betweenPatchReadAndWrite: (() -> Unit)? = null
+
+    /** Test-only: runs in a sweep after it retries cache deletes, before it looks for old temporaries. */
+    internal var beforeTemporarySweep: (() -> Unit)? = null
+
+    /** Test-only: runs in a save once its temporary copy is written, before the copy is moved into place. */
+    internal var whileSaving: ((File) -> Unit)? = null
 
     private val shared = sharedStateForFolder(directory)
     private val lock: Any = shared.lock
@@ -690,6 +709,17 @@ class TranscriptHistoryStore(
     internal val linesEncoded = AtomicInteger()
 
     private val summariesDirectory: File get() = File(directory, SUMMARIES_FOLDER_NAME)
+
+    private val sweepPending = AtomicBoolean(!sweepsOnOpen)
+
+    init {
+        if (sweepsOnOpen) sweepStrayTemporaries()
+    }
+
+    private fun sweepIfPending() {
+        if (!sweepPending.get()) return
+        synchronized(lock) { if (sweepPending.get()) sweepStrayTemporaries() }
+    }
 
     private fun fileFor(id: UUID): File = File(directory, "${historyUuidText(id)}.json")
 
@@ -748,12 +778,13 @@ class TranscriptHistoryStore(
         updateSearchCaches: Boolean = true,
         throttleCaches: Boolean = false,
     ): Boolean = synchronized(lock) {
+        sweepIfPending()
         if (record.segments.isEmpty()) return false
         Files.createDirectories(directory.toPath())
         val file = fileFor(record.id)
         val toSave = keepingSavedDetails(record)
         forget(record.id)
-        PrivateFileWrites.write(file, encodedLines.encode(toSave))
+        PrivateFileWrites.write(file, encodedLines.encode(toSave)) { whileSaving?.invoke(it) }
         remember(toSave, file)
         if (!updateSearchCaches) return true
         if (throttleCaches && !cacheRefreshDue(record.id)) return true
@@ -1012,8 +1043,10 @@ class TranscriptHistoryStore(
     }
 
     /** The conversation files in the directory, without reading them. */
-    private fun recordFiles(): List<File> =
-        directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+    private fun recordFiles(): List<File> {
+        sweepIfPending()
+        return directory.listFiles()?.filter { it.extension == "json" } ?: emptyList()
+    }
 
     private fun readBytes(file: File): ByteArray? = try {
         file.readBytes()
@@ -1086,7 +1119,7 @@ class TranscriptHistoryStore(
      */
     private fun removeCacheIfConversationChanged(cache: File, recordFile: File, recordModifiedAt: FileTime?) {
         val now = modificationDate(recordFile)
-        if (now == null || now != recordModifiedAt) cache.delete()
+        if (now == null || now != recordModifiedAt) removeCache(cache)
     }
 
     private fun cachedSearchText(recordFile: File): String? {
@@ -1109,11 +1142,18 @@ class TranscriptHistoryStore(
         // rebuild keeps the old file, so search never loses a conversation.
         // Done per conversation as it is rebuilt, so no folder scan is needed.
         if (written && searchTextFile(recordFile).exists()) {
-            for (older in olderSearchTextFiles(recordFile)) older.delete()
+            for (older in olderSearchTextFiles(recordFile)) removeCache(older)
         }
     }
 
     fun listSummaries(): List<TranscriptSessionSummary> = summaries(recordFiles())
+
+    /** Keep a place for each file that could not even supply a History row. */
+    fun listForExport(): List<TranscriptSessionSummary?> {
+        val files = recordFiles().filter { historyUuidPattern.matches(it.nameWithoutExtension) }
+        val readable = summaries(files)
+        return if (readable.size == files.size) readable else readable + List(files.size - readable.size) { null }
+    }
 
     /**
      * Summaries of the conversations whose file was written at or after
@@ -1130,17 +1170,21 @@ class TranscriptHistoryStore(
     }
 
     private fun summaries(files: List<File>): List<TranscriptSessionSummary> =
-        files
-            .mapNotNull { file ->
-                cachedSummary(file) ?: run {
-                    val read = modificationDate(file)
-                    val record = decodeRecord(file) ?: return@run null
-                    val summary = TranscriptSessionSummary.summarizing(record)
-                    writeSummary(summary, file, read)
-                    summary
-                }
-            }
-            .sortedByDescending { it.startedAt }
+        files.mapNotNull { summaryForListing(it) }.sortedByDescending { it.startedAt }
+
+    private fun summaryForListing(file: File, unreadable: (ByteArray, FileTime?) -> Unit = { _, _ -> }): TranscriptSessionSummary? {
+        cachedSummary(file)?.let { return it }
+        val read = modificationDate(file)
+        val data = readBytes(file) ?: return null
+        val record = decodeRecord(data)
+        if (record == null) {
+            unreadable(data, read)
+            return null
+        }
+        val summary = TranscriptSessionSummary.summarizing(record)
+        writeSummary(summary, file, read)
+        return summary
+    }
 
     /**
      * Case-insensitive substring search over segment text and speaker
@@ -1161,6 +1205,25 @@ class TranscriptHistoryStore(
         val words = searchWords(query)
         if (words.isEmpty()) return listSummaries()
 
+        val ranked = words.any { it.forms.size > 1 }
+        class Hit(val summary: TranscriptSessionSummary, val rank: SearchRank)
+        fun result(summary: TranscriptSessionSummary, prepared: PreparedSearch): Hit {
+            val snippet = matchingSnippet(words, prepared)
+            // The best preview can use a variant even when every word
+            // occurs as typed elsewhere in the conversation.
+            val rank = when {
+                !ranked || snippet?.asTyped == true -> SearchRank.SAME_LINE
+                words.size > 1 && words.none { it.needsVariant(prepared.words) } -> SearchRank.ACROSS_LINES
+                else -> SearchRank.VARIANT
+            }
+            val result = summary.copy(
+                preview = snippet?.text ?: summary.preview,
+                languageCode = if (snippet == null) summary.languageCode else snippet.languageCode,
+                searchFallback = rank != SearchRank.SAME_LINE,
+            )
+            return Hit(result, rank)
+        }
+
         return recordFiles()
             .mapNotNull { file ->
                 // Fast path: the conversation's prepared search text says
@@ -1169,10 +1232,7 @@ class TranscriptHistoryStore(
                 if (prepared != null) {
                     if (!words.all { it.found(prepared.words) }) return@mapNotNull null
                     val cached = cachedSummary(file)
-                    if (cached != null) {
-                        val snippet = matchingSnippet(query, prepared)
-                        return@mapNotNull if (snippet != null) cached.copy(preview = snippet.text, languageCode = snippet.languageCode) else cached
-                    }
+                    if (cached != null) return@mapNotNull result(cached, prepared)
                 }
                 // Slow path, once per conversation: read it whole and write
                 // the files that make the next search fast.
@@ -1184,10 +1244,10 @@ class TranscriptHistoryStore(
                 writeSearchText(text, file, read)
                 val made = preparedSearch(text) ?: return@mapNotNull null
                 if (!words.all { it.found(made.words) }) return@mapNotNull null
-                val snippet = matchingSnippet(query, made)
-                if (snippet != null) summary.copy(preview = snippet.text, languageCode = snippet.languageCode) else summary
+                result(summary, made)
             }
-            .sortedByDescending { it.startedAt }
+            .sortedWith(compareBy<Hit> { it.rank }.thenByDescending { it.summary.startedAt })
+            .map { it.summary }
     }
 
     /**
@@ -1202,7 +1262,7 @@ class TranscriptHistoryStore(
             .flatMap { record ->
                 record.segments
                     .filter { it.isStarred }
-                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId) }
+                    .map { StarredLine(record.id, record.startedAt, it, record.title, record.engine, record.modelVariant, record.languageCode, record.utcOffsetSeconds, record.timeZoneId, record.fromRecording) }
             }
 
     /**
@@ -1296,6 +1356,7 @@ class TranscriptHistoryStore(
         throwIfUnreadable: Boolean = false,
         patch: (JsonObject) -> JsonObject?,
     ): Boolean = synchronized(lock) {
+        sweepIfPending()
         if (!file.exists()) return false
         val data = (if (throwIfUnreadable) file.readBytes() else readBytes(file)) ?: return false
         val whole = lenientHistory { parseHistoryJson(strictUtf8(data)).asHistoryObject() }
@@ -1336,28 +1397,235 @@ class TranscriptHistoryStore(
         }
     }
 
-    fun sweepStrayTemporaries(olderThanMillis: Long = 60_000) {
+    private fun removeCache(cache: File) {
+        try {
+            Files.deleteIfExists(cache.toPath())
+        } catch (_: IOException) {
+            System.err.println("History cache delete failed: ${cache.name}")
+        }
+    }
+
+    private fun removeCaches(file: File) {
+        removeCache(summaryFile(file))
+        removeCache(searchTextFile(file))
+        for (older in olderSearchTextFiles(file)) removeCache(older)
+    }
+
+    // An orphan is its own persistent retry request. Only a successful listing
+    // can tell us which records are gone. Hold the save lock until removal.
+    private fun retryCacheDeletes() = synchronized(lock) {
+        val caches = summariesDirectory.list() ?: return@synchronized
+        val records = directory.list()?.toHashSet() ?: return@synchronized
+        for (name in caches) {
+            val stem = name.substringBefore('.')
+            if ("$stem.json" in records || stem.length != 36) continue
+            if (runCatching { UUID.fromString(stem) }.isFailure) continue
+            if (name == "$stem.json" || (name.startsWith("$stem.search-v") && name.endsWith(".txt"))) {
+                removeCache(File(summariesDirectory, name))
+            }
+        }
+    }
+
+    // The whole sweep holds the save lock: a save or an edit has its
+    // temporary copy on disk only while it holds that lock, so the sweep
+    // never takes one still in flight for a leftover, however old a clock
+    // jump or a long pause makes it look.
+    fun sweepStrayTemporaries(olderThanMillis: Long = 60_000): Unit = synchronized(lock) {
+        sweepPending.set(false)
+        retryCacheDeletes()
+        beforeTemporarySweep?.invoke()
+        removeOldTemporaries(olderThanMillis)
+    }
+
+    private fun removeOldTemporaries(olderThanMillis: Long = 60_000) {
         val cutoff = System.currentTimeMillis() - olderThanMillis
         for (folder in listOf(directory, summariesDirectory)) {
             for (stray in PrivateFileWrites.leftovers(folder)) {
                 try {
-                    if (stray.lastModified() < cutoff) stray.delete()
+                    if (stray.lastModified() < cutoff) removeCache(stray)
                 } catch (_: Exception) {
                 }
             }
         }
     }
 
-    fun delete(id: UUID): Unit = synchronized(lock) {
-        sweepStrayTemporaries()
+    fun delete(id: UUID) = delete(id, null, 0.0) {}
+
+    private fun manualJournalWindows(id: UUID? = null, deletedAt: Double? = null): Map<UUID, TranscriptSessionSummary.JournalWindow> {
+        // An unreadable neighbour may have started partway through the
+        // interval. In that case only lines identified by ID are safe.
+        val files = recordFiles()
+        if (id != null && fileFor(id) !in files) return emptyMap()
+        val windows = mutableMapOf<UUID, TranscriptSessionSummary.JournalWindow>()
+        for (file in files) {
+            val summary = summaryForListing(file) ?: return emptyMap()
+            if (!summary.id.toString().equals(file.nameWithoutExtension, ignoreCase = true)) return emptyMap()
+            if (summary.id in windows) return emptyMap()
+            windows[summary.id] = summary.journalWindow(running = false, nextStartedAt = deletedAt)
+        }
+        return windows
+    }
+
+    internal fun delete(id: UUID, journal: SessionJournal?, deletedAt: Double, log: (String) -> Unit): Unit = synchronized(lock) {
+        sweepIfPending()
+        removeOldTemporaries()
+        val file = fileFor(id)
+        val exists = try {
+            Files.getLastModifiedTime(file.toPath())
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        }
+        val windows = if (journal != null && exists) manualJournalWindows(id, deletedAt) else emptyMap()
         forget(id)
         encodedLines.forget(id)
-        val file = fileFor(id)
-        summaryFile(file).delete()
-        searchTextFile(file).delete()
-        for (older in olderSearchTextFiles(file)) older.delete()
-        if (!file.exists()) return
+        removeCaches(file)
+        if (!exists) return
+        if (journal == null) {
+            Files.delete(file.toPath())
+            return
+        }
+        // The queue may include an earlier expiry that had no next
+        // conversation at the time. Bound that one too before retrying.
+        fun bounded(start: Double, owner: UUID? = null): TranscriptSessionSummary.JournalWindow? {
+            val cutoff = windows[id]?.end ?: return null
+            val next = windows.asSequence().filter { it.key != owner && it.value.start >= start }
+                .minOfOrNull { it.value.start }
+            if (owner == null && next == null) return null
+            return TranscriptSessionSummary.JournalWindow(start, minOf(cutoff, next ?: cutoff))
+        }
+        val window = windows[id]?.let { bounded(it.start, id) }
+        val target = PendingCaptionRemovals.Target(file.nameWithoutExtension, window)
+        // As with expiry, reserve the retry before removing the record.
+        // A broken queue or a full disk must leave an item the user can retry.
+        val pending = try {
+            PendingCaptionRemovals(directory, journal, listOf(target)) { start -> bounded(start) }
+        } catch (error: Exception) {
+            throw IOException("Could not prepare journal cleanup", error)
+        }
         Files.delete(file.toPath())
+        pending.finish(listOf(target), log)
+    }
+
+    /**
+     * Deletes the conversation files that cannot be read (damaged for good,
+     * or empty) and were last written before [modifiedBefore]: the list
+     * skips them, so nothing else would ever remove the words they may
+     * still hold. A file in [protecting], or one that cannot be read at this
+     * moment (not the same as damaged), stays. So does a file that is valid
+     * JSON this build cannot decode: a newer build may have written it, and
+     * it may be a conversation kept by choice. Both that and a file that
+     * cannot be deleted are reported to [log] by name, never by content. The
+     * marked caption lines of a deleted file's conversation leave [journal].
+     * Returns how many went.
+     */
+    fun deleteUnreadable(modifiedBefore: Double, protecting: Set<UUID> = emptySet(), journal: SessionJournal? = null, log: (String) -> Unit = {}): Int =
+        deleteExpiredFiles(modifiedBefore, protecting, onlyDamaged = true, journal, log)
+
+    private class HistoryFile(val file: File, val id: UUID?, val summary: TranscriptSessionSummary?, val modified: Double?) {
+        fun expires(cutoff: Double, onlyDamaged: Boolean): Boolean =
+            if (summary != null) !onlyDamaged && !summary.isKeptByChoice && summary.lastActiveAt < cutoff
+            else modified != null && modified < cutoff
+    }
+
+    private fun retentionFiles(protecting: Set<UUID>, cutoff: Double, log: (String) -> Unit): List<HistoryFile> =
+        recordFiles().map { file ->
+            val id = lenientHistory { UUID.fromString(file.nameWithoutExtension) }?.takeIf { it.toString().equals(file.nameWithoutExtension, ignoreCase = true) }
+            var damaged: Double? = null
+            val summary = summaryForListing(file) { data, date ->
+                val modified = date?.toMillis()?.div(1_000.0) ?: return@summaryForListing
+                if (modified >= cutoff || id in protecting) return@summaryForListing
+                if (isJson(data)) {
+                    log("kept, valid JSON this version cannot read: ${file.name}")
+                } else {
+                    damaged = modified
+                }
+            }
+            HistoryFile(file, id, summary, damaged)
+        }
+
+    private fun isJson(data: ByteArray): Boolean {
+        val value = lenientHistory { parseHistoryBytes(data) } ?: return false
+        return value !is JsonPrimitive || value.isString || value is JsonNull ||
+            value.content == "true" || value.content == "false" || historyNumberPattern.matches(value.content)
+    }
+
+    /** A search has no retention scan. Only a full listing can report zero damaged files. */
+    data class Listing(val summaries: List<TranscriptSessionSummary>, val damagedDates: List<Double>?, val unreadable: Int)
+
+    fun historyForDisplay(query: String, protecting: Set<UUID>): Listing {
+        if (query.isNotBlank()) return Listing(search(query), null, 0)
+        val files = retentionFiles(protecting, Double.POSITIVE_INFINITY) {}
+        return Listing(
+            files.mapNotNull { it.summary }.sortedByDescending { it.startedAt },
+            files.mapNotNull { it.modified },
+            files.count { it.id != null && it.summary == null },
+        )
+    }
+
+    internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, log: (String) -> Unit): Int = synchronized(lock) {
+        var deleted = 0
+        val files = retentionFiles(protecting, cutoff, log)
+        val expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
+        val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
+        val pending = journal?.let {
+            // A shared hundredth gives neither conversation an exclusive time window.
+            val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
+            // An unreadable neighbour could start inside any inferred window.
+            val allStartsKnown = starts.size == files.size
+            val next = mutableMapOf<Double, Double>()
+            for (i in 1 until starts.size) next.putIfAbsent(starts[i - 1], starts[i])
+            for (entry in expired) {
+                val id = entry.id ?: continue
+                val summary = entry.summary?.takeIf { allStartsKnown && it.id == id }
+                val window = summary?.journalWindow(running = false, nextStartedAt = cutoff)?.let {
+                    it.copy(end = next[it.start] ?: it.end)
+                }
+                targets[entry.file] = PendingCaptionRemovals.Target(entry.file.nameWithoutExtension, window)
+            }
+            // Reserve the retry record before deleting anything, even when
+            // there may not be room for a second copy of the journal.
+            try {
+                pendingCleanup(journal, targets.values.toList())
+            } catch (_: Exception) {
+                log("could not prepare journal cleanup")
+                return@synchronized 0
+            }
+        }
+        val removed = mutableListOf<PendingCaptionRemovals.Target>()
+        for (entry in expired) {
+            val file = entry.file
+            try {
+                Files.delete(file.toPath())
+                deleted += 1
+                entry.id?.let { id ->
+                    targets[file]?.let { removed += it }
+                    forget(id)
+                    encodedLines.forget(id)
+                }
+                removeCaches(file)
+            } catch (_: Exception) {
+                log("delete failed: ${file.name}")
+            }
+        }
+        pending?.finish(removed, log)
+        deleted
+    }
+
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>): PendingCaptionRemovals {
+        // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
+        val starts by lazy { manualJournalWindows().values.map { it.start } }
+        return PendingCaptionRemovals(directory, journal, adding) { start ->
+            starts.asSequence().filter { it >= start }.minOrNull()?.let { TranscriptSessionSummary.JournalWindow(start, it) }
+        }
+    }
+
+    internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
+        try {
+            pendingCleanup(journal, emptyList()).finish(emptyList(), log)
+        } catch (_: Exception) {
+            log("could not read pending journal cleanup")
+        }
     }
 
     fun deleteAll(): Unit = synchronized(lock) {
@@ -1367,13 +1635,14 @@ class TranscriptHistoryStore(
         for (file in recordFiles()) Files.delete(file.toPath())
         // A save the system cut short (the app killed between writing the
         // copy and moving it into place) leaves that copy, her words, here.
-        for (leftover in PrivateFileWrites.leftovers(directory)) leftover.delete()
+        for (leftover in PrivateFileWrites.leftovers(directory)) removeCache(leftover)
         // The caches are rebuilt from the conversations. A folder that can't
         // go at once (a listing writing into it at that moment) must not make
         // deleting fail after the conversations themselves are gone; what
         // can be removed of it is.
         if (summariesDirectory.exists() && !summariesDirectory.deleteRecursively()) {
-            for (entry in summariesDirectory.listFiles() ?: emptyArray()) entry.deleteRecursively()
+            System.err.println("History cache delete failed: ${summariesDirectory.name}")
+            for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
     }
 
@@ -1395,7 +1664,10 @@ class TranscriptHistoryStore(
      * for with that prefix stripped, so "la-rofe" or "ve-ha-rofe" (typed
      * with the prefix, as people naturally do) also finds a bare "rofe".
      * Only stripped when three letters or more remain underneath, so a
-     * short name is not cut down to something found everywhere.
+     * short name is not cut down to something found everywhere. Unlike
+     * the typed word, a stripped Hebrew form must fill a word. Only a
+     * longer stem can take another prefix, since three letters after a
+     * common prefix can just as easily belong to an unrelated word.
      *
      * Each of those is also looked for with the other number's ending,
      * which changes the word's last letter so "contains" can't reach it:
@@ -1410,29 +1682,58 @@ class TranscriptHistoryStore(
      */
     internal class SearchWord(word: String) {
         val forms: List<String>
+        private val stripped = HashSet<String>()
+        private var allowTypedPrefix = true
 
         init {
-            val collected = arrayListOf(word)
+            val collected = variants(word)
             for (prefix in attachedPrefixes) {
                 if (!word.startsWith(prefix)) continue
                 val stem = word.substring(prefix.length)
-                if (historyGraphemes(stem).size < 3 || stem in collected) continue
-                collected.add(stem)
-            }
-            for (form in ArrayList(collected)) {
-                for (other in lastLetterForms(form)) {
-                    if (other !in collected) collected.add(other)
-                }
-            }
-            for (form in ArrayList(collected)) {
-                for (other in numberForms(form)) {
-                    if (other !in collected) collected.add(other)
+                val length = historyGraphemes(stem).size
+                if (length < 3) continue
+                // When the stem can itself take a prefix, a second prefix
+                // indicates a variant. Keep literal names with shorter stems.
+                if (length >= 4) allowTypedPrefix = false
+                for (form in variants(stem)) {
+                    if (form in collected) continue
+                    collected.add(form)
+                    stripped.add(form)
                 }
             }
             forms = collected
         }
 
-        fun found(text: String): Boolean = forms.any { text.contains(it) }
+        private fun variants(word: String): MutableList<String> {
+            val result = arrayListOf(word)
+            result.addAll(lastLetterForms(word))
+            for (form in result.toList()) {
+                for (other in numberForms(form)) if (other !in result) result.add(other)
+            }
+            return result
+        }
+
+        fun needsVariant(text: String) = forms.size > 1 && !wholeWord(text, forms.first(), allowTypedPrefix)
+
+        fun found(text: String): Boolean = forms.any { form ->
+            if (form in stripped) wholeWord(text, form) else text.contains(form)
+        }
+
+        private fun wholeWord(text: String, form: String, allowPrefix: Boolean = true): Boolean {
+            fun boundary(index: Int) = index !in text.indices || isSearchWhitespace(text[index].code)
+            var start = text.indexOf(form)
+            while (start >= 0) {
+                if (boundary(start + form.length)) {
+                    if (boundary(start - 1)) return true
+                    if (allowPrefix && form.length > 3 && attachedPrefixes.any { prefix ->
+                            val from = start - prefix.length
+                            from >= 0 && boundary(from - 1) && text.startsWith(prefix, from)
+                        }) return true
+                }
+                start = text.indexOf(form, start + 1)
+            }
+            return false
+        }
 
         companion object {
             /**
@@ -1583,14 +1884,24 @@ class TranscriptHistoryStore(
 
         internal const val SAID_MARK = "§"
 
-        /** A conversation's prepared search text, split back into its parts. */
+        /** Walk the three sections together only as far as the preview needs, keeping empty lines aligned. */
         internal class PreparedSearch(val words: String, private val saidText: String, private val languageText: String) {
-            val languages: List<String> get() = languageText.split("\n")
+            class Lines(private val text: String) {
+                private var start = 0
+                private var end = -1
 
-            val said: List<String> by lazy(LazyThreadSafetyMode.NONE) {
-                saidSplitCount.incrementAndGet()
-                saidText.split("\n")
+                fun advance(): Boolean {
+                    start = end + 1
+                    if (start > text.length) return false
+                    end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+                    return true
+                }
+
+                fun current(): String = text.substring(start, end)
             }
+
+            val languages get() = Lines(languageText)
+            val said get() = Lines(saidText).also { saidSplitCount.incrementAndGet() }
         }
 
         internal val saidSplitCount = AtomicInteger()
@@ -1733,10 +2044,32 @@ class TranscriptHistoryStore(
             return words.map { SearchWord(it) }
         }
 
+        private enum class SearchRank { SAME_LINE, ACROSS_LINES, VARIANT }
+
+        private enum class LineMatch { NONE, VARIANT_PARTIAL, PARTIAL, VARIANT, ALL }
+
+        private fun lineMatch(words: List<SearchWord>, text: String, allowPartial: Boolean): LineMatch {
+            var typed = false
+            var variant = false
+            var miss = false
+            for (word in words) {
+                if (word.found(text)) {
+                    if (word.needsVariant(text)) variant = true else typed = true
+                } else if (allowPartial) {
+                    miss = true
+                } else {
+                    return LineMatch.NONE
+                }
+                if (typed && miss) return LineMatch.PARTIAL
+            }
+            if (miss) return if (variant) LineMatch.VARIANT_PARTIAL else LineMatch.NONE
+            return if (variant) LineMatch.VARIANT else LineMatch.ALL
+        }
+
         /**
-         * The lines of a conversation that a search for [query] found, in
-         * order, by the words of the line and the name of who said it: those
-         * holding every word, or when no line does, those holding any.
+         * Lines holding every word as typed come first, followed by lines
+         * needing a variant, in spoken order within each group. If no line
+         * holds every word, use the same order for partial matches.
          * Opening a search result jumps to these.
          */
         fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String): List<UUID> =
@@ -1749,55 +2082,88 @@ class TranscriptHistoryStore(
         fun matchingSegmentIDs(record: TranscriptSessionRecord, query: String, keepGoing: () -> Boolean): List<UUID>? {
             val words = searchWords(query)
             if (words.isEmpty()) return emptyList()
-            val lines = ArrayList<Pair<UUID, String>>(record.segments.size)
+            val holdingAll = ArrayList<UUID>()
+            val variants = ArrayList<UUID>()
+            val holdingAny = ArrayList<UUID>()
+            val partialVariants = ArrayList<UUID>()
             val names = HashMap<String, String>()
             for ((index, segment) in record.segments.withIndex()) {
                 if (index % 64 == 0 && !keepGoing()) return null
-                lines.add(segment.id to searchableLine(segment, names))
+                val text = searchableLine(segment, names)
+                when (lineMatch(words, text, allowPartial = holdingAll.isEmpty() && variants.isEmpty())) {
+                    LineMatch.ALL -> holdingAll.add(segment.id)
+                    LineMatch.VARIANT -> variants.add(segment.id)
+                    LineMatch.PARTIAL -> holdingAny.add(segment.id)
+                    LineMatch.VARIANT_PARTIAL -> partialVariants.add(segment.id)
+                    LineMatch.NONE -> Unit
+                }
             }
-            val holdingAll = lines.filter { line -> words.all { it.found(line.second) } }
-            if (holdingAll.isNotEmpty()) return holdingAll.map { it.first }
-            return lines.filter { line -> words.any { it.found(line.second) } }.map { it.first }
+            if (variants.isNotEmpty()) holdingAll.addAll(variants)
+            if (holdingAll.isNotEmpty()) return holdingAll
+            if (partialVariants.isNotEmpty()) holdingAny.addAll(partialVariants)
+            return holdingAny
         }
 
-        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String =
-            normalizedForSearch(segment.text) + "\n" + (segment.speakerName?.let { names.getOrPut(it) { normalizedForSearch(it) } } ?: "")
+        private fun searchableLine(segment: SavedSegment, names: MutableMap<String, String>): String {
+            val text = normalizedForSearch(segment.text)
+            val name = segment.speakerName ?: return text
+            val speaker = names.getOrPut(name) {
+                if (TranscriptSessionSummary.isGenericLabel(name)) "" else normalizedForSearch(name)
+            }
+            return "$text\n$speaker"
+        }
 
         /**
          * The first of [matchingSegmentIDs], found without preparing the
-         * lines after it when a line holds every word, so a long
+         * lines after it when a line holds every word as typed, so a long
          * conversation opened from a search can jump before the rest are
          * looked at.
          */
         fun firstMatchingSegmentID(record: TranscriptSessionRecord, query: String): UUID? {
             val words = searchWords(query)
             if (words.isEmpty()) return null
-            var holdingAny: UUID? = null
+            var best = LineMatch.NONE
+            var first: UUID? = null
             val names = HashMap<String, String>()
             for (segment in record.segments) {
                 val line = searchableLine(segment, names)
-                if (words.all { it.found(line) }) return segment.id
-                if (holdingAny == null && words.any { it.found(line) }) holdingAny = segment.id
+                val match = lineMatch(words, line, allowPartial = best < LineMatch.PARTIAL)
+                if (match <= best) continue
+                if (match == LineMatch.ALL) return segment.id
+                best = match
+                first = segment.id
             }
-            return holdingAny
+            return first
         }
 
         /**
-         * The first line (see [searchableText]) that holds every word of
-         * [query] - or, when none does, the first that holds any, matching
-         * the same fallback [search] itself uses - as it was said, truncated
-         * like a normal preview. Read from the prepared search text, so a
+         * Preview the first line of the best match, as it was said and
+         * truncated like a normal preview. Read from prepared search text so a
          * search never reads a conversation back off disk to build it.
          */
-        internal class Snippet(val text: String, val languageCode: String?)
+        internal class Snippet(val text: String, val languageCode: String?, val asTyped: Boolean)
 
-        internal fun matchingSnippet(query: String, prepared: PreparedSearch): Snippet? {
-            val words = searchWords(query)
-            if (words.isEmpty()) return null
-            val lines = prepared.words.split("\n").zip(prepared.said.zip(prepared.languages)).filter { it.first.isNotEmpty() }
-            val line = lines.firstOrNull { line -> words.all { it.found(line.first) } }
-                ?: lines.firstOrNull { line -> words.any { it.found(line.first) } }
-            return line?.let { Snippet(TranscriptSessionSummary.truncatedForPreview(it.second.first), it.second.second.ifEmpty { null }) }
+        private fun matchingSnippet(words: List<SearchWord>, prepared: PreparedSearch): Snippet? {
+            val searchable = PreparedSearch.Lines(prepared.words)
+            val said = prepared.said
+            val languages = prepared.languages
+            var best = LineMatch.NONE
+            var fallback: Snippet? = null
+            while (searchable.advance() && said.advance() && languages.advance()) {
+                val line = searchable.current()
+                if (line.isEmpty()) continue
+                val match = lineMatch(words, line, allowPartial = best < LineMatch.PARTIAL)
+                if (match <= best) continue
+                best = match
+                val snippet = Snippet(
+                    TranscriptSessionSummary.truncatedForPreview(said.current()),
+                    languages.current().ifEmpty { null },
+                    match == LineMatch.ALL,
+                )
+                if (match == LineMatch.ALL) return snippet
+                fallback = snippet
+            }
+            return fallback
         }
 
         /**
@@ -1839,15 +2205,15 @@ class TranscriptHistoryStore(
                 val warning = if (unsure) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 // "Unknown speaker:" on every unrecognised line says nothing;
                 // numbered voices ("Speaker 2") still tell turns apart.
-                val name = segment.speakerName
-                val line = if (name != null && name.isNotEmpty() && !TranscriptSessionSummary.isUnknownSpeakerLabel(name)) {
-                    "$star[$time] $warning$name: $said"
-                } else {
-                    "$star[$time] $warning$said"
-                }
+                val name = segment.speakerName?.takeUnless { TranscriptSessionSummary.isUnknownSpeakerLabel(it) }
+                // A Hebrew name before an English line set the whole line
+                // right to left ("?how did you sleep :סבתא"): the line's own
+                // direction mark goes first (SpeakerLine).
+                val parts = SpeakerLine.parts(name, said)
+                val line = "$star[$time] $warning${parts.name}${parts.text}"
                 // Pasted into a chat, a line opening with an English word
                 // would be laid out left to right and read out of order.
-                CaptionLayout.marked(line)
+                if (parts.mark.isEmpty()) CaptionLayout.marked(line) else parts.mark + line
             }
             val date = formattedDate(record.startedAt, record.utcOffsetSeconds ?: utcOffsetAt(record.startedAt))
             val heading = namedHeading(record.title, date) ?: tr("שיחה מתאריך %1", "Conversation from %1", listOf(date))
@@ -1899,21 +2265,58 @@ class TranscriptHistoryStore(
          * to write.
          */
         fun exportAll(
-            records: Sequence<TranscriptSessionRecord>,
+            records: Sequence<TranscriptSessionRecord?>,
             utcOffsetAt: (Double) -> Int,
             marksUncertain: Boolean,
             decimalComma: Boolean,
             out: Appendable,
             currentLanguageCode: String = "he",
-        ): Boolean {
+        ): Boolean = exportAllCounting(records, utcOffsetAt, marksUncertain, decimalComma, out, currentLanguageCode).wroteAny
+
+        /**
+         * As [exportAll], and says how many entries of [records] were null,
+         * a conversation that could not be read. When some were left out,
+         * the text ends with a rule and the line [exportAllSkippedNotice]
+         * gives, so the file of "everything" never looks complete when it
+         * is not.
+         */
+        fun exportAllCounting(
+            records: Sequence<TranscriptSessionRecord?>,
+            utcOffsetAt: (Double) -> Int,
+            marksUncertain: Boolean,
+            decimalComma: Boolean,
+            out: Appendable,
+            currentLanguageCode: String = "he",
+        ): ExportAllOutcome {
             var first = true
+            var skipped = 0
             for (record in records) {
-                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else "\n\n──────────\n\n")
+                if (record == null) {
+                    skipped++
+                    continue
+                }
+                out.append(if (first) "${tr("כל השיחות מתוך אוזן", "All conversations from Ozen")}\n\n" else EXPORT_ALL_RULE)
                 first = false
                 out.append(exportText(record, utcOffsetAt, marksUncertain, decimalComma, currentLanguageCode))
             }
-            return !first
+            if (!first && skipped > 0) out.append(EXPORT_ALL_RULE).append(exportAllSkippedNotice(skipped, Localization.language))
+            return ExportAllOutcome(!first, skipped)
         }
+
+        private const val EXPORT_ALL_RULE = "\n\n──────────\n\n"
+
+        /**
+         * "2 conversations could not be read", or null when every
+         * conversation was read. Written at the end of the file of
+         * everything and shown in the app, so what was left out is never a
+         * surprise.
+         */
+        fun exportAllSkippedNotice(count: Int, language: UILanguage = Localization.language): String? =
+            when {
+                count <= 0 -> null
+                count == 1 -> tr("לא ניתן היה לקרוא שיחה אחת", "1 conversation could not be read", language)
+                else -> tr("לא ניתן היה לקרוא %1 שיחות", "%1 conversations could not be read", listOf(count.toString()), language)
+            }
 
         /** "Conversations from Ozen 2026-11-07.txt": the date is the phone's own at [now]. */
         fun exportAllFileName(now: Double, utcOffsetSeconds: Int): String {
@@ -1972,17 +2375,15 @@ class TranscriptHistoryStore(
                     block = arrayListOf(namedHeading(line.sessionTitle, date) ?: date)
                     currentSession = line.sessionID
                 }
-                val time = formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
+                val time = line.recordingPosition?.let(TranscriptFormats::clock)
+                    ?: formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
-                val name = line.segment.speakerName
-                val text = if (name != null && name.isNotEmpty() && !TranscriptSessionSummary.isGenericLabel(name)) {
-                    "[$time] $warning$name: $said"
-                } else {
-                    "[$time] $warning$said"
-                }
+                val name = line.segment.speakerName?.takeUnless { TranscriptSessionSummary.isGenericLabel(it) }
+                val parts = SpeakerLine.parts(name, said)
+                val text = "[$time] $warning${parts.name}${parts.text}"
                 // As in `exportText`: read in order when pasted into a chat.
-                block.add(CaptionLayout.marked(text))
+                block.add(if (parts.mark.isEmpty()) CaptionLayout.marked(text) else parts.mark + text)
             }
             if (block.isNotEmpty()) blocks.add(block.joinToString("\n"))
             return blocks.joinToString("\n\n")

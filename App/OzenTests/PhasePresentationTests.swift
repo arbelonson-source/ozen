@@ -283,6 +283,10 @@ struct PhasePresentationTests {
         let speaking = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false, pausedForSpeech: true)
         #expect(speaking.title == "הטלפון מדבר")
         #expect(speaking.action == .stopSpeaking)
+        #expect(speaking.actionLabel == "עצירת הדיבור")
+        #expect(speaking.actionImage == "stop.fill")
+        #expect(speaking.stateDetail == "הכתוביות ימשיכו לבד כשהטלפון יסיים לדבר")
+        #expect(speaking.detail?.contains("הקישו כדי לעצור אותו") == true)
         let byHand = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false)
         #expect(byHand.title == "מושהה")
         #expect(byHand.detail == "הקישו כדי להמשיך")
@@ -342,6 +346,21 @@ struct PhasePresentationTests {
             interruptedBySystem: false
         )
         #expect(presentation.action == .openSystemSettings)
+    }
+
+    @Test("speech recognition blocked by Screen Time or whoever manages the phone says so, and is not sent to Settings where it can't be allowed")
+    func speechRecognitionBlocked() {
+        let blocked = PhasePresentation(phase: failure(EngineUnavailability.speechRecognitionRestricted), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(blocked.action == .retry)
+        #expect(blocked.title == "זיהוי הדיבור חסום בטלפון הזה")
+        #expect(blocked.detail == "אשרו אותו ב״זמן מסך״, או בקשו ממי שמנהל את הטלפון · הקישו כדי לנסות שוב")
+        #expect(!blocked.isBusy)
+
+        let turnedDown = EngineUnavailability(kind: .permissionDenied, detail: "Speech recognition authorization status: 1")
+        let denied = PhasePresentation(phase: failure(turnedDown), engine: .appleSpeech, interruptedBySystem: false)
+        #expect(denied.action == .openSystemSettings)
+        #expect(denied.title == "אין אישור לזיהוי דיבור")
+        #expect(denied.detail == "הקישו כדי לפתוח את הגדרות המכשיר ולאשר גישה")
     }
 
     @Test("listening pauses on tap, a download shows its progress")
@@ -548,6 +567,22 @@ struct PhasePresentationTests {
         #expect(hebrew.action == .openEngineSettings)
     }
 
+    @Test("only Hebrew captions carry the cloud accuracy warning")
+    func cloudAccuracyBySpokenLanguage() {
+        Localization.$override.withValue(.english) {
+            for language in UILanguage.allCases {
+                let cloud = SettingsView.engineSummary(.cloud, spokenLanguage: language)
+                let accuracy = language == .hebrew ? "Hebrew captions may be less accurate" : "Accuracy varies by language and service"
+                #expect(cloud.contains(accuracy), "\(language)")
+                #expect(cloud.contains("With your permission") && cloud.contains("service key"), "\(language)")
+                if language != .hebrew {
+                    let phone = SettingsView.engineSummary(.whisperKit, spokenLanguage: language)
+                    #expect(phone.contains("Accuracy varies by model and language"), "\(language)")
+                }
+            }
+        }
+    }
+
     @Test("the engine descriptions only claim Hebrew for Hebrew")
     func engineSummariesFollowTheLanguage() {
         for kind in TranscriptionEngineKind.allCases {
@@ -604,7 +639,9 @@ struct ScreenWordingTests {
 
     @Test("delete all warns that starred and named conversations and the current one go too, for good")
     func deleteAllMessage() {
+        #expect(HistoryView.separateClipsNote().contains("הגדרות ← אבחון"))
         let message = HistoryView.deleteAllMessage()
+        #expect(message.contains("קטעי קול ושורות כתוביות"))
         #expect(message.contains("שורה מסומנת או עם שם"))
         #expect(message.contains("השיחה הנוכחית"))
         #expect(message.contains("אי אפשר לבטל"))

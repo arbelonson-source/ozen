@@ -14,6 +14,13 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// already there and only its words change.
     public var isQuiet = false
 
+    /// Every group of notices. Each is registered as a category that keeps
+    /// its title on a locked phone hiding previews: without one, a smoke
+    /// alarm there read only "Ozen, Notification", like a doorbell. The
+    /// sentence, which can hold what someone said, stays hidden.
+    public static let categories = ["sounds", "keywords", "status"]
+    public var categoryIdentifier: String { threadIdentifier }
+
     public func quietly() -> AlertNotificationContent {
         var copy = self
         copy.isQuiet = true
@@ -54,6 +61,15 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     public var quietHours: QuietHours
     private var lastNotified: [String: TimeInterval] = [:]
 
+    public enum ListeningMode: Equatable, Sendable {
+        case stopped, captions, soundsOnly
+    }
+
+    public static func listeningMode(isListening: Bool, isListeningForSoundsOnly: Bool) -> ListeningMode {
+        if isListeningForSoundsOnly { return .soundsOnly }
+        return isListening ? .captions : .stopped
+    }
+
     /// Whether to ask iOS for notification permission now. Alerts with the
     /// screen off are on by default, but the only ask was a skippable
     /// onboarding button: skipped, iOS never asked, and every locked-phone
@@ -61,6 +77,26 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
     /// nil while nobody has answered; a "no" is never asked again.
     public static func shouldAskPermission(alertsWhenScreenOff: Bool, allowed: Bool?) -> Bool {
         alertsWhenScreenOff && allowed == nil
+    }
+
+    public static func shouldAskPermission(
+        alertsWhenScreenOff: Bool, allowed: Bool?, isListening: Bool, isListeningForSoundsOnly: Bool
+    ) -> Bool {
+        let mode = listeningMode(isListening: isListening, isListeningForSoundsOnly: isListeningForSoundsOnly)
+        return mode != .stopped && shouldAskPermission(alertsWhenScreenOff: alertsWhenScreenOff, allowed: allowed)
+    }
+
+    @MainActor
+    public static func shouldAskPermission(
+        readPermission: @MainActor () async -> Bool?,
+        currentState: @MainActor () -> (alertsWhenScreenOff: Bool, isListening: Bool, isListeningForSoundsOnly: Bool, isActive: Bool)
+    ) async -> Bool {
+        let allowed = await readPermission()
+        let state = currentState()
+        return state.isActive && shouldAskPermission(
+            alertsWhenScreenOff: state.alertsWhenScreenOff, allowed: allowed,
+            isListening: state.isListening, isListeningForSoundsOnly: state.isListeningForSoundsOnly
+        )
     }
 
     public init(isEnabled: Bool = true, cooldownSeconds: Double = 30, quietHours: QuietHours = .default) {
@@ -77,9 +113,10 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         }
         // By the same key as SoundEventPolicy's own cooldown, not the
         // identifier or the name: two classifier labels for one sound (a
-        // ringtone and a phone ringing) must share it, or the classifier
-        // flipping labels notifies twice. The names only match in Hebrew.
-        let key = "sound-\(alert.event.cooldownKey)"
+        // ringtone and a phone ringing, a siren and a police siren) must
+        // share it, or the classifier flipping labels notifies and buzzes
+        // once per label. The names only match in Hebrew.
+        let key = "sound-\(SoundEventCatalog.alertKey(for: alert.event))"
         let urgent = alert.event.importance == .critical
         // A continuing critical sound repeats on screen every
         // `defaultCooldownSeconds`; one second less here keeps that repeat
@@ -182,11 +219,20 @@ public struct LockScreenTest: Sendable, Equatable {
         armedAt = now
     }
 
+    public static var instructions: String {
+        tr("נעלו את הטלפון עכשיו. בעוד כ־10 שניות בדקו אם הגיעה התראת הבדיקה.", "Lock the phone now. In about 10 seconds, check for the test alert.")
+    }
+
+    public func deadline(at now: TimeInterval) -> TimeInterval? {
+        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        return armedAt + Self.lockWindow
+    }
+
     /// How long after leaving the screen at `now` to send the test, or nil
     /// when none is waiting. Either way it is no longer armed.
     public mutating func delayOnLeaving(at now: TimeInterval) -> TimeInterval? {
         defer { armedAt = nil }
-        guard let armedAt, now >= armedAt, now - armedAt <= Self.lockWindow else { return nil }
+        guard deadline(at: now) != nil else { return nil }
         return Self.delayAfterLock
     }
 }

@@ -55,6 +55,18 @@ class HistoryRowsTest {
     }
 
     @Test
+    fun `history previews keep the matched language and the reading side of the actual words`() {
+        val saved = summary().copy(languageCode = "he", preview = "בשעה 10:30")
+        val hebrew = ConversationRow.of(saved, jerusalem, languageCode = "en")
+        assertEquals("he", hebrew.previewLanguage)
+        assertTrue(hebrew.previewRightToLeft)
+        val english = ConversationRow.of(saved.copy(preview = "Good morning"), jerusalem, languageCode = "he")
+        assertFalse(english.previewRightToLeft)
+        val earlier = ConversationRow.of(summary().copy(preview = "10:30"), jerusalem, languageCode = "he")
+        assertTrue(earlier.previewRightToLeft)
+    }
+
+    @Test
     fun `a row shows how many of its lines are starred, said in words to a screen reader, and nothing when none are`() = Localization.withLanguage(UILanguage.English) {
         val starred = ConversationRow.of(summary(starred = 2), jerusalem, languageCode = "he")
         assertEquals(2, starred.starred)
@@ -90,12 +102,14 @@ class HistoryRowsTest {
     fun `delete all warns that starred and named conversations and the current one go too, for good`() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals(
-                "Every saved conversation is deleted, including those with a starred line or a name, and the current one. This can’t be undone.",
+                "This deletes every saved conversation, including those with a starred line or a name, and the current one. It also deletes sound clips and caption lines from marked problems. This can’t be undone.",
                 HistoryTexts.deleteAllMessage(),
             )
         }
         Localization.withLanguage(UILanguage.Hebrew) {
+            assertTrue(HistoryTexts.separateClipsNote().contains("הגדרות ← אבחון"))
             val message = HistoryTexts.deleteAllMessage()
+            assertTrue(message.contains("קטעי קול ושורות כתוביות"))
             assertTrue(message.contains("שורה מסומנת או עם שם") && message.contains("השיחה הנוכחית") && message.contains("אי אפשר לבטל"))
         }
     }
@@ -144,6 +158,18 @@ class HistoryRowsTest {
         val second = UUID.randomUUID()
         assertEquals(2, SearchMatches.position(1, old = listOf(first, second), new = listOf(UUID.randomUUID(), first, second)))
         assertNull(SearchMatches.position(1, old = listOf(first, second), new = listOf(first)))
+    }
+
+    @Test
+    fun `stepping back reaches the previous line or wraps to the last, even before the first jump`() {
+        assertEquals(2, SearchMatches.step(null, 3, backwards = true))
+        assertEquals(0, SearchMatches.step(null, 3, backwards = false))
+        assertEquals(2, SearchMatches.step(0, 3, backwards = true))
+        assertEquals(0, SearchMatches.step(2, 3, backwards = false))
+        assertEquals(1, SearchMatches.step(2, 3, backwards = true))
+        assertEquals(2, SearchMatches.step(1, 3, backwards = false))
+        assertEquals(0, SearchMatches.step(2, 1, backwards = true))
+        assertEquals(0, SearchMatches.step(2, 1, backwards = false))
     }
 
     @Test
@@ -368,6 +394,10 @@ class HistoryRowsTest {
         val recorded = SavedLine.of(record(true), jerusalem, languageCode = "en").single()
         assertEquals("1:02", recorded.time)
         assertEquals("1 minute, 2 seconds. Hello", recorded.spoken)
+        val star = StarredLine(UUID.randomUUID(), morning, line("Hello", morning + 62), fromRecording = true)
+        val starred = SavedLine.of(star, jerusalem, languageCode = "en")
+        assertEquals(recorded.time, starred.time)
+        assertEquals(recorded.spoken, starred.spoken)
         val live = SavedLine.of(record(false), jerusalem, languageCode = "en").single()
         assertEquals("${live.time}. Hello", live.spoken)
     }

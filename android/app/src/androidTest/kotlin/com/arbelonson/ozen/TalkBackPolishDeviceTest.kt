@@ -131,7 +131,12 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
     fun deleteBesideADownloadedModelSaysWhichOnce() {
         val base = PhoneModelCatalog.byFile("ggml-base-q5_1.bin")!!
         val models = FakePhoneModels(app.settings).also { it.installed.value = setOf(base.file) }
-        val settings = app.settings.current.value
+        // The model in use has no Delete, and on a phone measured as slow that is Base.
+        val settings = app.settings.current.value.copy().also {
+            it.languageCode = "he"
+            it.phoneModelFile = null
+            it.forgetMeasuredSpeed()
+        }
         page { PhoneModelPicker(settings, models, chooseBestAfterTest = false) }
         assertDeleteReadOnce(tr("מחיקת המודל ״⁨%1⁩״", "Delete model “%1”", listOf(base.displayName)))
     }

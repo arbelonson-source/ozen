@@ -357,7 +357,12 @@ struct LocalizationTests {
     @Test("the Portuguese safety texts use the table's own words for phone and alerts")
     func portugueseSafetyTextsUseTheTablesWords() {
         let table = TranslationTable.shared.table(for: .portuguese)
-        let prefixes = ["Another app is using the microphone", "Alerts won’t reach you"]
+        let prefixes = [
+            "Another app is using the microphone, so captions",
+            "Another app is using the microphone. Open Ozen",
+            "Sound alerts didn’t resume after the call",
+            "Alerts won’t reach you",
+        ]
         let rows = table.filter { english, _ in prefixes.contains(where: english.hasPrefix) }
         #expect(rows.count == prefixes.count)
         for (english, portuguese) in rows {

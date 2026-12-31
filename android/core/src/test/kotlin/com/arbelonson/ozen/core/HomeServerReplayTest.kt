@@ -75,6 +75,515 @@ class HomeServerReplayTest {
     private fun Rig.lines() = captions.segments.map { it.text }
 
     @Test
+    fun `the phone replay keeps a hidden reader out of captions and alerts while the next guest appears`() = runTest {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val settings = homeSettings()
+        settings.speakerProfiles = listOf(reader)
+        settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+        val shown = mutableListOf<String>()
+        val alerts = mutableListOf<String>()
+        rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+        rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        rig.home.emit(line("Avi is coming", isFinal = false))
+        assertTrue(eventually { rig.captions.stats.tokensReceived == 1 })
+        repeat(2) {
+            rig.audio.push(FloatArray(24_000) { 0.5f })
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, rig.captions.stats.speechChunks)
+        rig.lose()
+        assertTrue(eventually { rig.phone.samplesSeen.size == 48_000 })
+        val beforeReplay = rig.captions.stats.tokensReceived
+        rig.phone.emit(line("Avi is coming tomorrow").copy(speechStartSample = 0, speechEndSample = 48_000))
+        assertTrue(eventually { rig.captions.stats.tokensReceived > beforeReplay })
+        delay(4_100)
+        assertTrue(shown.isEmpty(), "Reader appeared during the handover: $shown")
+        assertTrue(alerts.isEmpty())
+        assertEquals(0, rig.captions.committedLineCount)
+
+        val guest = "The train is here"
+        rig.audio.push(FloatArray(24_000) { -0.5f })
+        assertTrue(eventually { rig.phone.samplesSeen.size == 72_000 })
+        rig.phone.emit(line(guest).copy(speechStartSample = 48_000, speechEndSample = 72_000))
+        assertTrue(eventually { rig.lines() == listOf(guest) && rig.captions.segments.single().isSettled })
+        assertTrue(shown.isNotEmpty() && shown.all { it == guest })
+        assertTrue(alerts.isEmpty())
+        assertEquals(1, rig.captions.committedLineCount)
+    }
+
+    @Test
+    fun disablingAfterReplayDeliveryKeepsTheTimedReaderPrivateAndTheNextGuestVisible() = runTest {
+        disableAfterDelivery(fullWindow = false)
+    }
+
+    @Test
+    fun liveMicrophoneAudioCannotEvictTheReaderFromAFullReplayAwaitingItsFinal() = runTest {
+        disableAfterDelivery(fullWindow = true)
+    }
+
+    private suspend fun TestScope.disableAfterDelivery(fullWindow: Boolean) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val shown = mutableListOf<String>()
+        val alerts = mutableListOf<String>()
+        rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+        rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(homeSettings().apply {
+            speakerProfiles = listOf(reader)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Tomorrow"))
+        })
+        try {
+            val preview = line("Tomorrow", isFinal = false).copy(speechStartSample = 0, speechEndSample = 48_000)
+            rig.home.emit(preview)
+            testScheduler.runCurrent()
+            repeat(2) {
+                rig.audio.push(FloatArray(24_000) { 0.5f })
+                testScheduler.runCurrent()
+            }
+            delay(4_000)
+            testScheduler.runCurrent()
+            assertEquals(setOf(preview.utteranceID), rig.captions.pendingLineIDs())
+            rig.audio.push(FloatArray(24_000) { -0.5f })
+            testScheduler.runCurrent()
+            val replaySize = if (fullWindow) (CaptionPipeline.REPLAY_MAX_SECONDS * 16_000).toInt() else 72_000
+            if (fullWindow) {
+                repeat((replaySize - 72_000) / 1_600) { rig.audio.push(FloatArray(1_600)) }
+                testScheduler.runCurrent()
+                assertEquals(replaySize, rig.home.samplesSeen.size)
+            }
+            rig.lose()
+            assertTrue(eventually { rig.phone.samplesSeen.size == replaySize })
+            if (fullWindow) {
+                rig.audio.push(FloatArray(1_600) { -0.5f })
+                testScheduler.runCurrent()
+                assertEquals(replaySize + 1_600, rig.phone.samplesSeen.size)
+            }
+            rig.captions.setSpeakerProfiles(listOf(reader.copy(hidden = false)))
+            rig.phone.emit(line("Tomorrow at noon").copy(speechStartSample = 0, speechEndSample = 48_000))
+            val guest = line("See you there").copy(speechStartSample = 48_000, speechEndSample = 72_000)
+            rig.phone.emit(guest)
+            testScheduler.runCurrent()
+            assertEquals(listOf(guest.utteranceID), rig.captions.segments.map { it.id })
+            assertTrue(shown.all { it == guest.text })
+            assertTrue(alerts.isEmpty())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
+    fun disablingHidingBeforeHandoverKeepsTheReaderPrivateAndReplaysTheGuest() = runTest {
+        disableDuringHandover(duringPreparation = false)
+    }
+
+    @Test
+    fun disablingHidingWhileThePhoneLoadsKeepsTheReaderPrivateAndTheGuestAtTheSameOffset() = runTest {
+        disableDuringHandover(duringPreparation = true)
+    }
+
+    @Test
+    fun aGuestFinalOnTheSameIdDoesNotExposeTheReaderOnHandover() = runTest {
+        disableDuringHandover(duringPreparation = false, guestFinal = true)
+    }
+
+    @Test
+    fun aGuestFinalBeforeThePreviewDeadlineStillKeepsTheEarlierReaderPrivate() = runTest {
+        disableDuringHandover(duringPreparation = false, guestFinal = true, waitForPreview = false)
+    }
+
+    @Test
+    fun deletingOneOfTwoHiddenReadersBeforeHomeLossKeepsTheGuestAndHidesTheReader() = runTest {
+        disableDuringHandover(duringPreparation = false, anotherReader = true, deleteReader = true)
+    }
+
+    @Test
+    fun unhidingOneOfTwoReadersWhileThePhoneLoadsKeepsTheGuestAtTheSameOffset() = runTest {
+        disableDuringHandover(duringPreparation = true, anotherReader = true)
+    }
+
+    private suspend fun TestScope.disableDuringHandover(
+        duringPreparation: Boolean,
+        guestFinal: Boolean = false,
+        waitForPreview: Boolean = true,
+        anotherReader: Boolean = false,
+        deleteReader: Boolean = false,
+    ) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val second = if (anotherReader) {
+            SpeakerProfile(name = "Second", embedding = floatArrayOf(0f, 0f, 1f), hidden = true)
+        } else null
+        val settings = homeSettings().apply {
+            speakerProfiles = listOfNotNull(reader, second)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+        }
+        val shown = mutableListOf<String>()
+        val alerts = mutableListOf<String>()
+        rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+        rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        try {
+            val preview = line("Avi is coming", isFinal = false).copy(speechStartSample = 0, speechEndSample = 48_000)
+            rig.home.emit(preview)
+            testScheduler.runCurrent()
+            repeat(2) {
+                rig.audio.push(FloatArray(24_000) { 0.5f })
+                testScheduler.runCurrent()
+            }
+            if (waitForPreview) delay(4_000)
+            testScheduler.runCurrent()
+            assertEquals(setOf(preview.utteranceID), rig.captions.pendingLineIDs())
+            assertTrue(shown.isEmpty())
+            rig.audio.push(FloatArray(24_000) { -0.5f })
+            testScheduler.runCurrent()
+            assertEquals(72_000, rig.home.samplesSeen.size)
+            val reply = "Lunch is ready"
+            if (guestFinal) {
+                rig.home.emit(line(reply, preview.utteranceID).copy(speechStartSample = 48_000, speechEndSample = 72_000))
+                testScheduler.runCurrent()
+                assertEquals(listOf(reply), rig.lines())
+            }
+            val first = if (deleteReader) null else reader.copy(hidden = false)
+            disableAndLose(rig, listOfNotNull(first, second), duringPreparation)
+
+            rig.audio.push(FloatArray(1_600) { 0.125f })
+            assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
+            val replay = rig.phone.samplesSeen.takeWhile { it != 0.125f }
+            val replyStart = replay.indexOfFirst { it == -0.5f }
+            assertEquals(24_000, replay.count { it == -0.5f })
+            // The replacement engine assigns fresh IDs to the words it actually heard.
+            val readerStart = replay.indexOfFirst { it == 0.5f }
+            if (readerStart >= 0) {
+                rig.phone.emit(line("Avi is coming tomorrow").copy(speechStartSample = readerStart, speechEndSample = replyStart))
+            }
+            rig.phone.emit(line(reply).copy(speechStartSample = replyStart, speechEndSample = replay.size))
+            testScheduler.runCurrent()
+            assertEquals(listOf(reply), rig.lines())
+            assertTrue(shown.all { it == reply })
+            assertTrue(alerts.isEmpty())
+            assertEquals(1, rig.captions.committedLineCount)
+            assertTrue(readerStart < 0)
+            if (duringPreparation) assertEquals(48_000, replyStart)
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    private suspend fun disableAndLose(rig: Rig, profiles: List<SpeakerProfile>, duringPreparation: Boolean) {
+        val gate = if (duringPreparation) PrepareGate() else null
+        if (gate != null) {
+            rig.phone.prepareGate = gate
+            rig.home.endStream(throwing = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "gone"))
+            assertTrue(eventually { gate.entered })
+        }
+        rig.captions.setSpeakerProfiles(profiles)
+        if (gate != null) {
+            gate.open()
+            assertTrue(eventually { rig.captions.isCoveringForCloud && rig.captions.phase == PipelinePhase.Listening })
+        } else {
+            rig.lose()
+        }
+    }
+
+    @Test
+    fun aLongerReaderFinalOnTheSameIdKeepsTheEntireReaderOutOfReplay() = runTest {
+        replayAroundReader(earlierGuest = false, duringPreparation = false)
+    }
+
+    @Test
+    fun disablingHidingKeepsUncaptionedGuestsOnBothSidesOfTheReader() = runTest {
+        replayAroundReader(earlierGuest = true, duringPreparation = false)
+    }
+
+    @Test
+    fun disablingHidingDuringPreparationKeepsBothGuestsAtTheirOriginalOffsets() = runTest {
+        replayAroundReader(earlierGuest = true, duringPreparation = true)
+    }
+
+    private suspend fun TestScope.replayAroundReader(earlierGuest: Boolean, duringPreparation: Boolean) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(homeSettings().apply { speakerProfiles = listOf(reader) })
+        try {
+            fun window(level: Float) {
+                rig.audio.push(FloatArray(24_000) { level })
+                testScheduler.runCurrent()
+            }
+            if (earlierGuest) window(-0.25f)
+            val start = if (earlierGuest) 24_000 else 0
+            val preview = line("Please come", isFinal = false).copy(
+                speechStartSample = start, speechEndSample = start + 48_000,
+            )
+            rig.home.emit(preview)
+            testScheduler.runCurrent()
+            repeat(2) { window(0.5f) }
+            delay(4_000)
+            testScheduler.runCurrent()
+            assertEquals(setOf(preview.utteranceID), rig.captions.pendingLineIDs())
+            if (!earlierGuest) {
+                window(0.5f)
+                rig.home.emit(preview.copy(text = "Please come tomorrow", isFinal = true, speechEndSample = 72_000))
+                testScheduler.runCurrent()
+                assertTrue(rig.captions.pendingLineIDs().isEmpty())
+            }
+            assertTrue(rig.lines().isEmpty())
+            window(-0.5f)
+            assertEquals(96_000, rig.home.samplesSeen.size)
+            disableAndLose(rig, listOf(reader.copy(hidden = false)), duringPreparation)
+            rig.audio.push(FloatArray(1_600) { 0.125f })
+            assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
+            val replay = rig.phone.samplesSeen.takeWhile { it != 0.125f }
+            assertEquals(0, replay.count { it == 0.5f }, "Reader audio reached the replacement engine")
+            assertEquals(24_000, replay.count { it == -0.5f })
+            val last = replay.indexOfFirst { it == -0.5f }
+            if (earlierGuest) {
+                assertEquals(24_000, replay.count { it == -0.25f })
+                assertEquals(0, replay.indexOfFirst { it == -0.25f })
+                if (duringPreparation) assertEquals(72_000, last)
+                rig.phone.emit(line("Before").copy(speechStartSample = 0, speechEndSample = 24_000))
+            }
+            rig.phone.emit(line("After").copy(speechStartSample = last, speechEndSample = replay.size))
+            testScheduler.runCurrent()
+            assertEquals(if (earlierGuest) listOf("Before", "After") else listOf("After"), rig.lines())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
+    fun replayedGuestWordsDoNotDecideWhoSpokeTheNewWords() = runTest {
+        for (readerNext in listOf(true, false)) {
+            val rig = rig()
+            val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+            val settings = homeSettings()
+            settings.speakerProfiles = listOf(reader)
+            settings.keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+            val shown = mutableListOf<String>()
+            val alerts = mutableListOf<String>()
+            rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+            rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+            rig.captions.enroll(reader)
+            rig.phone.reportsSpeechPositions = true
+            rig.captions.start(settings)
+            try {
+                val guest = "We can meet at noon tomorrow"
+                val suffix = "Avi is arriving"
+                rig.audio.push(FloatArray(24_000) { -0.5f })
+                testScheduler.runCurrent()
+                rig.home.emit(line(guest).copy(speechStartSample = 0, speechEndSample = 24_000))
+                assertTrue(eventually { rig.lines() == listOf(guest) })
+                repeat(2) {
+                    rig.audio.push(FloatArray(24_000) { if (readerNext) 0.5f else -0.5f })
+                    testScheduler.runCurrent()
+                }
+                assertEquals(3, rig.captions.stats.speechChunks)
+                rig.lose()
+                assertTrue(eventually { rig.phone.samplesSeen.size == 72_000 })
+                val before = rig.captions.stats.tokensReceived
+                rig.phone.emit(line("at noon tomorrow $suffix").copy(speechStartSample = 0, speechEndSample = 72_000))
+                assertTrue(eventually { rig.captions.stats.tokensReceived > before })
+                delay(4_100)
+                val expected = if (readerNext) listOf(guest) else listOf(guest, suffix)
+                assertEquals(expected, rig.lines())
+                assertTrue(shown.all { it in expected }, "Unexpected caption during replay: $shown")
+                assertEquals(if (readerNext) emptyList() else listOf(suffix), alerts)
+            } finally {
+                rig.captions.stop()
+            }
+        }
+    }
+
+    @Test
+    fun aGuestCanRepeatTheWordsOfAReaderExcludedFromReplay() = runTest {
+        repeatExcludedReader(cutOff = false)
+    }
+
+    @Test
+    fun aGuestCanRepeatAnExcludedReaderWhenTheConnectionEndsAfterTheReply() = runTest {
+        repeatExcludedReader(cutOff = true)
+    }
+
+    private suspend fun TestScope.repeatExcludedReader(cutOff: Boolean) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Reader", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        rig.captions.start(homeSettings().apply { speakerProfiles = listOf(reader) })
+        try {
+            val words = "Lunch is ready"
+            val id = UUID.randomUUID()
+            repeat(2) { index ->
+                rig.audio.push(FloatArray(24_000) { 0.5f })
+                testScheduler.runCurrent()
+                if (cutOff && index == 0) {
+                    rig.home.emit(line(words, id, isFinal = false).copy(speechStartSample = 0, speechEndSample = 24_000))
+                    testScheduler.runCurrent()
+                }
+            }
+            rig.home.emit(line(words, id, isFinal = !cutOff).copy(speechStartSample = 0, speechEndSample = 48_000))
+            testScheduler.runCurrent()
+            if (cutOff) {
+                delay(4_000)
+                testScheduler.runCurrent()
+                assertEquals(setOf(id), rig.captions.pendingLineIDs())
+            } else {
+                assertTrue(rig.captions.pendingLineIDs().isEmpty())
+            }
+            assertTrue(rig.lines().isEmpty())
+            rig.captions.setSpeakerProfiles(listOf(reader.copy(hidden = false)))
+            rig.audio.push(FloatArray(24_000) { -0.5f })
+            testScheduler.runCurrent()
+            if (cutOff) {
+                rig.home.emit(line(CaptionStabilizer.markingCutOff(words), id).copy(isCutOff = true))
+                testScheduler.runCurrent()
+                assertTrue(rig.lines().isEmpty())
+            }
+            rig.lose()
+            assertTrue(eventually { rig.phone.samplesSeen.size >= 24_000 })
+            testScheduler.runCurrent()
+            assertTrue(rig.phone.samplesSeen.contentEquals(FloatArray(24_000) { -0.5f }))
+            val guest = line(words).copy(speechStartSample = 0, speechEndSample = 24_000)
+            rig.phone.emit(guest)
+            testScheduler.runCurrent()
+            assertEquals(listOf(guest.utteranceID), rig.captions.segments.map { it.id })
+            assertEquals(listOf(words), rig.lines())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
+    fun clearBeforeHomeLossReplaysOnlyTheNewGuestReply() = runTest {
+        replayAfterReader(clear = true)
+    }
+
+    @Test
+    fun clearBeforeHomeLossAlsoProtectsTheReplyWithHidingOff() = runTest {
+        replayAfterReader(clear = true, hiding = false)
+    }
+
+    @Test
+    fun silenceAfterClearLeavesNothingForThePhoneToReplay() = runTest {
+        replayAfterReader(clear = true, reply = false)
+    }
+
+    @Test
+    fun homeLossWithoutClearKeepsTheReaderHiddenAndBothGuestLinesVisible() = runTest {
+        replayAfterReader(clear = false)
+    }
+
+    private suspend fun TestScope.replayAfterReader(clear: Boolean, hiding: Boolean = true, reply: Boolean = true) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = hiding)
+        val settings = homeSettings().apply {
+            speakerProfiles = listOf(reader)
+            keywordAlerts = listOf(KeywordAlert(phrase = "Avi"))
+        }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        try {
+            val first = "We can meet at noon tomorrow"
+            val reading = "Avi is arriving"
+            val answer = "At noon tomorrow works for me"
+            rig.audio.push(FloatArray(24_000) { -0.25f })
+            testScheduler.runCurrent()
+            rig.home.emit(line(first).copy(speechStartSample = 0, speechEndSample = 24_000))
+            assertTrue(eventually { rig.lines() == listOf(first) })
+            repeat(2) {
+                rig.audio.push(FloatArray(24_000) { 0.5f })
+                testScheduler.runCurrent()
+            }
+            rig.home.emit(line(reading, isFinal = false).copy(speechStartSample = 24_000, speechEndSample = 72_000))
+            assertTrue(eventually { rig.captions.stats.tokensReceived == 2 })
+            if (clear) rig.captions.clearTranscript()
+            val kept = if (clear) emptyList() else listOf(first)
+            assertEquals(kept, rig.lines())
+            val shown = mutableListOf<String>()
+            val alerts = mutableListOf<String>()
+            rig.captions.onCaptionsChanged = { shown.addAll(rig.lines()) }
+            rig.captions.onKeywordHits = { _, segment -> alerts.add(segment.text) }
+            rig.audio.push(FloatArray(24_000) { if (reply) -0.5f else 0f })
+            assertTrue(eventually { rig.home.samplesSeen.size == 96_000 })
+            rig.lose()
+
+            // Measure the actual replay up to the first live chunk before supplying any phone transcript.
+            rig.audio.push(FloatArray(1_600) { 0.125f })
+            assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
+            val heard = rig.phone.samplesSeen
+            val replayed = heard.indexOfFirst { it == 0.125f }
+            val beforeReply = if (clear) 0 else 72_000
+            val replySamples = if (reply) 24_000 else 0
+            assertEquals(beforeReply + replySamples, replayed)
+            assertEquals(replySamples, heard.take(replayed).count { it == -0.5f })
+            if (!clear) rig.phone.emit(line(reading).copy(speechStartSample = 24_000, speechEndSample = 72_000))
+            if (reply) rig.phone.emit(line(answer).copy(speechStartSample = beforeReply, speechEndSample = replayed))
+            delay(4_100)
+            val expected = if (reply) kept + answer else kept
+            assertEquals(expected, rig.lines())
+            assertTrue(shown.all { it in expected }, "Unexpected caption during handover: $shown")
+            assertTrue(alerts.isEmpty())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
+    fun delayedFirstHomeResultDoesNotDiscardTheNextGuestBeforeReplay() = runTest {
+        delayedFirstResult(readerFirst = true)
+    }
+
+    @Test
+    fun aLateGuestPreviewAndFinalKeepTheFirstCaptionAndReplayTheReply() = runTest {
+        delayedFirstResult(readerFirst = false)
+    }
+
+    private suspend fun TestScope.delayedFirstResult(readerFirst: Boolean) {
+        val rig = rig()
+        val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
+        val settings = homeSettings().apply { speakerProfiles = listOf(reader) }
+        rig.captions.enroll(reader)
+        rig.phone.reportsSpeechPositions = true
+        rig.captions.start(settings)
+        try {
+            repeat(80) { tick ->
+                val level = when (tick) {
+                    in 0..29 -> if (readerFirst) 0.5f else -0.25f
+                    in 40..54 -> -0.5f
+                    else -> 0f
+                }
+                rig.audio.push(FloatArray(1_600) { level })
+                delay(100)
+            }
+            assertEquals(128_000, rig.home.samplesSeen.size)
+            val first = line("Avi is coming tomorrow").copy(speechStartSample = 0, speechEndSample = 52_800)
+            if (!readerFirst) rig.home.emit(first.copy(text = "Avi is coming", isFinal = false))
+            rig.home.emit(first)
+            val expectedTokens = if (readerFirst) 1 else 2
+            assertTrue(eventually { rig.captions.stats.tokensReceived == expectedTokens })
+            val expected = if (readerFirst) emptyList() else listOf(first.text)
+            assertTrue(eventually { rig.lines() == expected })
+            rig.lose()
+
+            // The first live chunk marks the end of replay. Check the reply before supplying any phone transcript.
+            rig.audio.push(FloatArray(1_600) { 0.125f })
+            assertTrue(eventually { rig.phone.samplesSeen.any { it == 0.125f } })
+            val heard = rig.phone.samplesSeen
+            val live = heard.indexOfFirst { it == 0.125f }
+            assertEquals(24_000, heard.take(live).count { it == -0.5f })
+            assertEquals(expected, rig.lines())
+        } finally {
+            rig.captions.stop()
+        }
+    }
+
+    @Test
     fun `speech said after the home computer's last line, before the phone took over, is captioned by the phone first`() = runTest {
         val rig = listening()
         rig.said(10.0)
@@ -202,6 +711,56 @@ class HomeServerReplayTest {
         val heard = rig.phone.samplesSeen
         val live = heard.indexOfFirst { it == 0.5f }
         assertEquals(129_600, heard.take(live).count { abs(it) == 0.2f })
+    }
+
+    @Test
+    fun clearDuringPhonePreparationDropsThePendingReplayAndKeepsLiveAudio() = runTest {
+        duringPhonePreparation(clear = true)
+    }
+
+    @Test
+    fun phonePreparationWithoutClearKeepsReplayAndAllMicrophoneAudio() = runTest {
+        duringPhonePreparation(clear = false)
+    }
+
+    @Test
+    fun clearDuringConnectionSetupDropsSelectedReplayAndKeepsLiveAudio() = runTest {
+        duringPhonePreparation(clear = true, atConnectionReport = true)
+    }
+
+    private suspend fun TestScope.duringPhonePreparation(clear: Boolean, atConnectionReport: Boolean = false) {
+        val rig = listening()
+        try {
+            rig.audio.push(FloatArray(24_000) { 0.25f })
+            assertTrue(eventually { rig.home.samplesSeen.size == 25_600 })
+            val gate = PrepareGate()
+            if (atConnectionReport) rig.phone.connectionReportGate = gate else rig.phone.prepareGate = gate
+            rig.home.endStream(throwing = EngineUnavailability(EngineUnavailability.Kind.HomeServerUnreachable, "gone"))
+            assertTrue(eventually { gate.entered })
+
+            // The microphone already records while the phone sets up its stream.
+            val before = FloatArray(1_600) { 0.5f }
+            rig.audio.push(before)
+            assertTrue(eventually { rig.captions.recentAudioSamples.lastOrNull() == 0.5f })
+            if (clear) rig.captions.clearTranscript()
+            val after = FloatArray(24_000) { -0.5f }
+            rig.audio.push(after)
+            assertTrue(eventually { rig.captions.recentAudioSamples.lastOrNull() == -0.5f })
+            assertTrue(rig.phone.samplesSeen.isEmpty())
+            gate.open()
+
+            assertTrue(eventually { rig.captions.isCoveringForCloud && rig.captions.phase == PipelinePhase.Listening })
+            val live = FloatArray(1_600) { 0.75f }
+            rig.audio.push(live)
+            assertTrue(eventually { rig.phone.samplesSeen.lastOrNull() == 0.75f })
+            val expected = (if (clear) floatArrayOf() else rig.home.samplesSeen + before) + after + live
+            val heard = rig.phone.samplesSeen
+            assertEquals(expected.size, heard.size)
+            assertTrue(heard.contentEquals(expected))
+            if (clear) assertTrue(rig.lines().isEmpty())
+        } finally {
+            rig.captions.stop()
+        }
     }
 
     @Test
