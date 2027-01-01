@@ -15,6 +15,27 @@ struct FileTranscriptRecordTests {
         return url
     }
 
+    @Test("new recordings keep their zone on disk and older ones still use phone time and sort by start")
+    func savedZone() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TranscriptHistoryStore(directoryURL: directory)
+        var old = FileTranscriptRecord.make(fileName: "Old", lines: lines, finishedAt: 5000, recordingSeconds: 60, modelVariant: nil)
+        old.utcOffsetSeconds = nil
+        old.timeZoneIdentifier = nil
+        let new = FileTranscriptRecord.make(fileName: "New", lines: lines, finishedAt: 6000, recordingSeconds: 60, modelVariant: nil)
+        #expect(try store.save(new))
+        #expect(try store.save(old))
+        let reopened = TranscriptHistoryStore(directoryURL: directory)
+        #expect(reopened.listSummaries().map(\.id) == [new.id, old.id])
+        let legacy = try #require(reopened.load(id: old.id))
+        #expect(legacy.utcOffsetSeconds(orPhone: { _ in 3600 }, at: legacy.startedAt) == 3600)
+        #expect(FileTranscriptRecord.lines(of: legacy) == lines)
+        let saved = try #require(reopened.load(id: new.id))
+        #expect(saved.timeZoneIdentifier == TimeZone.current.identifier)
+        #expect(saved.utcOffsetSeconds == TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: new.startedAt)))
+    }
+
     @Test("the file name, without its extension, becomes the title")
     func title() {
         let record = FileTranscriptRecord.make(fileName: "Lecture 4.mp3", lines: lines, finishedAt: 1_100, recordingSeconds: 100, modelVariant: "small")

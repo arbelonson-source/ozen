@@ -284,7 +284,7 @@ final class TranscribeRecordingModel {
         let variants = host.installedModelVariants()
         let memory = host.deviceMemoryBytes
         let installed = FileModelChoice.installed(for: language, variants: variants, memoryBytes: memory)
-        return .init(
+        var ready = FileTranscription.Ready(
             name: displayName,
             language: language,
             model: installed.first { $0.variant == chosenVariant } ?? FileModelChoice.pick(for: language, installedVariants: variants, memoryBytes: memory),
@@ -293,6 +293,10 @@ final class TranscribeRecordingModel {
             durationSeconds: duration,
             captionsRunning: host.captionsMayLoadModels
         )
+        if expired {
+            ready.interruption = tr("הטלפון עצר את התמלול ברקע. אפשר לנסות שוב ולהשאיר את אוזן פתוחה.", "The phone stopped transcription in the background. Try again with Ozen open.")
+        }
+        return ready
     }
 
     private func letCaptionsGo() {
