@@ -112,6 +112,16 @@ class SmokeAlarmSharedCasesTest {
 
     private fun soundOf(item: JsonObject): FloatArray {
         val sound = build(item.getValue("signal").jsonArray)
+        item["echo"]?.jsonObject?.let { echo ->
+            val delay = echo.getValue("delaySamples").jsonPrimitive.int
+            val gain = echo.getValue("gain").jsonPrimitive.double.toFloat()
+            for (i in delay until sound.size) sound[i] += gain * sound[i - delay]
+            // Verify that the first gap really contains a fading tail.
+            val end = rate / 10
+            val first = (end until end + delay).maxOf { abs(sound[it]) }
+            val next = (end + delay until end + 2 * delay).maxOf { abs(sound[it]) }
+            assertTrue(first > 0 && abs(next / first - gain) < 0.001f, "Missing decaying echo: $first, $next")
+        }
         val level = item["noise"]?.jsonPrimitive?.double ?: return sound
         return withNoise(sound, level, table.getValue("noiseSeed").jsonPrimitive.int.toLong())
     }
