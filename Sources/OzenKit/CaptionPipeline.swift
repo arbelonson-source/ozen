@@ -1909,11 +1909,14 @@ public final class CaptionPipeline {
         }
         let base = sessionAudioStart - replayedSamples
         let output = AsyncThrowingStream<TranscriptToken, Error>.makeStream()
+        let run = runID
         var origin = 0
+        var finishing: Task<Void, Never>?
         @MainActor func request(_ start: Int) -> (AsyncStream<[Float]>.Continuation, Task<Void, Never>) {
             let input = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
             let tokens = engine.stream(languageCode: language, audio: input.stream)
-            let reader = Task {
+            let reader = Task { [weak self] in
+                var failure: Error?
                 do {
                     for try await var token in tokens {
                         guard !Task.isCancelled else { return }
@@ -1922,10 +1925,16 @@ public final class CaptionPipeline {
                         token.speechEndSample = token.speechEndSample.map { start + $0 }
                         output.continuation.yield(token)
                     }
-                    if !Task.isCancelled && start == origin { output.continuation.finish() }
                 } catch {
-                    if !Task.isCancelled && start == origin { output.continuation.finish(throwing: error) }
+                    failure = error
                 }
+                guard !Task.isCancelled, start == origin else { return }
+                // Silence can finish this request first. Pause's existing
+                // deadline cancels both readers if the older one hangs.
+                if self?.pausedRun == run, let previous = finishing {
+                    await withTaskCancellationHandler { await previous.value } onCancel: { previous.cancel() }
+                }
+                if !Task.isCancelled { output.continuation.finish(throwing: failure) }
             }
             return (input.continuation, reader)
         }
@@ -1933,16 +1942,15 @@ public final class CaptionPipeline {
         let pump = Task { [weak self] in
             var (sink, reader) = first
             var position = 0
-            var finishing: Task<Void, Never>?
             defer { finishing?.cancel() }
             for await chunk in audio {
                 guard !Task.isCancelled, let self else { break }
                 let boundary = self.historyAudioBoundary - base
                 if boundary > origin && position >= boundary {
-                    // An upload can still return useful live words. Only
-                    // the current request may end the listening session.
+                    // Closing the audio lets even an untimed recognizer
+                    // deliver its last words with their original privacy.
                     finishing?.cancel()
-                    if engine is CloudSpeechEngine { finishing = reader } else { reader.cancel() }
+                    finishing = reader
                     sink.finish()
                     origin = position
                     (sink, reader) = request(origin)

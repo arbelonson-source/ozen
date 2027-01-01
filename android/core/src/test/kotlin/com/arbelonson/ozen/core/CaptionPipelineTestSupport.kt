@@ -261,6 +261,7 @@ class FakeEngine(
     val heldPrepares: Int get() = held
     private var held = 0
     private var tokenChannel: Channel<TranscriptToken>? = null
+    val request get() = tokenChannel
     var chunksSeen = 0
         private set
     private val heardChunks = ArrayList<FloatArray>()

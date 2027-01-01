@@ -195,7 +195,10 @@ class CloudSpeechEngineTest {
     @Test
     fun lateUploadAfterClear() = uploadAcrossSwitch(clear = true)
 
-    private fun uploadAcrossSwitch(clear: Boolean) = runTest {
+    @Test
+    fun pauseDuringPrivateUpload() = uploadAcrossSwitch(clear = false, pause = true)
+
+    private fun uploadAcrossSwitch(clear: Boolean, pause: Boolean = false) = runTest {
         val gate = CompletableDeferred<Unit>()
         val http = http(listOf(
             FakeCloudHTTP.Answer.Delayed {
@@ -225,6 +228,18 @@ class CloudSpeechEngineTest {
             if (clear) pipeline.clearTranscript()
             audio.push(FloatArray(1_600))
             assertTrue(eventually { pipeline.stats.audioChunksReceived == phrase.size + 1 })
+            if (pause) {
+                var finished = 0
+                pipeline.onPauseFinished = { finished++ }
+                pipeline.pause()
+                delay(1_000)
+                assertEquals(0, finished)
+                gate.complete(Unit)
+                assertTrue(eventually(2.seconds) { finished == 1 })
+                assertEquals(listOf("Private number", "Private name"), pipeline.segments.map { it.text })
+                assertEquals(pipeline.segments.map { it.id }.toSet(), excluded)
+                return@runTest
+            }
             gate.complete(Unit)
             assertTrue(eventually { pipeline.segments.size == 2 })
             assertEquals(pipeline.segments.map { it.id }.toSet(), excluded)

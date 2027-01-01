@@ -2803,6 +2803,59 @@ private actor PauseConnector: HomeServerConnecting {
 
 @MainActor
 struct PauseAnswerTests {
+    @Test(arguments: ["live", "pause", "streaming", "older first", "timeout"])
+    func switchRequests(mode: String) async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/pause-answer.json")
+        let words = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+        let kind: TranscriptionEngineKind = mode == "streaming" ? .cloud : .appleSpeech
+        let engine = FakeEngine(kind: kind)
+        let (pipeline, audio, _) = makePipeline(engines: [kind: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.engine = kind
+        settings.saveHistory = false
+        var finished = 0
+        pipeline.onPauseFinished = { finished += 1 }
+        await pipeline.start(settings: settings)
+        audio.push([Float](repeating: 0.2, count: 16_000))
+        try #require(await eventually { engine.samplesSeen.count == 16_000 })
+        let old = try #require(engine.request)
+        pipeline.excludePendingFromHistory()
+        audio.push([Float](repeating: 0, count: 1_600))
+        try #require(await eventually { engine.samplesSeen.count == 17_600 && engine.streamsStarted == 2 })
+        if mode != "live" {
+            pipeline.pause()
+            if mode != "older first" { engine.endStream() }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(finished == 0)
+        }
+        if mode == "timeout" {
+            #expect(await eventually(within: .seconds(5)) { finished == 1 })
+        }
+        let id = UUID()
+        old.yield(TranscriptToken(utteranceID: id, text: words[0], isFinal: true, timestamp: 1_000))
+        old.finish()
+        if mode == "timeout" {
+            await Task.yield()
+            #expect(pipeline.segments.map(\.text) == [CaptionStabilizer.cutOffMark])
+            return
+        }
+        #expect(await eventually(within: .seconds(2)) { pipeline.segments.map(\.text) == [words[0]] })
+        #expect(pipeline.historyExcludedIDs == [id])
+        if mode == "live" || mode == "older first" {
+            #expect(finished == 0)
+            engine.emit(TranscriptToken(utteranceID: UUID(), text: words[1], isFinal: true, timestamp: 1_001))
+            if mode == "older first" { engine.endStream() }
+            #expect(await eventually(within: .seconds(2)) {
+                pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }.map(\.text) == [words[1]]
+            })
+        }
+        if mode != "live" {
+            #expect(await eventually(within: .seconds(1)) { finished == 1 })
+        }
+    }
+
     @Test func pauseKeepsBothReplies() async throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/logic/pause-answer.json")
