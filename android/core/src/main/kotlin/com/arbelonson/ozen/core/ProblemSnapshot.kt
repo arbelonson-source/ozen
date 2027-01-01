@@ -44,7 +44,7 @@ object ProblemSnapshot {
         includeCaptions: Boolean = true,
         held: TranscriptSegment? = null,
         conversationId: UUID? = null,
-        conversationOf: (TranscriptSegment) -> UUID? = { null },
+        conversationOf: ((TranscriptSegment) -> UUID?)? = null,
     ): List<String> {
         val engine = activeEngine ?: settings.engine
         val microphone = input?.let { "${it.portName} [${it.portType.rawValue}]" } ?: "-"
@@ -55,11 +55,13 @@ object ProblemSnapshot {
         )
         if (!includeCaptions) lines.add("  caption lines not kept (saving conversations is off)")
         if (!includeCaptions) return lines
-        // The line held to mark the problem is the one she found wrong: it
-        // goes in, marked, even when it is older than the newest few.
-        val newest = segments.takeLast(lineCount)
-        for (segment in newest) lines.add(line(segment, segment.id == held?.id, utcOffsetSeconds, other(conversationOf(segment), conversationId)))
-        if (held != null && newest.none { it.id == held.id }) lines.add(line(held, true, utcOffsetSeconds, other(conversationOf(held), conversationId)))
+        val candidates = segments.takeLast(lineCount).toMutableList()
+        if (held != null && candidates.none { it.id == held.id }) candidates.add(held)
+        for (segment in candidates) {
+            val owner = conversationOf?.invoke(segment)
+            if (conversationOf != null && owner == null) continue
+            lines.add(line(segment, segment.id == held?.id, utcOffsetSeconds, other(owner, conversationId)))
+        }
         return lines
     }
 
