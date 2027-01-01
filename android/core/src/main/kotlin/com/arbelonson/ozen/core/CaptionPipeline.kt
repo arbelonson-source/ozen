@@ -580,6 +580,7 @@ class CaptionPipeline(
             return engine.stream(language, audio)
         }
         val base = sessionAudioStart - replayedSamples
+        val run = runID
         fun open(): Pair<Channel<FloatArray>, Flow<TranscriptToken>> {
             val input = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
             return input to engine.stream(language, input.receiveAsFlow())
@@ -604,10 +605,13 @@ class CaptionPipeline(
                         }
                     } catch (error: Exception) {
                         if (start == origin) throw error
-                    }
-                    if (isActive && start == origin) {
-                        finishing?.cancel()
-                        pump.cancel()
+                    } finally {
+                        if (isActive && start == origin) {
+                            // The pause deadline cancels the whole flow. A
+                            // silent new request must not end it early.
+                            if (pausedRun == run) finishing?.join() else finishing?.cancel()
+                            pump.cancel()
+                        }
                     }
                 }
                 return input to reader
@@ -619,9 +623,9 @@ class CaptionPipeline(
                     audio.collect { chunk ->
                         val boundary = historyResumedAt - base
                         if (boundary > origin && position >= boundary) {
-                            // Let one private upload finish for live captions.
+                            // End the audio but keep the last reply for live captions.
                             finishing?.cancel()
-                            if (engine is CloudSpeechEngine) finishing = active.second else active.second.cancel()
+                            finishing = active.second
                             active.first.close()
                             origin = position
                             active = request(origin)

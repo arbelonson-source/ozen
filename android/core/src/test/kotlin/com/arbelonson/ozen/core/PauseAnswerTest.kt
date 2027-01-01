@@ -14,6 +14,68 @@ import kotlinx.serialization.json.Json
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PauseAnswerTest {
+    @Test fun builtInSwitchWhileListening() = switchRequests(false)
+    @Test fun builtInSwitchThenPause() = switchRequests(true)
+    @Test fun streamingCloudSwitchThenPause() = switchRequests(true, TranscriptionEngineKind.Cloud)
+    @Test fun builtInOlderReplyFirst() = switchRequests(true, olderFirst = true)
+    @Test fun builtInSwitchDeadline() = switchRequests(true, timeout = true)
+
+    private fun switchRequests(
+        pause: Boolean,
+        kind: TranscriptionEngineKind = TranscriptionEngineKind.AppleSpeech,
+        timeout: Boolean = false,
+        olderFirst: Boolean = false,
+    ) = runTest {
+        val words = Json.decodeFromString<List<String>>(
+            File(System.getProperty("ozen.fixtures"), "logic/pause-answer.json").readText(),
+        )
+        val engine = FakeEngine(kind)
+        val (pipeline, audio) = makePipeline(engines = mapOf(kind to engine))
+        val excluded = mutableSetOf<UUID>()
+        pipeline.onPrivateLine = { excluded.add(it) }
+        var finished = 0
+        pipeline.onPauseFinished = { finished++ }
+        pipeline.start(AppSettings.default.apply { this.engine = kind; saveHistory = false })
+        try {
+            audio.push(FloatArray(16_000) { 0.2f })
+            assertTrue(eventually { engine.samplesSeen.size == 16_000 })
+            val old = checkNotNull(engine.request)
+            pipeline.historySavingResumed()
+            audio.push(FloatArray(1_600))
+            assertTrue(eventually { engine.samplesSeen.size == 17_600 && engine.request !== old })
+            if (pause) {
+                pipeline.pause()
+                if (!olderFirst) engine.endStream()
+                delay(1_000)
+                assertEquals(0, finished)
+            }
+            if (timeout) {
+                delay(3_001)
+                assertEquals(1, finished)
+            }
+            val id = UUID.randomUUID()
+            old.trySend(TranscriptToken(id, words.first(), true, 1_000.0))
+            old.close()
+            runCurrent()
+            if (timeout) {
+                assertEquals(listOf(CaptionStabilizer.CUT_OFF_MARK), pipeline.segments.map { it.text })
+                return@runTest
+            }
+            assertEquals(listOf(words.first()), pipeline.segments.map { it.text })
+            assertEquals(setOf(id), excluded)
+            if (!pause || olderFirst) {
+                assertEquals(0, finished)
+                engine.emit(TranscriptToken(UUID.randomUUID(), words.last(), true, 1_001.0))
+                if (olderFirst) engine.endStream()
+                runCurrent()
+                assertEquals(listOf(words.last()), pipeline.segments.filterNot { it.id in excluded }.map { it.text })
+            }
+            if (pause) assertEquals(1, finished)
+        } finally {
+            pipeline.stop()
+        }
+    }
+
     @Test
     fun pauseKeepsBothReplies() = runTest {
         val words = Json.decodeFromString<List<String>>(
