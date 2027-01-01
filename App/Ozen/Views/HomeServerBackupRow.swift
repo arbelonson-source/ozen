@@ -35,7 +35,7 @@ struct HomeServerBackupRow: View {
                 } label: {
                     HomeServerActionLabel(title: tr("להוריד עכשיו בחבילת הגלישה", "Download now over cellular data"), systemImage: "antenna.radiowaves.left.and.right")
                 }
-            case .offline:
+            case .retrying, .offline:
                 note(Self.message(status) ?? "")
             case .notEnoughRoom:
                 statusLabel(status, systemImage: "externaldrive.badge.exclamationmark")
@@ -79,6 +79,8 @@ struct HomeServerBackupRow: View {
             return tr("אוזן נסגרה בזמן טעינת הגיבוי. הטלפון לא יעבור אליו אוטומטית.", "Ozen closed while loading the backup. The phone won’t switch to it automatically.")
         case .waitingForWiFi:
             return tr("הגיבוי יורד רק ב־Wi‑Fi. התחברו ל־Wi‑Fi כדי להוריד אותו.", "The backup downloads only on Wi‑Fi. Connect to Wi‑Fi to download it.")
+        case .retrying:
+            return tr("ההורדה נעצרה. מנסים שוב אוטומטית.", "The download stopped. Trying again on its own.")
         case .offline:
             return tr("אין חיבור לאינטרנט, ולכן אי אפשר להוריד את הגיבוי עכשיו.", "There’s no internet, so the backup can’t be downloaded now.")
         case .notEnoughRoom(let megabytes):

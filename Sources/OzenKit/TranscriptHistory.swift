@@ -782,12 +782,13 @@ public struct TranscriptHistoryStore: Sendable {
     /// worked out again for the search text (see `TranscriptSearchLines`);
     /// both files are written whole, as before.
     @discardableResult
-    public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false) throws -> Bool {
+    public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false, onlyIfPresent: Bool = false) throws -> Bool {
         guard !record.segments.isEmpty else { return false }
         lock.lock()
         defer { lock.unlock() }
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let url = fileURL(for: record.id)
+        if onlyIfPresent, !FileManager.default.fileExists(atPath: url.path) { return false }
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let record = try keepingSavedDetails(of: record, at: url)
         let onDisk = memory.remembered(url) != nil ? encodedLines.lastOutput(of: record.id) : nil
         memory.forget(url)

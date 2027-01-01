@@ -58,13 +58,13 @@ public final class TranscriptHistoryWriter: Sendable {
     /// writer's queue, in turn with the rest, so a long conversation's
     /// record is not made on the thread that asks. `make` reads only what
     /// can't change meanwhile.
-    public func saveInBackground(making make: @escaping @Sendable () -> TranscriptSessionRecord, finished: (@Sendable () -> Void)? = nil) {
+    public func saveInBackground(making make: @escaping @Sendable () -> TranscriptSessionRecord, onlyIfPresent: Bool = false, finished: (@Sendable () -> Void)? = nil) {
         queue.async { [store, failure, lastWritten, pendingRenames, pendingSaves] in
             let record = make()
             var saved = true
             if lastWritten.record != record {
                 let saving = pendingSaves.keepingManualTitle(in: record)
-                saved = failure.capture { try store.save(saving, throttleCaches: record.endedAt == nil) }
+                saved = failure.capture { try store.save(saving, throttleCaches: record.endedAt == nil, onlyIfPresent: onlyIfPresent) }
                 lastWritten.record = saved ? record : nil
                 pendingSaves.records[record.id] = saved ? nil : saving
                 pendingRenames.dropTexts(of: record)
