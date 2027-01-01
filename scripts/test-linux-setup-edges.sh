@@ -46,7 +46,7 @@ STUB
 #!/usr/bin/env bash
 case "$1" in
     -c) case "$2" in
-        *secrets*) echo stub-code-1234 ;;
+        *secrets*) echo stub-code-123456 ;;
         *) exec /usr/bin/python3 -c "import sys; sys._base_executable='$STUB_BASE'; $2" ;;
     esac ;;
     */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
