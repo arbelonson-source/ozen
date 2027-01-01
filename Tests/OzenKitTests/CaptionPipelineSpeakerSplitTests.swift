@@ -19,6 +19,68 @@ struct CaptionPipelineSpeakerSplitTests {
         return (pipeline, engine, audio)
     }
 
+    private func checkSaved(_ pipeline: CaptionPipeline, texts: [String], speakers: [Int?]) throws {
+        let lines = pipeline.segments
+        #expect(lines.map(\.text) == texts)
+        #expect(lines.map(\.speakerClusterID) == speakers)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let record = TranscriptSessionRecord(
+            id: UUID(), startedAt: 100, endedAt: 200, engine: .whisperKit, modelVariant: nil, inputName: "Mic",
+            segments: lines.map {
+                SavedSegment(id: $0.id, text: $0.text, speakerName: nil, speakerClusterID: $0.speakerClusterID,
+                             startTimestamp: $0.startTimestamp, isCommitted: $0.isCommitted)
+            }
+        )
+        #expect(try store.save(record))
+        let saved = try #require(store.load(id: record.id))
+        #expect(saved.segments.map(\.text) == texts)
+        #expect(saved.segments.map(\.speakerClusterID) == speakers)
+    }
+
+    @Test("a known voice answers in one window and the reply first appears in the final")
+    func knownReplyFirstInFinal() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let (a, b) = await knownSecondPerson(pipeline, engine, audio)
+        let id = await startLine(pipeline, engine, audio, text: "are you coming tonight", voice: voiceA)
+        audio.push(voiceB)
+        #expect(await voicesRead(pipeline, audio))
+        engine.emit(token(id, "are you coming tonight yes sure", final: true))
+        #expect(await eventually { pipeline.segments.last?.isCommitted == true })
+        try checkSaved(pipeline, texts: ["hello", "hi", "are you coming tonight", "yes sure"], speakers: [a, b, a, b])
+    }
+
+    @Test("a corrected word stays with the first speaker after a split")
+    func correctedSplit() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/split-replies.json")
+        let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url))
+        for row in cases {
+            for (finalHead, edit) in [(row[0], false), (row[1], false), (row[1], true)] {
+                for reply in [row[2], row[2] + " thanks"] {
+                    let (pipeline, engine, audio) = await start()
+                    defer { pipeline.stop() }
+                    let id = await startLine(pipeline, engine, audio, text: row[0], voice: voiceA)
+                    engine.emit(token(id, row[0] + " " + reply))
+                    audio.push(voiceB)
+                    audio.push(voiceB)
+                    #expect(await eventually { pipeline.segments.count == 2 && pipeline.segments.last?.speakerClusterID != nil })
+                    let speakers = pipeline.segments.map(\.speakerClusterID)
+                    #expect(speakers.first != speakers.last)
+                    if edit {
+                        let fix = WordFix(heard: row[0], written: "my wording")
+                        #expect(pipeline.correctWord(inSegment: id, with: fix) == "my wording")
+                    }
+                    engine.emit(token(id, finalHead + " " + reply, final: true))
+                    #expect(await eventually { pipeline.segments.last?.isCommitted == true })
+                    try checkSaved(pipeline, texts: [edit ? "my wording" : finalHead, reply], speakers: speakers)
+                }
+            }
+        }
+    }
+
     @Test("an answer right after the question, with no pause, becomes its own line for the other person")
     func answerWithoutPause() async {
         let (pipeline, engine, audio) = await start()
