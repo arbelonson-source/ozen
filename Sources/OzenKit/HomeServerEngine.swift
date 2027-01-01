@@ -313,6 +313,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async {
         var ids: [Int: UUID] = [:]
+        var previousCut: (number: Int, id: UUID)?
         var shown: [Int: (words: String, span: AudioSpan?)] = [:]
         var bounds = SpeechBounds()
         // A frame for a line that already got its final would otherwise
@@ -381,7 +382,7 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end) = message,
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let forcedCut) = message,
                   !finished.contains(number)
             else { continue }
             // Even a silent or filtered final consumes its audio.
@@ -410,6 +411,8 @@ public actor HomeServerEngine: TranscriptionEngine {
             } else {
                 shown[number] = (words, span)
             }
+            let previous = previousCut.flatMap { $0.number < Int.max && $0.number + 1 == number ? $0.id : nil }
+            if isFinal { previousCut = forcedCut && !words.isEmpty ? (number, id) : nil }
             guard !words.isEmpty else { continue }
             continuation.yield(TranscriptToken(
                 utteranceID: id,
@@ -418,7 +421,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                 timestamp: Date().timeIntervalSince1970,
                 confidence: confidence,
                 speechStartSample: span?.start,
-                speechEndSample: span?.end
+                speechEndSample: span?.end,
+                continuesAfterCut: previous
             ))
         }
     }

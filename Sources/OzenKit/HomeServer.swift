@@ -582,7 +582,7 @@ public enum HomeServerMessage: Sendable, Equatable {
     case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
-    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil)
+    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil, forcedCut: Bool = false)
 
     public init?(json: String) {
         guard let data = json.data(using: .utf8),
@@ -622,7 +622,7 @@ public enum HomeServerMessage: Sendable, Equatable {
                 guard samples.isFinite, let end = Int(exactly: samples.rounded()), end > 0 else { return nil }
                 return end
             }
-            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, endSample: endSample)
+            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, endSample: endSample, forcedCut: object["forced_cut"] as? Bool == true)
         default:
             return nil
         }

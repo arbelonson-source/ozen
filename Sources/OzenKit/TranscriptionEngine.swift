@@ -65,6 +65,8 @@ public struct TranscriptToken: Sendable, Equatable {
     public var scoredBy: CaptionConfidence.Scorer? = nil
     /// A final for a line the lost connection cut short: shown as it stands, but not finished.
     public var isCutOff = false
+    /// The exact preceding line when a duration limit divided continuous speech.
+    public let continuesAfterCut: UUID?
     /// Set by the pipeline: the spoken language the engine was listening in.
     public var languageCode: String? = nil
 
@@ -80,7 +82,8 @@ public struct TranscriptToken: Sendable, Equatable {
         voicedChunks: Int? = nil,
         speechStartSample: Int? = nil,
         speechEndSample: Int? = nil,
-        isCutOff: Bool = false
+        isCutOff: Bool = false,
+        continuesAfterCut: UUID? = nil
     ) {
         self.utteranceID = utteranceID
         self.text = text
@@ -94,6 +97,7 @@ public struct TranscriptToken: Sendable, Equatable {
         self.speechStartSample = speechStartSample
         self.speechEndSample = speechEndSample
         self.isCutOff = isCutOff
+        self.continuesAfterCut = continuesAfterCut
     }
 }
 

@@ -171,7 +171,8 @@ class CloudSpeechEngineTest {
             val level = if (index % 6 == 5) 0.001f else 0.05f
             FloatArray(chunk) { level * sin(it.toFloat() * 0.3f) }
         }
-        transcribe(engine(http), talk + silence(1.0))
+        val finals = transcribe(engine(http), talk + silence(1.0)).filter { it.isFinal }
+        assertEquals(finals[0].utteranceID, finals[1].continuesAfterCut)
         val sent = http.transcriptionRequests.map { secondsSent(it) }
         assertTrue(sent.size >= 2)
         assertTrue(sent.all { it <= CloudSpeechEngine.MAX_UTTERANCE_SECONDS }, "$sent")

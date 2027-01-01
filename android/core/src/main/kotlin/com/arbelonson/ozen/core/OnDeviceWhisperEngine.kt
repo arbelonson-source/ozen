@@ -458,6 +458,7 @@ class OnDeviceWhisperEngine(
         }
 
         var utteranceID = UUID.randomUUID()
+        var previousCut: UUID? = null
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownConfidence: Float? = null
@@ -591,6 +592,7 @@ class OnDeviceWhisperEngine(
                 if (isFinal) {
                     trim(end)
                     tell(gone)
+                    previousCut = null
                     utteranceID = UUID.randomUUID()
                     samplesAtLastPass = 0
                     lastLivePassSeconds = null
@@ -738,6 +740,7 @@ class OnDeviceWhisperEngine(
                         voicedChunks = if (text.isEmpty()) null else outcome.voicedChunks,
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
                         speechEndSample = gone + end,
+                        continuesAfterCut = previousCut,
                     ),
                 )
                 yielded += 1
@@ -750,6 +753,7 @@ class OnDeviceWhisperEngine(
             tell(gone + end)
             if (isFinal) {
                 trim(end)
+                previousCut = if (line.cut && end < (lineEndAtPause ?: speechEnd) && shown.isNotEmpty()) utteranceID else null
                 utteranceID = UUID.randomUUID()
                 samplesAtLastPass = 0
                 lastShownText = ""
