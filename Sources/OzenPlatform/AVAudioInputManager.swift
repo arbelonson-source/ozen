@@ -117,7 +117,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // the session back once more, queueing a newer deactivation: wait
         // until none is left to come.
         while let pending = deactivation {
-            try await boundedSessionWork { await pending.value }
+            try await boundedSessionWork(startLimit) { await pending.value }
             if deactivation == pending { break }
         }
         guard mayRecover() else { throw CaptureError.sessionNotPrepared }
@@ -127,7 +127,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // app lets go of the microphone, and captions start right at launch,
         // when a blocked main thread gets the app killed by the watchdog.
         let activate = activateBeforeRecording
-        try await boundedSessionWork { try activate() }
+        try await boundedSessionWork(startLimit) { try activate() }
         guard !released, mayRecover() else { throw CaptureError.sessionNotPrepared }
         // Set after the wait, not before: another caller (a voice recording
         // started from Settings) can prepare the session meanwhile, and the
@@ -418,10 +418,15 @@ public final class AVAudioInputManager: AudioCapturing {
 
     private var needsRebuild = false
 
+    /// A headset that is reconnecting can hold up a start for some seconds.
+    /// Taking the microphone back after a call is asked again soon, so each
+    /// of those requests gets less.
+    var startLimit: Duration = .seconds(8)
+
     // A synchronous audio-server call need not observe cancellation. Race its
     // result, never join its worker on timeout. Bound stranded workers too.
     private var workers = 0
-    private func boundedSessionWork(_ work: @escaping @Sendable () async throws -> Void) async throws {
+    private func boundedSessionWork(_ limit: Duration = .milliseconds(1600), _ work: @escaping @Sendable () async throws -> Void) async throws {
         guard workers < 3 else { throw CaptureError.activationTimedOut }
         workers += 1
         let (results, sender) = AsyncStream<Result<Void, Error>>.makeStream()
@@ -441,7 +446,7 @@ public final class AVAudioInputManager: AudioCapturing {
             if released && worker.isCancelled { endSession() }
         }
         let deadline = Task {
-            try await Task.sleep(for: .milliseconds(1600))
+            try await Task.sleep(for: limit)
             sender.finish()
         }
         defer { deadline.cancel() }

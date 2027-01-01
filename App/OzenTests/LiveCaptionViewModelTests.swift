@@ -2788,10 +2788,43 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         let model = makeViewModel(phone: phone)
         await model.start()
         defer { model.pipeline.stop() }
+        model.otherAppWindow = .seconds(1)
         model.systemInterruptionChanged(began: true)
-        try await Task.sleep(for: .seconds(4))
-        #expect(!model.isInterruptedBySystem)
+        #expect(await eventually { !model.isInterruptedBySystem })
         #expect(model.phase.isListening)
+    }
+
+    @Test("Another app that records keeps the microphone until a tap", arguments: [true, false])
+    func otherAppKeepsMicrophone(onScreen: Bool) async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        if !onScreen {
+            model.sceneActivityChanged(isActive: false)
+            model.otherAppWindow = .zero
+        }
+        model.systemInterruptionChanged(began: true)
+        try await Task.sleep(for: .seconds(5))
+        #expect(phone.reclaims == 0)
+        #expect(model.isInterruptedBySystem)
+        model.reclaimMicrophoneAfterCall()
+        #expect(await eventually { !model.isInterruptedBySystem })
+    }
+
+    @Test("After a call the microphone is asked for again with the app out of sight")
+    func callEndsOutOfSight() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        model.phoneCallsChanged(inProgress: true)
+        model.systemInterruptionChanged(began: true)
+        model.sceneActivityChanged(isActive: false)
+        model.phoneCallsChanged(inProgress: false)
+        try #require(await eventually(within: .seconds(30)) { phone.reclaims > 0 })
+        phone.reclaimAnswer = true
+        #expect(await eventually(within: .seconds(30)) { !model.isInterruptedBySystem })
     }
 
     private final class Phone {

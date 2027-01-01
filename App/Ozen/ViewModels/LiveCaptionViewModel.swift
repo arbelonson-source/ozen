@@ -318,6 +318,8 @@ public final class LiveCaptionViewModel {
     private var callEndedWithoutInterruptionAt: ContinuousClock.Instant?
     /// How long after a call ended an interruption is still the call's.
     var lateInterruptionWindow: Duration = .seconds(10)
+    /// How long another app keeps the microphone before it is asked for unprompted.
+    var otherAppWindow: Duration = .seconds(20)
     enum MicrophoneReply { case trying, busy }
     private(set) var microphoneReply: MicrophoneReply?
     private var interruptionWatch: Task<Void, Never>?
@@ -831,6 +833,7 @@ public final class LiveCaptionViewModel {
         invalidateReclaim()
         interruptionWatch?.cancel()
         interruptionWatch = nil
+        if began { phoneCalls?.refreshCalls() }
         isInterruptedBySystem = began
         if began { watchForMissingEnd() }
         callEndedDuringInterruption = false
@@ -928,14 +931,17 @@ public final class LiveCaptionViewModel {
 
     // Neither the audio service nor the call observer promises a final callback.
     // Re-read calls independently. An ongoing call always wins over a timer.
+    // After a call the microphone is asked for every two seconds. Without one,
+    // somebody may be dictating or recording: only on screen, and much later.
     private func watchForMissingEnd() {
+        let began = ContinuousClock.now
         interruptionWatch = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self, self.isInterruptedBySystem else { return }
                 if self.isCallInProgress {
                     self.phoneCalls?.refreshCalls()
-                } else if !self.reclaiming {
+                } else if !self.reclaiming, self.interruptedByCall || (self.isAppActive && began.duration(to: .now) >= self.otherAppWindow) {
                     await self.reclaimMicrophone()
                 }
             }

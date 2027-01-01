@@ -42,6 +42,7 @@ struct AVAudioInputManagerResetTests {
             try activations.next()
             if activations.total == 1 { _ = gate.wait(timeout: .now() + 6) }
         })
+        manager.startLimit = .milliseconds(1600)
         defer { gate.signal() }
         let start = ContinuousClock.now
         await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
