@@ -25,7 +25,7 @@ Download the audio on demand.
 
 ## Fetching
 
-Run these commands from the root of the current source tree. The fetch and
+Run these commands from the root of the repository. The fetch and
 whisper.cpp scripts were added after `v0.4.129`. You need Bash, `curl`,
 `ffmpeg` and Python 3.9 or later for this walkthrough.
 

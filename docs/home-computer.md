@@ -3,7 +3,7 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [GitHub release v0.4.131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
+This guide covers [GitHub release v0.4.132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132).
 If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 see [Keeping it updated](#keeping-it-updated) before running setup again.
 
@@ -41,7 +41,7 @@ A first install downloads about 1.6 GB for Turbo alone or 4.6 GB for
 both speech models. Allow extra data for Python and other software.
 The total download size varies.
 
-**In development.** Windows setup shows the estimate for the speech
+Windows setup shows the estimate for the speech
 files before downloading them. It also works in folders with an
 apostrophe in the name.
 
@@ -91,11 +91,11 @@ The setup log normally goes to
 ## Setting it up on Linux
 
 On Windows, use the [Windows installer](#setting-it-up-on-windows) for
-home Wi-Fi. Under WSL, build 131 can suggest an address your phone can’t reach.
-The current source skips that address.
+home Wi-Fi. Under WSL, build 132 skips the internal address that build 131
+could suggest even when your phone couldn’t reach it.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).
@@ -296,11 +296,11 @@ Get the [newest release](https://github.com/arbelonson-source/ozen/releases/late
 when updating. Updating in the same folder normally keeps the
 pairing code and certificate. If either changes, scan the new QR code.
 
-**Build 131** replaces `run.cmd` on Windows and `run.sh` on Linux. With
-`--service`, it also replaces the Linux service file. Save custom options
+**Builds 131 and 132** replace `run.cmd` on Windows and `run.sh` on Linux. With
+`--service`, they also replace the Linux service file. Save custom changes
 before updating.
 
-**Current source** keeps server options in `C:\ozen\options.txt` on
+**Build 132** keeps server options in `C:\ozen\options.txt` on
 Windows or `~/ozen-server/options.txt` on Linux. Put one option and its
 value on each line, then restart the server. For example, to accept
 connections only from this computer, add `--host 127.0.0.1`. Use quotes
@@ -309,8 +309,7 @@ commands.
 
 The first update copies options from the server command in `run.cmd`
 or `run.sh` and from the Linux service's `ExecStart` line for that
-launcher. Setup leaves an existing `options.txt` alone. It still replaces
-the launchers and, with `--service`, the service file. Keep other service
+launcher. Setup leaves an existing `options.txt` alone. Keep other service
 changes in a [separate override](../server/README.md#starting-with-the-computer).
 
 Older installers ignore `options.txt`. Save your changes first and avoid
@@ -345,14 +344,14 @@ otherwise. You can also change the **Transcription engine** (manoa timlul).
 Deleting the code on one phone leaves other paired phones connected.
 
 **On the computer**, use the uninstall scripts in the
-[current source](../server/), even for a v0.4.129 installation. Review
+[build 132 source archive](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132), even for a v0.4.129 installation. Review
 the list before confirming. Removing the server deletes the pairing code,
 certificate and any diagnostics reports saved there.
 
 ### Windows
 
 The v0.4.129 setup has no uninstaller. Open PowerShell as administrator
-in the current source's `server` folder and run the following, replacing
+in build 132’s `server` folder and run the following, replacing
 `C:\ozen` if you chose a different folder.
 
 ```powershell
@@ -376,8 +375,8 @@ If only Ozen used Tailscale, you can then uninstall it in **Settings → Apps**.
 ### Linux
 
 **Do not use the v0.4.129 script for removal.** It ignores `--uninstall`
-and runs setup again. Stop any copy you started manually. In the current
-source's `server` folder, use the command below. If you set `OZEN_HOME`
+and runs setup again. Stop any copy you started manually. In build 132’s
+`server` folder, use the command below. If you set `OZEN_HOME`
 when installing, use the same setting here.
 
 ```sh
