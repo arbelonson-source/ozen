@@ -1766,6 +1766,8 @@ struct LiveCaptionView: View {
         switch event {
         case .stopped?:
             announceAlert(CaptionsStopAnnouncer.stoppedText(title: presentation.title, detail: presentation.detail))
+        case .downloadStarted?:
+            announceAlert(tr("מורידים את מודל הדיבור", "Downloading the language model"))
         case .back?:
             announceAlert(tr("הכתוביות חזרו", "Captions are back"))
         case .ready?:
