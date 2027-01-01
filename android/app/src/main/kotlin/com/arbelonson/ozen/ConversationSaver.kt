@@ -735,8 +735,18 @@ class ConversationSaver(
             asked = true
             onScreen(line, change)
         }
-        if (result == WordFixResult.Saved && !asked) onMainThread { onScreen(segmentID, fix) }
+        if (result == WordFixResult.Saved && !asked) onMainThread {
+            if (closed[sessionID]?.record?.frozen == false) onScreen(segmentID, fix)
+        }
         return result
+    }
+
+    /** Null lets the live line take the edit. Frozen words belong only to the file. */
+    fun fixFrozenLine(segmentID: UUID, fix: WordFix): Boolean? {
+        val owner = closed.values.lastOrNull {
+            it.record?.frozen == true && it.record.shown.any { line -> line.id == segmentID }
+        }?.record ?: return null
+        return writer.fixTextNow(owner.id, segmentID) { WordFixes.apply(listOf(fix), it) } == WordFixResult.Saved
     }
 
     /**

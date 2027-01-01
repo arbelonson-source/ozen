@@ -40,6 +40,7 @@ struct HiddenVoiceHistoryTests {
             }
             let finished = UUID()
             say(finished, "settled", true)
+            if turn % 20 == 0 { say(UUID(), "also settled", true) }
             if replay {
                 try await hear(0.2)
                 say(id, "first")
@@ -52,7 +53,7 @@ struct HiddenVoiceHistoryTests {
                 try await hear(-0.5)
             }
             let owner = try #require(model.savedConversationID(holdingLineAt: 0))
-            let expected = model.segments.map(\.text)
+            var expected = model.segments.map(\.text)
             model.saveHistory = false
             if turn % 2 == 0 { _ = pipeline.replaceText(ofSegment: finished, with: "private replacement") }
             if replay {
@@ -67,6 +68,18 @@ struct HiddenVoiceHistoryTests {
             try await hear(0.25)
             say(UUID(), "private speech", true)
             model.saveHistory = true
+            if turn % 3 != 2 {
+                let shown = model.segments.map(\.text)
+                _ = model.applyWordFix(WordFix(heard: "settled", written: "fixed"), always: true, lineID: finished, sessionID: turn % 3 == 0 ? owner : nil)
+                expected[0] = "fixed"
+                #expect(model.segments.map(\.text) == shown)
+                if turn % 20 == 0 && !replay {
+                    try await hear(0.3)
+                    say(UUID(), "now settled", true)
+                    #expect(model.segments.last?.text == "now fixed")
+                }
+                #expect(model.applyWordFix(WordFix(heard: "private", written: "unsafe"), always: false, lineID: finished, sessionID: owner) == .lineChanged)
+            }
             if draw(2) == 0 { model.toggleStar(try #require(model.segments.first)) }
             _ = model.nameSpeaker(of: try #require(model.segments.last), name: "Sam", onlyThisLine: true)
             model.waitForHistorySaves()
@@ -76,7 +89,16 @@ struct HiddenVoiceHistoryTests {
             if turn % 5 == 0 {
                 try reopened.replaceText(segmentID: finished, inSession: owner, with: "private after reopening")
             }
-            if reopened.load(id: owner)?.segments.map(\.text) != expected { changed += 1 }
+            if turn % 3 == 2 {
+                _ = TranscriptHistoryWriter(store: reopened).fixTextNow(sessionID: owner, segmentID: finished, with: WordFix(heard: "settled", written: "fixed"))
+                expected[0] = "fixed"
+            }
+            let record = try #require(reopened.load(id: owner))
+            if record.segments.map(\.text) != expected { changed += 1 }
+            if turn % 20 == 0 {
+                let exported = try #require(TranscriptHistoryStore.exportAllText([record], utcOffsetAt: { _ in 0 }, marksUncertain: false))
+                #expect(exported.contains("fixed") && !exported.contains("private"))
+            }
             if reopened.listSummaries().contains(where: { file in
                 reopened.load(id: file.id)?.segments.contains { $0.text.contains("private") } == true
             }) { leaked += 1 }

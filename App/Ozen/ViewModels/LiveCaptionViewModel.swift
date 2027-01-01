@@ -3067,8 +3067,11 @@ public final class LiveCaptionViewModel {
     public func applyWordFix(_ fix: WordFix, always: Bool, lineID: UUID, sessionID: UUID?) -> WordFixResult {
         guard let fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
         defer { refreshSavingTrouble() }
-        if pipeline.segments.contains(where: { $0.id == lineID }) {
-            if closedHistorySessions.contains(where: { $0.frozen && $0.lines.contains { $0.id == lineID } }) { return .lineChanged }
+        let frozen = closedHistorySessions.last { $0.frozen && $0.lines.contains { $0.id == lineID } }
+        if let frozen {
+            let saved = historyWriter.fixTextNow(sessionID: frozen.id, segmentID: lineID, with: fixed)
+            guard saved == .saved else { return saved }
+        } else if pipeline.segments.contains(where: { $0.id == lineID }) {
             guard let text = pipeline.correctWord(inSegment: lineID, with: fixed) else { return .lineChanged }
             correctedLine(lineID, text: text)
             if let sessionID {

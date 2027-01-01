@@ -9,6 +9,7 @@ import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SerialQueue
+import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
@@ -128,6 +129,8 @@ class ConversationSaverTest {
         settings.saveHistory = true
         start()
         val random = kotlin.random.Random(1453)
+        val reopened = TranscriptHistoryWriter(TranscriptHistoryStore(folder))
+        val rules = SettingsLists(SettingsHolder(SettingsStore(File(folder, "settings.json")), writer = { it.run() }))
         var changed = 0
         var privateFiles = 0
         repeat(2000) { turn ->
@@ -135,9 +138,9 @@ class ConversationSaverTest {
             say("The PIN is $turn")
             val head = lines.first().id
             lines[0] = lines[0].copy(speakerClusterID = 1)
-            repeat(random.nextInt(1, 4)) { say("okay $it") }
+            repeat(random.nextInt(1, 4)) { say("okay PIN $it") }
             lines[lines.lastIndex] = lines.last().copy(isCommitted = false)
-            val expected = lines.map { it.text }
+            val expected = lines.map { it.text }.toMutableList()
             saver.switchSaving(false)()
             if (random.nextBoolean()) saver.switchSaving(true)()
             lines[0] = lines[0].copy(text = "private correction $turn")
@@ -148,6 +151,21 @@ class ConversationSaverTest {
             }
             if (!settings.saveHistory) say("private speech")
             saver.switchSaving(true)()
+            if (turn % 3 != 2) {
+                val fix = WordFix("PIN", "code")
+                if (turn % 3 == 0) {
+                    assertEquals(true, saver.fixFrozenLine(head, fix))
+                    assertEquals(false, saver.fixFrozenLine(head, WordFix("private", "unsafe")))
+                } else {
+                    saver.fixLineEverywhere(owner, head, fix) { _, _ -> error("private screen edited") }
+                }
+                if (turn % 20 == 0) {
+                    val saved = rules.saveWordFix(fix, everyTime = true)
+                    assertEquals("another code", WordFixes.apply(saved.fixes.orEmpty(), "another PIN"))
+                }
+                expected[0] = "The code is $turn"
+                assertEquals(WordFixResult.LineChanged, saver.fixLineEverywhere(owner, head, WordFix("private", "unsafe")) { _, _ -> true })
+            }
             if (random.nextBoolean()) saver.toggleLiveStar(head)
             names[1] = "Sam $turn"
             saver.speakerLabelsChanged()
@@ -155,7 +173,16 @@ class ConversationSaverTest {
             if (random.nextBoolean()) saver.clear { lines.clear() }
             writer.waitUntilIdle()
             if (turn % 5 == 0) store.fixText(head, owner, "private after reopening")
-            val actual = store.load(owner)!!.segments.map { it.text }
+            if (turn % 3 == 2) {
+                reopened.fixTextNow(owner, head) { it.replace("PIN", "code") }
+                expected[0] = "The code is $turn"
+            }
+            val record = TranscriptHistoryStore(folder).load(owner)!!
+            val actual = record.segments.map { it.text }
+            if (turn % 20 == 0) {
+                val exported = TranscriptHistoryStore.exportAllText(listOf(record), { 0 }, false)!!
+                assertTrue(exported.contains("code") && !exported.contains("private"))
+            }
             if (actual != expected) changed++
             if (actual.any { it.contains("private") }) privateFiles++
             saver.delete(owner)
