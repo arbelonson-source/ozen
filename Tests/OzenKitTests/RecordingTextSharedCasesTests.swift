@@ -22,6 +22,19 @@ struct RecordingTextSharedCasesTests {
         return row[key]
     }
 
+    @Test("a recording stays on its original day when the phone changes zones")
+    func travel() throws {
+        let rows = try Self.table()["travel"] as! [[String: Int]]
+        #expect(rows.count == 2)
+        for row in rows {
+            let offset = TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: 0))
+            let finish = Double(row["localFinish"]! - offset)
+            let record = FileTranscriptRecord.make(fileName: "Trip", lines: [.init(startSeconds: 0, endSeconds: 30, text: "Hello")], finishedAt: finish, recordingSeconds: 30, modelVariant: nil)
+            let saved = record.utcOffsetSeconds(orPhone: { _ in offset + row["phoneShift"]! }, at: record.startedAt)
+            #expect(CivilDate.localDay(of: record.startedAt, utcOffsetSeconds: saved) == row["expectedDay"])
+        }
+    }
+
     @Test("every recording becomes the same title, start and lines on this platform")
     func records() throws {
         let rows = try Self.table()["records"] as! [[String: Any]]
