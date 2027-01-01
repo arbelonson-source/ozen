@@ -582,7 +582,8 @@ public enum HomeServerMessage: Sendable, Equatable {
     case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
-    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil, forcedCut: Bool = false)
+    case skipped
+    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil, startSample: Int? = nil, cutOff: Bool = false, forcedCut: Bool = false)
 
     public init?(json: String) {
         guard let data = json.data(using: .utf8),
@@ -594,6 +595,8 @@ public enum HomeServerMessage: Sendable, Equatable {
             self = .ready(model: object["model"] as? String ?? "", release: object["server"] as? String)
         case "error":
             self = .refused(code: object["code"] as? String ?? "", detail: object["detail"] as? String ?? "")
+        case "skipped":
+            self = .skipped
         case "report_saved":
             self = .reportSaved(name: object["name"] as? String ?? "")
         case "text":
@@ -616,13 +619,17 @@ public enum HomeServerMessage: Sendable, Equatable {
                     )
                 }
             }
-            let endSample = (object["end_s"] as? NSNumber).flatMap { seconds -> Int? in
-                guard CFGetTypeID(seconds) != CFBooleanGetTypeID() else { return nil }
-                let samples = seconds.doubleValue * 16_000
-                guard samples.isFinite, let end = Int(exactly: samples.rounded()), end > 0 else { return nil }
-                return end
+            func sample(_ key: String) -> Int? {
+                guard let seconds = object[key] as? NSNumber, CFGetTypeID(seconds) != CFBooleanGetTypeID(),
+                      seconds.doubleValue >= 0 else { return nil }
+                return Int(exactly: (seconds.doubleValue * 16_000).rounded())
             }
-            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, endSample: endSample, forcedCut: object["forced_cut"] as? Bool == true)
+            let start = sample("start_s")
+            let end = sample("end_s").flatMap { end in
+                end > 0 && (object["start_s"] == nil || (start ?? end) < end) ? end : nil
+            }
+            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence,
+                         segments: segments, endSample: end, startSample: start, cutOff: isFinal && object["cut_off"] as? Bool == true, forcedCut: object["forced_cut"] as? Bool == true)
         default:
             return nil
         }

@@ -43,19 +43,19 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       unreachable. "report_not_saved" answers a report the computer had no
       room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
-     "confidence": 0.93, "end_s": 12.4, "forced_cut": false,
+     "confidence": 0.93, "start_s": 9.5, "end_s": 12.4, "forced_cut": false,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
       unread speech (by the energy detector) was skipped by `end_s`. A line
       still changing on the phone gets its final right after this, with the
-      words it showed, and the next words come under a new number.
+      words it showed and "cut_off": true. The next words get a new number.
     {"type": "behind", "seconds": 24}
       That much speech waits unread, sent from 20 s up and again when it
       changes; 0 once it has caught up.
       A phone from before these two ignores them.
-  `end_s` is where in the session's audio the pass ended, in seconds, so
-  a client can measure how long after the words were said they arrived.
+  `start_s` and `end_s` bound the audio read by the pass, in seconds
+  from the start of this stream. Older servers send only the end.
   `segments` is every piece of the pass with Whisper's own numbers, so the
   phone can run its hallucination checks (WhisperResultFilter) on them.
 """
@@ -955,7 +955,7 @@ class Session:
                                        "end_s": round(self.offset / RATE, 3)}))
         if self.live_frame is not None:
             self.remember(self.live_frame["text"])
-            await self.ws.send(json.dumps({**self.live_frame, "final": True}, ensure_ascii=False))
+            await self.ws.send(json.dumps({**self.live_frame, "final": True, "cut_off": True}, ensure_ascii=False))
             self.utterance += 1
             self.live_frame = None
         self.live_read = 0
@@ -1135,7 +1135,7 @@ class Session:
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
                     "forced_cut": final and cut_for_length and len(window) < line_end,
-                    "end_s": round((self.offset + len(window)) / R, 3)}
+                    "start_s": self.offset / R, "end_s": round((self.offset + len(window)) / R, 3)}
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)

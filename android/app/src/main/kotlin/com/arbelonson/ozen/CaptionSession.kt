@@ -722,6 +722,7 @@ class CaptionSession(
         writer = historyWriter,
         lines = { pipeline.segments },
         pendingLineIDs = pipeline::pendingLineIDs,
+        currentDeleted = pipeline::historySavingResumed,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },
@@ -729,7 +730,7 @@ class CaptionSession(
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
         saveHistoryInTurn = { on ->
-            if (on) pipeline.historySavingResumed()
+            pipeline.historySavingResumed()
             settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
         },
         scope = scope,

@@ -3492,6 +3492,7 @@ class PhoneContract(unittest.TestCase):
                 return "shalom", 0.9, [{"text": "shalom", "no_speech": 0.01, "logprob": -0.2, "compression": 1.1}]
 
         frames, segment_keys = self.phone_reads()
+        frames["text"].update(("start_s", "end_s"))
         hello = {"type": "hello", "token": "example-code-123"}
         session = PhoneSocket(hello, [*speech_frames(1.5), json.dumps({"type": "report", "text": "the diagnostics"}),
                                       json.dumps({"type": "end"})])
@@ -3503,9 +3504,18 @@ class PhoneContract(unittest.TestCase):
             asyncio.run(S.handle(wrong, Words(), "example-code-123", 1.0))
             asyncio.run(S.handle(garbled, Words(), "example-code-123", 1.0))
         sent = [json.loads(text) for ws in (session, wrong, garbled) for text in ws.sent]
+        backlog = Backlog().after_a_live_line(125)
+        at = next(i for i, frame in enumerate(backlog) if frame["type"] == "skipped")
+        interrupted = backlog[at + 1]
+        sent.extend((backlog[at], interrupted))
         self.assertEqual({frame["type"] for frame in sent}, set(frames))
         for frame in sent:
-            self.assertLessEqual(frames[frame["type"]], set(frame), frame)
+            required = frames[frame["type"]]
+            if frame["type"] == "text":
+                self.assertIs(frame.get("cut_off", False), frame is interrupted)
+                if frame is not interrupted:
+                    required = required - {"cut_off"}
+            self.assertLessEqual(required, set(frame), frame)
             for piece in frame.get("segments") or []:
                 self.assertLessEqual(segment_keys, set(piece), piece)
         refused = [frame["code"] for frame in sent if frame["type"] == "error"]
@@ -4542,6 +4552,28 @@ class Backlog(unittest.TestCase):
             logging.disable(logging.NOTSET)
         return [json.loads(text) for text in session.ws.sent]
 
+    def test_first_live_and_late_final_report_the_same_private_window(self):
+        frames = [f for f in self.after_a_live_line() if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"], f["final"]) for f in frames],
+                         [(0, 7, False), (0, 7, True)])
+
+    def test_only_sentence_after_quiet_starts_at_the_retained_audio(self):
+        session = self.session()
+
+        async def go():
+            session.add_audio(pcm(7, 0))
+            worker = asyncio.create_task(session.run())
+            while session.offset == 0:
+                await asyncio.sleep(0.01)
+            session.add_audio(pcm(2, 0.3))
+            session.finished = True
+            session.changed.set()
+            await worker
+
+        asyncio.run(asyncio.wait_for(go(), 10))
+        lines = [f for f in map(json.loads, session.ws.sent) if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"]) for f in lines], [(6.5, 9)])
+
     def test_a_line_on_screen_is_ended_at_a_skip_and_the_next_words_get_a_new_number(self):
         frames = self.after_a_live_line(125)
         kinds = [frame["type"] for frame in frames]
@@ -4550,7 +4582,7 @@ class Backlog(unittest.TestCase):
         shown = [frame for frame in frames[:at] if frame["type"] == "text"]
         # 132 s waited and the newest 30 are kept; the first 7 were read.
         self.assertEqual(frames[at], {"type": "skipped", "seconds": 95, "end_s": 102.0})
-        self.assertEqual(frames[at + 1], {**shown[-1], "final": True})
+        self.assertEqual(frames[at + 1], {**shown[-1], "final": True, "cut_off": True})
         after = [frame for frame in frames[at + 2:] if frame["type"] == "text"]
         self.assertEqual(after[0]["utterance"], shown[-1]["utterance"] + 1)
         self.assertGreater(after[0]["end_s"], 102)

@@ -1351,7 +1351,7 @@ public final class CaptionPipeline {
         excludeReaderFromReplay()
         forgetHeardVoices()
         let engineAudio = prepared ?? fan.outputs[0]
-        let tokens = engine.stream(languageCode: settings.languageCode, audio: engineAudio)
+        let tokens = historyRequests(engine, language: settings.languageCode, audio: engineAudio)
         let embedderAudio = watchingForSilence(fan.outputs[1], run: run)
         let soundObservations = soundDetector.map { $0.readings(audio: whileSoundAlertsAreOn(fan.outputs[2]), availability: soundAvailabilityReporter()) }
 
@@ -1384,14 +1384,15 @@ public final class CaptionPipeline {
                 for try await var token in tokens {
                     guard self.runID == run || self.pausedRun == run else { break }
                     self.confirmConnection(run: run)
-                    // The home server estimates word timing for voice
-                    // filtering only. Keep its usual untimed path otherwise.
+                    // History needs the original audio even when voice
+                    // matching and replay use the untimed home path.
+                    let historyToken = token
                     if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled {
                         token.speechStartSample = nil
                         token.speechEndSample = nil
                     }
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
-                    self.handle(token: token)
+                    self.handle(token: token, historyToken: historyToken)
                     if token.isFinal { self.finalsHandled += 1 }
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
@@ -1522,6 +1523,8 @@ public final class CaptionPipeline {
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
+        historyAudioBoundary = 0
+        untimedReplayOpen = false
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -1895,6 +1898,66 @@ public final class CaptionPipeline {
         await retry(settings: settings)
     }
 
+    // A streaming recognizer can assign its first ID long after hearing
+    // private words. Split its input at the captured sample, even if the
+    // reader is behind. A request never receives audio from both sides.
+    private func historyRequests(
+        _ engine: any TranscriptionEngine, language: String, audio: AsyncStream<[Float]>
+    ) -> AsyncThrowingStream<TranscriptToken, Error> {
+        guard engine.kind == .appleSpeech || engine.kind == .cloud else {
+            return engine.stream(languageCode: language, audio: audio)
+        }
+        let base = sessionAudioStart - replayedSamples
+        let output = AsyncThrowingStream<TranscriptToken, Error>.makeStream()
+        var origin = 0
+        @MainActor func request(_ start: Int) -> (AsyncStream<[Float]>.Continuation, Task<Void, Never>) {
+            let input = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(AudioFanOut.defaultBufferLimit))
+            let tokens = engine.stream(languageCode: language, audio: input.stream)
+            let reader = Task {
+                do {
+                    for try await var token in tokens {
+                        guard !Task.isCancelled else { return }
+                        token.historyStartSample = start + (token.historyStartSample ?? 0)
+                        token.speechStartSample = token.speechStartSample.map { start + $0 }
+                        token.speechEndSample = token.speechEndSample.map { start + $0 }
+                        output.continuation.yield(token)
+                    }
+                    if !Task.isCancelled && start == origin { output.continuation.finish() }
+                } catch {
+                    if !Task.isCancelled && start == origin { output.continuation.finish(throwing: error) }
+                }
+            }
+            return (input.continuation, reader)
+        }
+        let first = request(0)
+        let pump = Task { [weak self] in
+            var (sink, reader) = first
+            var position = 0
+            var finishing: Task<Void, Never>?
+            defer { finishing?.cancel() }
+            for await chunk in audio {
+                guard !Task.isCancelled, let self else { break }
+                let boundary = self.historyAudioBoundary - base
+                if boundary > origin && position >= boundary {
+                    // An upload can still return useful live words. Only
+                    // the current request may end the listening session.
+                    finishing?.cancel()
+                    if engine is CloudSpeechEngine { finishing = reader } else { reader.cancel() }
+                    sink.finish()
+                    origin = position
+                    (sink, reader) = request(origin)
+                }
+                sink.yield(chunk)
+                position += chunk.count
+            }
+            sink.finish()
+            let last = reader
+            await withTaskCancellationHandler { await last.value } onCancel: { last.cancel() }
+        }
+        output.continuation.onTermination = { _ in pump.cancel() }
+        return output.stream
+    }
+
     /// Called at both ends of a private stretch. A final may still be waiting
     /// for its voice check, and an open line can split into new lines later.
     public func excludePendingFromHistory() {
@@ -1911,12 +1974,12 @@ public final class CaptionPipeline {
         let firstPublicSample = historyAudioBoundary - (sessionAudioStart - replayedSamples)
         guard firstPublicSample > 0 else { return }
         if let afterPrefix, afterPrefix + replayedSamples >= firstPublicSample { return }
-        if let start = token.speechStartSample {
+        if let start = token.historyStartSample ?? token.speechStartSample {
             guard start < firstPublicSample else {
                 untimedReplayOpen = false
                 return
             }
-        } else if !untimedReplayOpen && recentAudio.totalAppended > historyAudioBoundary {
+        } else if activeSettings?.engine != .homeServer && !untimedReplayOpen && recentAudio.totalAppended > historyAudioBoundary {
             // Until new audio arrives, even an untimed result is private.
             guard let end = token.speechEndSample, end <= firstPublicSample else { return }
         }
@@ -1931,7 +1994,7 @@ public final class CaptionPipeline {
         keywordLine = nil
         cutBeforeKeywordLine = nil
         let stillChanging = stabilizer.stillChangingIDs
-        historyExcludedIDs.removeAll()
+        historyExcludedIDs.subtract(segments.lazy.filter(\.isSettled).map(\.id))
         discardReplay()
         if earlyCaptureRun == runID, let fanOut {
             hiddenUntil.removeAll()
@@ -2845,6 +2908,7 @@ public final class CaptionPipeline {
     /// from 1 again (see `EmbeddingClusterer.startNewConversation`), and the
     /// record of which finished line belongs to whom is let go.
     public func startNewConversation() {
+        if activeSettings?.engine == .homeServer { excludePendingFromHistory() }
         cancelPausedReply()
         keywordLine = nil
         cutBeforeKeywordLine = nil
@@ -3584,7 +3648,7 @@ public final class CaptionPipeline {
         return raw.dropFirst(cut).joined(separator: " ")
     }
 
-    func handle(token incoming: TranscriptToken) {
+    func handle(token incoming: TranscriptToken, historyToken: TranscriptToken? = nil) {
         defer {
             if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
             finishCrossedOverlap()
@@ -3607,7 +3671,7 @@ public final class CaptionPipeline {
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
         guard let trimmed = trimmingReplayedWords(incoming, cleaned: cleaned) else { return }
         let afterPrefix = trimmed != cleaned ? replayPrefixEnd : nil
-        excludePrivateSpeech(incoming, afterPrefix: afterPrefix)
+        excludePrivateSpeech(historyToken ?? incoming, afterPrefix: afterPrefix)
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
@@ -3651,7 +3715,7 @@ public final class CaptionPipeline {
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                     voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
                     speechEndSample: incoming.speechEndSample, reusesPreview: incoming.reusesPreview
-                ))
+                ), historyToken: historyToken)
             }
             splitOnEndOfLine(engineID: incoming.utteranceID)
         }
@@ -4985,8 +5049,6 @@ public final class CaptionPipeline {
         activeReplayReader = nil
         replaySpeech.removeAll()
         replayDedupeID = nil
-        historyAudioBoundary = 0
-        untimedReplayOpen = false
         lastFinalHeard = nil
         cutOffHeard = nil
         utteranceFirstHeard.removeAll()

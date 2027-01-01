@@ -310,6 +310,7 @@ class CloudSpeechEngine(
                                     text = CaptionStabilizer.markingCutOff(shown),
                                     isFinal = true,
                                     isCutOff = true,
+                                    historyStartSample = origin,
                                     timestamp = nowSeconds(),
                                 ),
                             )
@@ -329,7 +330,7 @@ class CloudSpeechEngine(
                     val pass = livePass ?: continue
                     val shown = live.line(text, pass)
                     if (shown != null) {
-                        tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp, continuesAfterCut = previousCut))
+                        tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp, continuesAfterCut = previousCut, historyStartSample = origin))
                         lastShownText = shown
                         lastShownEnd = pass.end
                     }
@@ -367,6 +368,7 @@ class CloudSpeechEngine(
                                 speechStartSample = if (timed) origin else null,
                                 speechEndSample = if (timed) origin + end else null,
                                 continuesAfterCut = if (index == 0) previousCut else null,
+                                historyStartSample = origin,
                             ),
                         )
                     }

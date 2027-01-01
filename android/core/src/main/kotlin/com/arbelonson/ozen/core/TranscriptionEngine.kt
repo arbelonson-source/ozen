@@ -96,6 +96,8 @@ data class TranscriptToken(
     val continuesAfterCut: UUID? = null,
     /** An empty pass carried the previous words forward to a later audio position. */
     val reusesPreview: Boolean = false,
+    /** Earliest request audio, even when individual speakers have no times. */
+    val historyStartSample: Int? = null,
 )
 
 /**
