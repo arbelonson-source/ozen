@@ -202,6 +202,20 @@ class CaptionSession(
     private val lists = SettingsLists(settings)
     private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) }, { pipeline.setKeywordAlerts(it, reprime = false) })
     private val voiceScorer by lazy { SileroVoiceScorer.fromAssets(context) }
+    private var interruptionBegan: Long? = null
+    private var interruptionEnded: Long? = null
+    private var lastAttempt: Long? = null
+    private var attemptError = "-"
+
+    private fun interruptionReport(): String {
+        if (interruptionBegan == null) return "-"
+        val now = SystemClock.elapsedRealtime()
+        fun age(at: Long?) = at?.let { "${(now - it) / 1000}s ago" } ?: "-"
+        val monitor = (audio as? AndroidAudioCapture)?.callInProgress
+        return "began ${age(interruptionBegan)}, ended ${age(interruptionEnded)}, should resume n/a, " +
+            "monitor ${monitor ?: "-"}, attempt ${age(lastAttempt)}, error $attemptError"
+    }
+
     private var interruptedBySystem = false
 
     // Captions from the home computer or the cloud that stopped when the
@@ -347,7 +361,7 @@ class CaptionSession(
             override fun pause() = pipeline.pause()
 
             override fun resume() {
-                scope.launch { pipeline.resume(chosenSettings()) }
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.resume(chosenSettings()) }
             }
         },
     )
@@ -916,11 +930,39 @@ class CaptionSession(
             }
             publishInputs()
         }
+        (audio as? AndroidAudioCapture)?.resumePipeline = {
+            val wanted = pipeline.soundsOnlyChosen || pipeline.soundsOnlyWaitsForCall ||
+                pipeline.phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed
+            if (wanted) pipeline.systemInterruptionChanged(false)
+            wanted
+        }
+        (audio as? AndroidAudioCapture)?.onAttemptsSpent = {
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
+        (audio as? AndroidAudioCapture)?.onStuck = { publish() }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
+            val start = !active && startPending && !replies.holdsCaptions &&
+                !pipeline.soundsOnlyChosen && !pipeline.soundsOnlyWaitsForCall &&
+                (pipeline.phase == PipelinePhase.Paused || pipeline.phase == PipelinePhase.Idle)
+            cancelMicrophoneAttempt()
+            if (active) {
+                interruptionBegan = SystemClock.elapsedRealtime()
+                interruptionEnded = null
+                lastAttempt = null
+                attemptError = "-"
+            } else {
+                interruptionEnded = SystemClock.elapsedRealtime()
+                if (attemptError == "pending") attemptError = "-"
+            }
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
-            pipeline.systemInterruptionChanged(active)
+            if (active || !pipeline.isListeningForSoundsOnly) pipeline.systemInterruptionChanged(active)
             if (!active) replies.callChanged(began = false)
+            if (start) {
+                keepStartPending()
+                listen()
+            }
             publish()
         }
         // The announcer gets each phase as it comes, and before a phrase
@@ -935,6 +977,7 @@ class CaptionSession(
             appIsActive = { appIsActive },
             seconds = { SystemClock.elapsedRealtime() / 1000.0 },
             changed = {
+                if (it != PipelinePhase.Idle && it != PipelinePhase.Paused) endPendingStart()
                 if (it.isListening || pipeline.isListeningForSoundsOnly) notifier.withdraw(ListeningRestart.IDENTIFIER)
                 captionsBusy.value = it.isListening || it.isTransitioning
                 saveSoundsOnlyChoice()
@@ -1097,6 +1140,7 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        cancelMicrophoneAttempt()
         val comingBack = soundsOnlyComingBack
         soundsOnlyComingBack = false
         forgetHandPause()
@@ -1111,14 +1155,92 @@ class CaptionSession(
 
     private fun postSoundsOnly(broughtBack: Boolean) {
         val asked = choices
-        scope.launch {
+        val start = if (interruptedBySystem) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
+        scope.launch(start = start) {
             if (asked != choices || (broughtBack && !soundsOnlyChoice.chosen)) return@launch
             pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = broughtBack)
+            if (pipeline.soundsOnlyWaitsForCall) publish()
+        }
+    }
+
+    private var microphoneReply: PhasePresentation.MicrophoneReply? = null
+    private var microphoneAttempt: Job? = null
+    private var tapNumber = 0L
+    private var startPending = false
+    private var startDeadline: Job? = null
+
+    private fun keepStartPending() {
+        startDeadline?.cancel()
+        startPending = true
+        startDeadline = scope.launch {
+            delay(5_000)
+            if (startPending) {
+                startPending = false
+                publish()
+            }
+        }
+    }
+
+    private fun endPendingStart() {
+        startDeadline?.cancel()
+        startPending = false
+    }
+
+    private fun cancelMicrophoneAttempt() {
+        endPendingStart()
+        tapNumber++
+        (audio as? AndroidAudioCapture)?.cancelManualCheck()
+        microphoneAttempt?.cancel()
+        microphoneAttempt = null
+        microphoneReply = null
+    }
+
+    private fun retryInterruptedMicrophone() {
+        val capture = audio as? AndroidAudioCapture ?: return
+        keepStartPending()
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "pending"
+        val choice = choices
+        val tap = ++tapNumber
+        capture.cancelManualCheck()
+        microphoneAttempt?.cancel()
+        microphoneReply = if (microphoneReply == PhasePresentation.MicrophoneReply.Trying) {
+            PhasePresentation.MicrophoneReply.Busy
+        } else {
+            PhasePresentation.MicrophoneReply.Trying
+        }
+        publish()
+        fun current() = interruptedBySystem && choices == choice && tapNumber == tap
+        fun busy(reason: String) {
+            attemptError = reason
+            endPendingStart()
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
+        microphoneAttempt = scope.launch {
+            delay(250)
+            if (!current()) return@launch
+            capture.checkMicrophone { free ->
+                if (!current()) return@checkMicrophone
+                if (free) capture.requestFreshRecorder() else {
+                    microphoneAttempt?.cancel()
+                    busy("silenced")
+                }
+            }
+            delay(3_000)
+            if (current()) {
+                capture.cancelManualCheck()
+                busy("timeout")
+            }
         }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
+        if (interruptedBySystem && !afterRestart) {
+            retryInterruptedMicrophone()
+            return
+        }
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
         soundsOnlyComingBack = false
@@ -1150,7 +1272,7 @@ class CaptionSession(
             // "Try again" takes the card away while its model may still be
             // checked: a damaged file opened then ends the app once more.
             removeDamagedAfterCrash()
-            if (asked != choices) return@launch
+            if (asked != choices || interruptedBySystem) return@launch
             homeAccess.opened()
             val current = chosenSettings()
             when (pipeline.phase) {
@@ -1167,6 +1289,7 @@ class CaptionSession(
         private set
 
     fun pause() {
+        cancelMicrophoneAttempt()
         choices += 1
         dropRecordingHandover()
         light.stop()
@@ -1175,12 +1298,15 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
+        cancelMicrophoneAttempt()
         choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
         pipeline.stopFromNotification()
+        (audio as? AndroidAudioCapture)?.silencedChanged(false)
         dropRecordingHandover()
+        publish()
     }
 
     /**
@@ -1301,6 +1427,7 @@ class CaptionSession(
                 power.removeThermalStatusListener(it)
             }
         }
+        (audio as? AndroidAudioCapture)?.closeInterruptions()
         pipeline.close()
         // Captions stopping hand their conversation to the writer without
         // waiting: a session closed has it written.
@@ -1477,6 +1604,8 @@ class CaptionSession(
 
     /** The system refused the listening service its foreground status; captions are not started. */
     fun foregroundRefused(error: Exception) {
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "service refused"
         note("The phone refused the listening service a foreground start: ${error.javaClass.simpleName}")
         tellRestartRefused()
     }
@@ -1521,6 +1650,9 @@ class CaptionSession(
             phase = pipeline.phase,
             engine = pipeline.activeEngineKind,
             interruptedBySystem = interruptedBySystem,
+            microphoneReply = if ((audio as? AndroidAudioCapture)?.checksStuck == true) PhasePresentation.MicrophoneReply.Stuck else microphoneReply,
+            pendingMicrophoneStart = pipeline.soundsOnlyWaitsForCall ||
+                (startPending && (pipeline.phase == PipelinePhase.Idle || pipeline.phase == PipelinePhase.Paused)),
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,
@@ -1821,6 +1953,7 @@ class CaptionSession(
             linesOnScreen = pipeline.segments.size,
             scheduledRetry = pipeline.scheduledRetry,
             interruptedBySystem = interruptedBySystem,
+            lastInterruption = interruptionReport(),
             settingsSaveFailed = settings.saveFailed.value,
             historySaveFailure = conversations.lastSaveFailure,
             events = pipeline.eventLog.reportLines(::utcOffsetAt),

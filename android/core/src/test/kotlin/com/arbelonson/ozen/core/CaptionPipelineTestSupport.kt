@@ -60,6 +60,7 @@ private suspend fun hop() {
  * assert on ordering (e.g. "inputs were listed before the engine loaded").
  */
 class FakeAudioCapturer : AudioCapturing {
+    override var waitingForMicrophone = false
     override var availableInputs: List<AudioInputDescriptor> = listOf(
         AudioInputDescriptor(uid = "builtin", portName = "iPhone Microphone", portType = AudioPortType.BuiltInMic),
     )
@@ -264,6 +265,7 @@ class FakeEngine(
     val heldPrepares: Int get() = held
     private var held = 0
     private var tokenChannel: Channel<TranscriptToken>? = null
+    val request get() = tokenChannel
     var chunksSeen = 0
         private set
     private val heardChunks = ArrayList<FloatArray>()

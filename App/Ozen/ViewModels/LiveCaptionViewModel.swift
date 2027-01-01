@@ -322,6 +322,27 @@ public final class LiveCaptionViewModel {
     private var callEndedWithoutInterruptionAt: ContinuousClock.Instant?
     /// How long after a call ended an interruption is still the call's.
     var lateInterruptionWindow: Duration = .seconds(10)
+    private struct InterruptionLog {
+        var began: ContinuousClock.Instant?
+        var ended: ContinuousClock.Instant?
+        var shouldResume: Bool?
+        var attempt: ContinuousClock.Instant?
+        var error = "-"
+    }
+    @ObservationIgnored private var interruptionLog = InterruptionLog()
+
+    var lastInterruption: String {
+        let log = interruptionLog
+        let now = ContinuousClock.now
+        func age(_ time: ContinuousClock.Instant?) -> String {
+            guard let time else { return "-" }
+            return "\(time.duration(to: now).components.seconds)s ago"
+        }
+        guard log.began != nil || log.ended != nil else { return "-" }
+        return "began \(age(log.began)), ended \(age(log.ended)), should resume \(log.shouldResume?.description ?? "-"), " +
+            "monitor \(isCallInProgress), attempt \(age(log.attempt)), error \(log.error)"
+    }
+
     enum MicrophoneReply { case trying, busy, stuck }
     private(set) var microphoneReply: MicrophoneReply?
     /// The phone answers no request for the microphone any more.
@@ -581,6 +602,14 @@ public final class LiveCaptionViewModel {
         audioManager?.mayRecover = { [weak self] in
             guard let self else { return true }
             return !(self.isInterruptedBySystem && self.isCallInProgress)
+        }
+        audioManager?.onInterruptionEnd = { [weak self] shouldResume in
+            self?.interruptionLog.ended = .now
+            self?.interruptionLog.shouldResume = shouldResume
+        }
+        audioManager?.onActivation = { [weak self] error in
+            self?.interruptionLog.attempt = .now
+            self?.interruptionLog.error = error
         }
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
@@ -856,7 +885,12 @@ public final class LiveCaptionViewModel {
     }
 
     /// The system took (`true`) or gave back (`false`) the audio session.
-    func systemInterruptionChanged(began: Bool) {
+    func systemInterruptionChanged(began: Bool, inferred: Bool = false) {
+        if began {
+            interruptionLog = InterruptionLog(began: .now)
+        } else if !inferred && interruptionLog.ended == nil {
+            interruptionLog.ended = .now
+        }
         if began && isInterruptedBySystem {
             invalidateReclaim()
             return
@@ -1019,6 +1053,8 @@ public final class LiveCaptionViewModel {
     func reclaimMicrophone(tapped: Bool = false, returning: Bool = false, rebuilding: Bool = false) async {
         guard isInterruptedBySystem else { return }
         if isCallInProgress {
+            interruptionLog.attempt = .now
+            interruptionLog.error = "call active"
             if tapped {
                 let ticket = recoveryTicket
                 try? await Task.sleep(for: .milliseconds(250))
@@ -1041,19 +1077,22 @@ public final class LiveCaptionViewModel {
         // Back on screen the microphone is really asked for: sound alerts
         // alone run behind paused captions, and would think it was free.
         if paused && !returning {
-            systemInterruptionChanged(began: false)
+            systemInterruptionChanged(began: false, inferred: true)
             if resumeByHand { await togglePause() }
             return
         }
 
+        interruptionLog.attempt = .now
+        interruptionLog.error = "pending"
         var back = await tryReclaim()
         guard ticket == recoveryTicket, !isCallInProgress else { return }
         if !back, tapped || rebuilding, let audioManager, !audioManager.isRecoveringSession {
             back = await audioManager.rebuildInterruptedCapture()
         }
         guard ticket == recoveryTicket, !isCallInProgress else { return }
+        if back || interruptionLog.error == "pending" { interruptionLog.error = back ? "-" : "refused" }
         if back {
-            systemInterruptionChanged(began: false)
+            systemInterruptionChanged(began: false, inferred: true)
             if tapped, pipeline.phase.failure != nil { await retry() }
         } else {
             if microphoneReply != nil { microphoneReply = .busy }

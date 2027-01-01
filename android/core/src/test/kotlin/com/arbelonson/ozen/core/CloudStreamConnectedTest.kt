@@ -32,6 +32,33 @@ private class HandshakeSocket(private val handshakeWorks: Boolean) : HomeServerS
 }
 
 class CloudStreamConnectedTest {
+    @Test
+    fun overlappingHistoryRequestsFinishIndependently() = runTest {
+        val final = """{"tokens":[{"text":"Private words","is_final":true}],"finished":true}"""
+        val old = StreamSocket(afterEnd = listOf(final))
+        val next = StreamSocket()
+        val sockets = ArrayDeque(listOf(old, next))
+        val connector = object : CloudSocketConnecting {
+            override suspend fun open(url: URI, headers: Map<String, String>) = sockets.removeFirst()
+        }
+        val engine = SonioxEngine(connector = connector, timeSource = testScheduler.timeSource, apiKey = { "test" })
+        val first = AudioFeed()
+        val second = AudioFeed()
+        val privateReply = collecting(engine.stream("en", first.flow))
+        first.add(listOf(FloatArray(1_600) { 0.2f }, FloatArray(400) { 0.2f }))
+        runCurrent()
+        val publicReply = collecting(engine.stream("en", second.flow))
+        runCurrent()
+        first.finish()
+        runCurrent()
+        next.drop()
+        second.finish()
+        runCurrent()
+        assertEquals(4_800, old.sentBytes)
+        assertEquals(listOf("Private words"), privateReply.tokens.filter { it.isFinal }.map { it.text })
+        assertTrue(publicReply.error != null)
+    }
+
     private fun dialer(socket: HomeServerSocket) = object : CloudSocketConnecting {
         override suspend fun open(url: URI, headers: Map<String, String>): HomeServerSocket = socket
     }

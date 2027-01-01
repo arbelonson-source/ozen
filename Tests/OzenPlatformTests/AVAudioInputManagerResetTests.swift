@@ -165,6 +165,21 @@ struct AVAudioInputManagerResetTests {
         #expect(activations.total == 2)
     }
 
+    @Test("An end without a resume hint leaves a released session alone")
+    func noResumeHint() async throws {
+        let activations = Activations()
+        let manager = try await preparedManager(activations)
+        manager.endSession()
+        var resumed: Bool?
+        manager.onInterruptionEnd = { resumed = $0 }
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue]
+        )
+        #expect(await waitFor { resumed == false })
+        #expect(activations.total == 1)
+    }
+
     @Test("a reset sets the session up again and builds the engine again", .timeLimit(.minutes(1)))
     func resetRebuilds() async throws {
         let activations = Activations()

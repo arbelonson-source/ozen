@@ -146,7 +146,9 @@ class ListeningService : Service() {
         watcher.stop()
         scope.cancel()
         val phase = captions.pipeline.phase
-        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) || captions.pipeline.soundsOnlyChosen) captions.stopFromNotification()
+        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) ||
+            captions.pipeline.soundsOnlyChosen || captions.pipeline.soundsOnlyWaitsForCall
+        ) captions.stopFromNotification()
         super.onDestroy()
     }
 
@@ -220,8 +222,7 @@ class ListeningService : Service() {
      */
     private fun refresh() {
         val screen = CaptionState.screen.value
-        val startsAgain = screen.startsAgainAfterRecording || captions.pipeline.startsAfterVoiceSample
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain)) {
+        if (!captions.pipeline.startsAfterVoiceSample && ServiceKeepAlive.ends(screen)) {
             finish()
             return
         }
@@ -289,7 +290,20 @@ class ListeningService : Service() {
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         private const val REFRESH_MILLISECONDS = 30_000L
 
-        fun start(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java))
+        fun start(context: Context) {
+            val session = (context.applicationContext as OzenApplication).captions
+            if (running && CaptionState.screen.value.interruptedBySystem) {
+                session.listen()
+                return
+            }
+            try {
+                context.startForegroundService(Intent(context, ListeningService::class.java))
+            } catch (error: SecurityException) {
+                session.foregroundRefused(error)
+            } catch (error: IllegalStateException) {
+                session.foregroundRefused(error)
+            }
+        }
 
         /**
          * Listening left on when the phone restarted or Ozen was updated,

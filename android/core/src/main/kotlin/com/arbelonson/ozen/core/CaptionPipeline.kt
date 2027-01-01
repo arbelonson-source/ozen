@@ -580,6 +580,7 @@ class CaptionPipeline(
             return engine.stream(language, audio)
         }
         val base = sessionAudioStart - replayedSamples
+        val run = runID
         fun open(): Pair<Channel<FloatArray>, Flow<TranscriptToken>> {
             val input = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
             return input to engine.stream(language, input.receiveAsFlow())
@@ -604,10 +605,13 @@ class CaptionPipeline(
                         }
                     } catch (error: Exception) {
                         if (start == origin) throw error
-                    }
-                    if (isActive && start == origin) {
-                        finishing?.cancel()
-                        pump.cancel()
+                    } finally {
+                        if (isActive && start == origin) {
+                            // The pause deadline cancels the whole flow. A
+                            // silent new request must not end it early.
+                            if (pausedRun == run) finishing?.join() else finishing?.cancel()
+                            pump.cancel()
+                        }
                     }
                 }
                 return input to reader
@@ -619,9 +623,9 @@ class CaptionPipeline(
                     audio.collect { chunk ->
                         val boundary = historyResumedAt - base
                         if (boundary > origin && position >= boundary) {
-                            // Let one private upload finish for live captions.
+                            // End the audio but keep the last reply for live captions.
                             finishing?.cancel()
-                            if (engine is CloudSpeechEngine) finishing = active.second else active.second.cancel()
+                            finishing = active.second
                             active.first.close()
                             origin = position
                             active = request(origin)
@@ -5936,15 +5940,13 @@ class CaptionPipeline(
         val detector = soundDetector ?: return
         val run = runID
         val chosen = soundsOnlyChosen
-        if (chosen && otherAppWait.waiting) {
-            otherAppWait.resumed(now())
-            watchOtherAppHold()
-        }
+        if (chosen && otherAppWait.waiting) watchOtherAppHold()
         lateinit var fan: FlowAudioFanOut
         // Counted as the microphone hands chunks over, not as the classifier
         // takes them: a classifier slow for a few seconds is not a
         // microphone that stopped.
         val counted = source.onEach {
+            if (chosen && otherAppWait.waiting && otherAppHoldTask == null) watchOtherAppHold()
             soundsOnlyChunks += 1
             soundsOnlySilence.heard(it, systemInterrupted)
         }
@@ -5987,7 +5989,12 @@ class CaptionPipeline(
                 if (fanOut !== fan) return@launch
                 soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
                 val count = soundsOnlyChunks
-                if (count != seen || systemInterrupted) {
+                val parked = audio.waitingForMicrophone
+                if (parked) {
+                    otherAppHoldTask?.cancel()
+                    otherAppHoldTask = null
+                }
+                if (count != seen || systemInterrupted || parked) {
                     if (count != seen) soundsOnlyOutLong = false
                     seen = count
                     quiet = 0
@@ -6041,16 +6048,18 @@ class CaptionPipeline(
     }
 
     private fun watchOtherAppHold() {
+        otherAppWait.resumed(now())
         otherAppHoldTask?.cancel()
         otherAppHoldTask = scope.launch {
             delay((OtherAppWait.HOLD_SECONDS + 0.5).seconds)
+            if (audio.waitingForMicrophone) otherAppHoldTask = null
             if (systemInterrupted || !isListeningForSoundsOnly) return@launch
             if (endOtherAppWaitIfHeld()) onPhaseChange?.invoke(phase)
         }
     }
 
     private fun endOtherAppWaitIfHeld(): Boolean {
-        if (!otherAppWait.held(now())) return false
+        if (otherAppHoldTask == null || audio.waitingForMicrophone || !otherAppWait.held(now())) return false
         soundsOnlyAttempts = 0
         logEvent(PipelineEvent.Kind.PhoneCall(false))
         return true

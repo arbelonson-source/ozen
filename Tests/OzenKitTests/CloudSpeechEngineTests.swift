@@ -208,6 +208,16 @@ struct CloudSpeechEngineTests {
     @Test("Both speakers in a late upload stay live and private, and the next upload is saved", arguments: [false, true])
     @MainActor
     func lateUpload(clear: Bool) async throws {
+        try await uploadAcrossSwitch(clear: clear, pause: false)
+    }
+
+    @Test @MainActor
+    func pauseDuringPrivateUpload() async throws {
+        try await uploadAcrossSwitch(clear: false, pause: true)
+    }
+
+    @MainActor
+    private func uploadAcrossSwitch(clear: Bool, pause: Bool) async throws {
         let gate = PrepareGate()
         let http = FakeCloudHTTP(answers: [
             .delayed {
@@ -233,6 +243,18 @@ struct CloudSpeechEngineTests {
         if clear { pipeline.clearTranscript() }
         audio.push([Float](repeating: 0, count: 1_600))
         try #require(await eventually { pipeline.stats.audioChunksReceived == phrase.count + 1 })
+        if pause {
+            var finished = 0
+            pipeline.onPauseFinished = { finished += 1 }
+            pipeline.pause()
+            try await Task.sleep(for: .seconds(1))
+            await gate.open()
+            #expect(finished == 0)
+            #expect(await eventually(within: .seconds(2)) { finished == 1 })
+            #expect(pipeline.segments.map(\.text) == ["Private number", "Private name"])
+            #expect(pipeline.historyExcludedIDs == Set(pipeline.segments.map(\.id)))
+            return
+        }
         await gate.open()
         try #require(await eventually { pipeline.segments.count == 2 })
         #expect(pipeline.historyExcludedIDs == Set(pipeline.segments.map(\.id)))
