@@ -3239,6 +3239,17 @@ class Logging(unittest.TestCase):
 
 
 class Reports(unittest.TestCase):
+    def test_the_report_just_saved_survives_a_clock_change_backwards(self):
+        stamps = [f"20261004-0159{i:02d}" for i in range(50)] + ["20261004-010000"]
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(S, "REPORTS_DIR", folder), mock.patch.object(S.time, "strftime", side_effect=stamps):
+                earlier = [S.save_report(f"report {i}", "Ozen") for i in range(50)]
+                name = S.save_report("after the clock changed", "Ozen")
+            self.assertEqual(len(os.listdir(folder)), 50)
+            self.assertIn(name, os.listdir(folder))
+            self.assertIn("after the clock changed", Path(folder, name).read_text(encoding="utf-8"))
+            self.assertNotIn(earlier[0], os.listdir(folder))
+
     def test_a_report_the_phone_sent_is_readable_only_by_the_servers_owner(self):
         import os
         import tempfile

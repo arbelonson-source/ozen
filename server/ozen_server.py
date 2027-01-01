@@ -1296,8 +1296,9 @@ def save_report(text, client):
     # The new report is saved by now: an old one that can't be removed (held
     # open on Windows, say) is no reason to tell the phone it wasn't.
     with contextlib.suppress(OSError):
-        reports = sorted((n for n in os.listdir(REPORTS_DIR) if n.endswith(".txt")), key=report_order)
-        for old in reports[:-50]:
+        # After a clock change the new report can sort before every older one.
+        previous = (n for n in os.listdir(REPORTS_DIR) if n != name and n.endswith(".txt"))
+        for old in sorted(previous, key=report_order)[:-49]:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(REPORTS_DIR, old))
     return name
