@@ -106,6 +106,11 @@ public struct SpeechPauseCoordinator: Sendable, Equatable {
         return captionsPaused
     }
 
+    /// Another call came before captions were back after the last one.
+    public mutating func holdThroughNextCall() {
+        isHoldingCaptions = true
+    }
+
     public enum CallEndAction: Sendable, Equatable {
         case none, resumeCaptions, releaseSession
     }

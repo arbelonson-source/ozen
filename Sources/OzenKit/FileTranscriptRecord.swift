@@ -25,6 +25,7 @@ public enum FileTranscriptRecord {
                 recordingEndSeconds: line.endSeconds > line.startSeconds ? line.endSeconds : nil
             )
         }
+        let zone = TimeZone.current
         return TranscriptSessionRecord(
             id: id,
             startedAt: startedAt,
@@ -37,7 +38,9 @@ public enum FileTranscriptRecord {
             titleIsAutomatic: title(from: fileName) != nil,
             languageCode: languageCode,
             fromRecording: true,
-            cutShort: cutShort
+            cutShort: cutShort,
+            utcOffsetSeconds: zone.secondsFromGMT(for: Date(timeIntervalSince1970: startedAt)),
+            timeZoneIdentifier: zone.identifier
         )
     }
 

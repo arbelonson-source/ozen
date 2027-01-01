@@ -22,9 +22,13 @@ public final class AVAudioInputManager: AudioCapturing {
     public var onCaptureLost: (@MainActor () -> Void)?
     /// `true` when the system took the session away (an incoming call),
     /// `false` when it came back and capture resumed on its own.
-    public var onInterruption: (@MainActor (Bool) -> Void)?
     public var onInterruptionEnd: (@MainActor (Bool) -> Void)?
     public var onActivation: (@MainActor (String) -> Void)?
+    public var onInterruption: (@MainActor (Bool) -> Void)?
+    /// No while a call holds the microphone. Only recovery asks: when
+    /// somebody starts captions, or iOS says the interruption is over, iOS
+    /// decides, because a call can be going on without this microphone
+    /// (answered on a watch or a computer).
     public var mayRecover: @MainActor () -> Bool = { true }
 
     public enum CaptureError: Error {
@@ -58,6 +62,7 @@ public final class AVAudioInputManager: AudioCapturing {
     private var interruptionRecovery: Task<Void, Never>?
     private var resetRecovery: Task<Void, Never>?
     private let activateBeforeRecording: @Sendable () throws -> Void
+    private let deactivate: @Sendable () -> Void
     private let retry: AudioReactivationRetry
     private let wait: @Sendable (Double) async -> Void
     /// How many times the engine was built again after the audio system
@@ -73,8 +78,12 @@ public final class AVAudioInputManager: AudioCapturing {
     init(
         retry: AudioReactivationRetry,
         wait: @escaping @Sendable (Double) async -> Void,
-        activate: @escaping @Sendable () throws -> Void
+        activate: @escaping @Sendable () throws -> Void,
+        deactivate: @escaping @Sendable () -> Void = {
+            _ = try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     ) {
+        self.deactivate = deactivate
         self.retry = retry
         self.wait = wait
         self.activateBeforeRecording = activate
@@ -119,18 +128,17 @@ public final class AVAudioInputManager: AudioCapturing {
         // the session back once more, queueing a newer deactivation: wait
         // until none is left to come.
         while let pending = deactivation {
-            try await boundedSessionWork { await pending.value }
+            try await Self.wait(for: Task { await pending.value }, within: startLimit)
             if deactivation == pending { break }
         }
-        guard mayRecover() else { throw CaptureError.sessionNotPrepared }
         released = false
         // Off the main thread: activating the session waits on the audio
         // server, which can take seconds while AirPods reconnect or another
         // app lets go of the microphone, and captions start right at launch,
         // when a blocked main thread gets the app killed by the watchdog.
         let activate = activateBeforeRecording
-        try await boundedSessionWork { try activate() }
-        guard !released, mayRecover() else { throw CaptureError.sessionNotPrepared }
+        try await activateInTime(startLimit, activate)
+        guard !released else { throw CaptureError.sessionNotPrepared }
         // Set after the wait, not before: another caller (a voice recording
         // started from Settings) can prepare the session meanwhile, and the
         // input chosen below must be this caller's own.
@@ -142,7 +150,7 @@ public final class AVAudioInputManager: AudioCapturing {
     }
 
     public func startCapture() throws -> AsyncStream<[Float]> {
-        guard sessionPrepared, mayRecover() else { throw CaptureError.sessionNotPrepared }
+        guard sessionPrepared else { throw CaptureError.sessionNotPrepared }
         stopCapture()
 
         // A fresh engine per capture: after a route change the old
@@ -206,11 +214,20 @@ public final class AVAudioInputManager: AudioCapturing {
     public func endSession() {
         sessionPrepared = false
         released = true
+        forgetLateGrant()
         resetRecovery?.cancel()
         let earlier = deactivation
-        deactivation = Task.detached(priority: .userInitiated) {
+        let handBack = deactivate
+        let latest = Task.detached(priority: .userInitiated) {
             await earlier?.value
-            _ = try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            handBack()
+        }
+        deactivation = latest
+        handingBack = true
+        Task { [weak self] in
+            await latest.value
+            guard let self, deactivation == latest else { return }
+            handingBack = false
         }
     }
 
@@ -269,7 +286,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// pipeline, which restarts capture from scratch (its audio watchdog
     /// would, too, but only after seconds of "Listening" to nothing).
     private func recoverFromConfigurationChange(attempt: Int = 0) {
-        guard let current = activeTap, mayRecover() else { return }
+        guard let current = activeTap else { return }
         engine.inputNode.removeTap(onBus: 0)
         let newFormat = engine.inputNode.outputFormat(forBus: 0)
         if newFormat.sampleRate > 0, newFormat.channelCount > 0,
@@ -307,6 +324,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// it needs nothing.
     func rebuildAfterMediaServicesReset() {
         guard sessionPrepared, !released else { return }
+        forgetLateGrant()
         if !mayRecover() {
             needsRebuild = true
             return
@@ -344,7 +362,7 @@ public final class AVAudioInputManager: AudioCapturing {
         guard !released, mayRecover() else { return false }
         let activate = activateBeforeRecording
         do {
-            try await boundedSessionWork { try activate() }
+            if !takeLateGrant() { try await activateInTime(Self.retryLimit, activate) }
         } catch {
             return false
         }
@@ -368,7 +386,6 @@ public final class AVAudioInputManager: AudioCapturing {
         interruptionRecovery?.cancel()
         // A session handed back stays that way: taking it again here would
         // silence the music that just carried on.
-        guard mayRecover() else { return }
         guard sessionPrepared, !released, shouldResume || activeTap != nil else {
             onInterruption?(false)
             return
@@ -383,7 +400,6 @@ public final class AVAudioInputManager: AudioCapturing {
                 return (try? await self.activateSession()) != nil
             }
             guard !Task.isCancelled else { return }
-            guard self.mayRecover() else { return }
             if back, !self.released { self.resumeCaptureAfterInterruption() }
             self.onInterruption?(false)
             if !back, !self.released { self.onCaptureLost?() }
@@ -396,8 +412,8 @@ public final class AVAudioInputManager: AudioCapturing {
     /// the session back fails while the call still holds it, so success
     /// means the interruption is over. Returns whether it is.
     public func reclaimSessionAfterInterruption() async -> Bool {
-        interruptionRecovery?.cancel()
         guard sessionPrepared else { return true }
+        guard mayRecover() else { return false }
         if needsRebuild { return await rebuildInterruptedCapture() }
         do {
             try await activateSession()
@@ -414,48 +430,98 @@ public final class AVAudioInputManager: AudioCapturing {
     /// the late activation would take the session back after the Stop: it
     /// is handed back again.
     private func activateSession() async throws {
-        guard mayRecover() else { throw CaptureError.sessionNotPrepared }
-        do {
-            try await boundedSessionWork { try AVAudioSession.sharedInstance().setActive(true) }
-            onActivation?("-")
-        } catch {
-            onActivation?(error is CaptureError ? "timeout" : "activation refused")
-            throw error
+        if !takeLateGrant() {
+            try await activateInTime(Self.retryLimit) { try AVAudioSession.sharedInstance().setActive(true) }
         }
         if released { endSession() }
     }
 
     private var needsRebuild = false
 
-    // A synchronous audio-server call need not observe cancellation. Race its
-    // result, never join its worker on timeout. Bound stranded workers too.
-    private var workers = 0
-    private func boundedSessionWork(_ work: @escaping @Sendable () async throws -> Void) async throws {
-        guard workers < 3 else { throw CaptureError.activationTimedOut }
-        workers += 1
+    /// A headset that is reconnecting can hold up a start for some seconds.
+    /// Taking the microphone back after a call is asked again soon, so each
+    /// of those requests gets less.
+    var startLimit: Duration = .seconds(8)
+    private static let retryLimit: Duration = .milliseconds(1600)
+
+    /// Requests the audio service hasn't answered yet. It need not observe
+    /// cancellation, so Ozen stops waiting but lets each one finish. With
+    /// three of them open no further one is sent.
+    private var unanswered = 0 { didSet { watchForAnswers() } }
+    private var handingBack = false { didSet { watchForAnswers() } }
+    var stuckAfter: Duration = .seconds(15)
+    private var stuckTimer: Task<Void, Never>?
+    /// Nothing answers any more: only opening Ozen again helps.
+    private(set) var isStuck = false {
+        didSet { if isStuck != oldValue { onStuckChanged?(isStuck) } }
+    }
+    public var onStuckChanged: (@MainActor (Bool) -> Void)?
+
+    private func watchForAnswers() {
+        guard unanswered >= 3 || handingBack else {
+            stuckTimer?.cancel()
+            stuckTimer = nil
+            isStuck = false
+            return
+        }
+        guard stuckTimer == nil else { return }
+        stuckTimer = Task { [weak self, stuckAfter] in
+            do { try await Task.sleep(for: stuckAfter) } catch { return }
+            self?.isStuck = true
+        }
+    }
+
+    /// The session was granted after Ozen had stopped waiting. The next
+    /// attempt uses that, unless a new interruption came in between:
+    /// otherwise a phone that always takes two seconds would never get
+    /// its captions back.
+    public private(set) var hasLateGrant = false
+    private var grants = 0
+
+    private func forgetLateGrant() {
+        grants += 1
+        hasLateGrant = false
+    }
+
+    private func takeLateGrant() -> Bool {
+        defer { hasLateGrant = false }
+        return hasLateGrant
+    }
+
+    private func activateInTime(_ limit: Duration, _ work: @escaping @Sendable () throws -> Void) async throws {
+        guard unanswered < 3 else { throw CaptureError.activationTimedOut }
+        unanswered += 1
+        let asked = grants
+        let worker = Task.detached(priority: .userInitiated) { try work() }
+        Task { [weak self] in
+            let granted = (try? await worker.value) != nil
+            guard let self else { return }
+            unanswered -= 1
+            guard worker.isCancelled, granted else { return }
+            if released { endSession() } else if asked == grants { hasLateGrant = true }
+        }
+        do {
+            try await Self.wait(for: worker, within: limit)
+            if asked == grants { onActivation?("-") }
+        } catch {
+            if asked == grants { onActivation?(error is CaptureError ? "timeout" : "activation refused") }
+            worker.cancel()
+            throw error
+        }
+    }
+
+    private static func wait(for work: Task<Void, Error>, within limit: Duration) async throws {
         let (results, sender) = AsyncStream<Result<Void, Error>>.makeStream()
-        let worker = Task.detached(priority: .userInitiated) {
-            do {
-                try await work()
-                sender.yield(.success(()))
-            } catch {
-                sender.yield(.failure(error))
-            }
+        Task {
+            sender.yield(await work.result)
             sender.finish()
         }
-        Task { [weak self] in
-            await worker.value
-            guard let self else { return }
-            workers -= 1
-            if released && worker.isCancelled { endSession() }
-        }
         let deadline = Task {
-            try await Task.sleep(for: .milliseconds(1600))
+            try await Task.sleep(for: limit)
             sender.finish()
         }
         defer { deadline.cancel() }
         for await result in results { return try result.get() }
-        worker.cancel()
         throw CaptureError.activationTimedOut
     }
 
@@ -466,16 +532,12 @@ public final class AVAudioInputManager: AudioCapturing {
         needsRebuild = true
         if activeTap != nil, engine.isRunning { engine.stop() }
         do {
-            try await boundedSessionWork {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-                try Task.checkCancellation()
-                try activate()
-            }
+            // Never switched off first: a request that hangs there could end
+            // much later, and take the microphone from captions that are back.
+            if !takeLateGrant() { try await activateInTime(Self.retryLimit, activate) }
         } catch {
-            onActivation?(error is CaptureError ? "timeout" : "rebuild refused")
             return false
         }
-        onActivation?("-")
         guard !released else { endSession(); return false }
         guard !Task.isCancelled, mayRecover(), original === engine else { return false }
         needsRebuild = false
@@ -675,6 +737,7 @@ public final class AVAudioInputManager: AudioCapturing {
                 switch AVAudioSession.InterruptionType(rawValue: typeValue) {
                 case .began:
                     self.interruptionRecovery?.cancel()
+                    self.forgetLateGrant()
                     self.onInterruption?(true)
                 case .ended:
                     let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)

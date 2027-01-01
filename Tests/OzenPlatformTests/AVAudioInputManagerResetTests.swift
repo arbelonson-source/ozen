@@ -42,12 +42,97 @@ struct AVAudioInputManagerResetTests {
             try activations.next()
             if activations.total == 1 { _ = gate.wait(timeout: .now() + 6) }
         })
+        manager.startLimit = .milliseconds(1600)
         defer { gate.signal() }
         let start = ContinuousClock.now
         await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
         #expect(start.duration(to: .now) < .seconds(4))
         try await manager.prepareSession(preferredInputUID: nil)
         #expect(activations.total == 2)
+    }
+
+    @Test("A microphone that is always granted late still comes back")
+    func lateGrant() async throws {
+        let activations = Activations()
+        let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {
+            try activations.next()
+            if activations.total > 1 { Thread.sleep(forTimeInterval: 2.5) }
+        })
+        try await manager.prepareSession(preferredInputUID: nil)
+        manager.mayRecover = { false }
+        manager.rebuildAfterMediaServicesReset()
+        manager.mayRecover = { true }
+        #expect(await manager.reclaimSessionAfterInterruption() == false)
+        for _ in 0..<50 where !manager.hasLateGrant { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(await manager.reclaimSessionAfterInterruption())
+        #expect(activations.total == 2)
+        #expect(!manager.hasLateGrant)
+    }
+
+    @Test("After the audio system starts over, a microphone granted late is used", .timeLimit(.minutes(1)))
+    func lateGrantAfterReset() async throws {
+        let activations = Activations()
+        let manager = AVAudioInputManager(retry: AudioReactivationRetry(delays: [0, 0, 0]), wait: { _ in }, activate: {
+            try activations.next()
+            if activations.total > 1 { Thread.sleep(forTimeInterval: 2.5) }
+        })
+        try await manager.prepareSession(preferredInputUID: nil)
+        manager.rebuildAfterMediaServicesReset()
+        for _ in 0..<100 where manager.isRecoveringSession { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(manager.rebuildsAfterReset == 1)
+    }
+
+    @Test("When no request is answered Ozen says so, and goes on once one is", .timeLimit(.minutes(1)))
+    func stuckMicrophone() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let activations = Activations()
+        let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {
+            try activations.next()
+            if activations.total <= 3 { _ = gate.wait(timeout: .now() + 20) }
+        })
+        manager.startLimit = .milliseconds(100)
+        manager.stuckAfter = .milliseconds(200)
+        var reports: [Bool] = []
+        manager.onStuckChanged = { reports.append($0) }
+        for _ in 1...4 {
+            await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
+        }
+        #expect(activations.total == 3)
+        for _ in 0..<50 where !manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(manager.isStuck)
+        #expect(reports == [true])
+        for _ in 1...3 { gate.signal() }
+        for _ in 0..<50 where manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!manager.isStuck)
+        #expect(reports == [true, false])
+        manager.startLimit = .seconds(8)
+        try await manager.prepareSession(preferredInputUID: nil)
+    }
+
+    @Test("A Stop the phone never answers is told too, and the next start works once it is", .timeLimit(.minutes(1)))
+    func stuckHandBack() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let manager = AVAudioInputManager(
+            retry: .standard, wait: { _ in }, activate: {}, deactivate: { _ = gate.wait(timeout: .now() + 20) }
+        )
+        manager.startLimit = .milliseconds(100)
+        manager.stuckAfter = .milliseconds(200)
+        try await manager.prepareSession(preferredInputUID: nil)
+        manager.endSession()
+        await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
+        for _ in 0..<50 where !manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(manager.isStuck)
+        gate.signal()
+        for _ in 0..<50 where manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!manager.isStuck)
+        try await manager.prepareSession(preferredInputUID: nil)
+    }
+
+    @Test("A call the phone still reports never refuses a start")
+    func startDuringReportedCall() async throws {
+        let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {})
+        manager.mayRecover = { false }
+        try await manager.prepareSession(preferredInputUID: nil)
     }
 
     @Test("A reset during a call waits for a free microphone before rebuilding")

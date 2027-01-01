@@ -2909,16 +2909,34 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         if sequence == "active call" { #expect(phone.reclaims == 0) }
     }
 
-    @Test("A missing end without a call callback recovers on the same screen")
-    func missingBothEnds() async throws {
+    @Test("An app that records without a call keeps the microphone until a tap", arguments: [true, false])
+    func otherAppKeepsMicrophone(onScreen: Bool) async throws {
         let phone = Phone(reclaimAnswer: true)
         let model = makeViewModel(phone: phone)
         await model.start()
         defer { model.pipeline.stop() }
+        if !onScreen { model.sceneActivityChanged(isActive: false) }
         model.systemInterruptionChanged(began: true)
-        try await Task.sleep(for: .seconds(4))
-        #expect(!model.isInterruptedBySystem)
-        #expect(model.phase.isListening)
+        try await Task.sleep(for: .seconds(5))
+        #expect(phone.reclaims == 0)
+        #expect(model.isInterruptedBySystem)
+        model.reclaimMicrophoneAfterCall()
+        #expect(await eventually { !model.isInterruptedBySystem })
+    }
+
+    @Test("After a call the microphone is asked for again with the app out of sight")
+    func callEndsOutOfSight() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        model.phoneCallsChanged(inProgress: true)
+        model.systemInterruptionChanged(began: true)
+        model.sceneActivityChanged(isActive: false)
+        model.phoneCallsChanged(inProgress: false)
+        try #require(await eventually(within: .seconds(30)) { phone.reclaims > 0 })
+        phone.reclaimAnswer = true
+        #expect(await eventually(within: .seconds(30)) { !model.isInterruptedBySystem })
     }
 
     private final class Phone {
@@ -3295,6 +3313,31 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
 
         #expect(phone.scheduled.map(\.content) == [StoppedCaptionsNotice.content(for: .soundAlertsPausedByAnotherApp)])
         #expect(phone.posted.isEmpty)
+    }
+
+    @Test("coming back while another app still records keeps sound alerts waiting, and doesn't call it a phone call")
+    func soundsWaitForARecordingApp() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let viewModel = makeViewModel(phone: phone, soundDetector: FakeSoundDetector())
+        defer { viewModel.pipeline.stop() }
+        viewModel.soundAlertPreferences.isEnabled = true
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        await viewModel.listenForSoundsOnly()
+        try #require(viewModel.isListeningForSoundsOnly && viewModel.phase == .paused)
+        viewModel.sceneActivityChanged(isActive: false)
+        viewModel.systemInterruptionChanged(began: true)
+        viewModel.sceneActivityChanged(isActive: true)
+        try #require(await eventually { phone.reclaims == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(viewModel.isInterruptedBySystem)
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.posted.isEmpty)
+        #expect(Set(phone.scheduled.map(\.content.identifier)).count <= 1)
+
+        phone.reclaimAnswer = true
+        viewModel.sceneActivityChanged(isActive: true)
+        #expect(await eventually { !viewModel.isInterruptedBySystem })
     }
 
     @Test("another app taking the microphone with the phone put away schedules one notice for a minute later, and the microphone coming back cancels it")
@@ -5857,7 +5900,7 @@ struct LiveCaptionViewModelModelLoadCrashTests {
     @Test("a timing saved on another phone doesn't decide the lighter model offered on this one")
     func timingFromAnotherPhone() async throws {
         let mid = "large-v3-v20240930_626MB"
-        let slow = LivePassMeasurement(variant: mid, averageSeconds: InferenceCadence.baseSeconds * 3, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
+        let slow = LivePassMeasurement(variant: mid, averageSeconds: 5, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
         let elsewhere = DeviceModelCheck(deviceName: "another phone", supported: DeviceModelTable.check(measurement: nil).supported, measurement: slow, checkedAt: 1)
         let (viewModel, _) = try makeViewModel(check: elsewhere)
         let language = viewModel.settings.spokenLanguage

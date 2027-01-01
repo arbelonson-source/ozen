@@ -166,7 +166,7 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
             interruptedBySystem: viewModel.isInterruptedBySystem,
-            microphoneReply: viewModel.microphoneReply,
+            microphoneReply: viewModel.microphoneIsStuck ? .stuck : viewModel.microphoneReply,
             scheduledRetry: viewModel.pipeline.scheduledRetry,
             downloadSecondsRemaining: viewModel.pipeline.downloadSecondsRemaining,
             pausedForSpeech: viewModel.captionsHeldForSpeech,
