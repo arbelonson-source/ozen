@@ -170,8 +170,11 @@ class AlertNotifier(private val context: Context) {
         // bypass. Only the existing vibration lookalikes need filtering.
         val mayPass = alarm && (filter == NotificationManager.INTERRUPTION_FILTER_ALARMS ||
             filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        // Priority mode can itself silence the ringer. With an explicit
+        // bypass and a silent ringer, CaptionSession plays its own alarm.
+        val bypass = playing.canBypassDnd()
         val vibrating = playing.shouldVibrate() && EmergencyChannelNotice.loud(playing.importance) &&
-            !silent && (mayPass || !buzzMuted(playing.canBypassDnd(), filter, silent))
+            ((mayPass && !bypass) || (!silent && !buzzMuted(bypass, filter, silent)))
         val buzz = channelBuzz(vibrating, playing.vibrationPattern, vibration)
         if (alarm && buzz != null) buzzGuard.started(SoundEvent.Importance.Critical, buzz)
         return Delivery(true, buzz)
