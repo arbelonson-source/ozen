@@ -147,6 +147,9 @@ enum class CloudProvider(val rawValue: String) {
         OpenRouter -> CloudSpeech.keyCheckRequest(apiKey)
     }
 
+    internal fun modelListingDenied(response: CloudHTTPResponse): Boolean =
+        response.status == 403 && (this == OpenAI || this == Groq)
+
     fun acceptsKeyCheck(response: CloudHTTPResponse): Boolean =
         if (this == ElevenLabs) ElevenLabsSpeech.keyCheckPasses(response) else response.status in 200 until 300
 

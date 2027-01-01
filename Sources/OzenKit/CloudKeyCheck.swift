@@ -22,6 +22,7 @@ public enum CloudKeyCheck: Sendable, Equatable {
         } catch {
             return .unreachable
         }
+        if provider.modelListingDenied(response) { return .unreachable }
         if provider.acceptsKeyCheck(response) {
             return provider.hasCreditLeft(keyCheck: response) ? .accepted : .noCredit
         }

@@ -65,6 +65,20 @@ final class FakeCloudHTTP: CloudHTTP, @unchecked Sendable {
 
 @Suite("CloudSpeechEngine")
 struct CloudSpeechEngineTests {
+    @Test func speechWithoutListing() async throws {
+        for provider in [CloudProvider.openAI, .groq] {
+            let http = FakeCloudHTTP(answers: [.status(200, #"{"text":"Good morning"}"#)],
+                                     keyChecks: [.status(403, "{}"), .status(401, "{}")])
+            let engine = CloudSpeechEngine(provider: provider, http: http, apiKey: { "example-code-123" })
+            let availability = await engine.checkAvailability(languageCode: "he")
+            #expect(availability == .available)
+            let tokens = try await transcribe(engine, speech(seconds: 1.5) + silence(seconds: 1))
+            #expect(tokens.filter(\.isFinal).map(\.text) == ["Good morning"])
+            let next = await engine.checkAvailability(languageCode: "he")
+            #expect(next == .unavailable(CloudSpeechError.keyRejected.unavailability))
+        }
+    }
+
     private let chunk = 1_024
 
     private func speech(seconds: Double) -> [[Float]] {

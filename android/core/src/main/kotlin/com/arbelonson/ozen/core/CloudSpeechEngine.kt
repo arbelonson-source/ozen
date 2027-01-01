@@ -118,7 +118,8 @@ class CloudSpeechEngine(
         } catch (error: Exception) {
             return EngineAvailability.Unavailable(CloudSpeechError.classifying(error).unavailability)
         }
-        if (!provider.acceptsKeyCheck(response)) {
+        val listingDenied = provider.modelListingDenied(response)
+        if (!listingDenied && !provider.acceptsKeyCheck(response)) {
             return EngineAvailability.Unavailable(provider.failure(response).unavailability)
         }
         if (!provider.hasCreditLeft(response)) {
@@ -129,6 +130,7 @@ class CloudSpeechEngine(
             if (generation != approvalGeneration) {
                 return EngineAvailability.Unavailable(CloudSpeechError.Offline.unavailability)
             }
+            if (listingDenied) return EngineAvailability.Available
             approvedKey = key
             approvedAt = timeSource.markNow()
         }

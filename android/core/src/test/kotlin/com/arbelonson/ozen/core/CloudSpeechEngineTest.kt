@@ -43,6 +43,21 @@ private fun repositoryText(path: String): String {
 }
 
 class CloudSpeechEngineTest {
+    @Test
+    fun speechWithoutListing() = runTest {
+        for (provider in listOf(CloudProvider.OpenAI, CloudProvider.Groq)) {
+            val http = http(
+                answers = listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"Good morning"}""")),
+                keyChecks = listOf(FakeCloudHTTP.Answer.Status(403, "{}"), FakeCloudHTTP.Answer.Status(401, "{}")),
+            )
+            val engine = providerEngine(provider, http, "example-code-123")
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            val tokens = transcribe(engine, speech(1.5) + silence(1.0))
+            assertEquals(listOf("Good morning"), tokens.filter { it.isFinal }.map { it.text })
+            assertEquals(EngineAvailability.Unavailable(CloudSpeechError.KeyRejected.unavailability), engine.checkAvailability("he"))
+        }
+    }
+
     private val chunk = 1_024
 
     private fun speech(seconds: Double): List<FloatArray> =

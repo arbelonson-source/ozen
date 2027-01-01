@@ -1,6 +1,11 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
@@ -10,6 +15,30 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
 class CloudKeyCheckTest {
+    private fun cases(group: String) = Json.parseToJsonElement(
+        File(System.getProperty("ozen.fixtures"), "logic/cloud-checks.json").readText(),
+    ).jsonObject.getValue(group).jsonArray.map { it.jsonObject }
+
+    @Test
+    fun listingPermission() {
+        val results = mapOf("rejected" to CloudKeyCheck.Rejected, "unreachable" to CloudKeyCheck.Unreachable)
+        for (row in cases("listing")) {
+            for (provider in listOf(CloudProvider.OpenAI, CloudProvider.Groq)) {
+                val actual = check(provider, status(row.getValue("status").jsonPrimitive.int))
+                assertEquals(results.getValue(row.getValue("expect").jsonPrimitive.content), actual, provider.rawValue)
+            }
+        }
+    }
+
+    @Test
+    fun sameCloseCodeDifferentReasons() {
+        val results = mapOf("credit" to CloudSpeechError.OutOfCredit, "key" to CloudSpeechError.KeyRejected, "busy" to CloudSpeechError.RateLimited)
+        for (row in cases("close1008")) {
+            val reason = row.getValue("reason").jsonPrimitive.content
+            assertEquals(results.getValue(row.getValue("expect").jsonPrimitive.content), AssemblyAISpeech.failure(1008, reason), reason)
+        }
+    }
+
     @Test
     fun `only a key the service turned down, or one without credit, counts as refused`() {
         assertEquals(setOf(CloudKeyCheck.Rejected, CloudKeyCheck.NoCredit), CloudKeyCheck.entries.filter { it.refusesKey }.toSet())
