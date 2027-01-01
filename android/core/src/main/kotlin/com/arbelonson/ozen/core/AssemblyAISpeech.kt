@@ -80,14 +80,11 @@ object AssemblyAISpeech : CloudStreamService {
         return CloudSpeechError.ServerTrouble(500)
     }
 
-    /**
-     * 1008 covers a refused key and an empty balance alike, told apart
-     * by the reason.
-     */
+    /** A busy service, a refused key and an empty balance can all close with 1008. */
     override fun failure(closedWith: Int, reason: String): CloudSpeechError? = when (closedWith) {
         4001 -> CloudSpeechError.KeyRejected
         4002, 4003 -> CloudSpeechError.OutOfCredit
-        1008 -> if (failure(reason) == CloudSpeechError.OutOfCredit) CloudSpeechError.OutOfCredit else CloudSpeechError.KeyRejected
+        1008 -> failure(reason)
         3009 -> CloudSpeechError.RateLimited
         3005 -> CloudSpeechError.ServerTrouble(closedWith)
         else -> null

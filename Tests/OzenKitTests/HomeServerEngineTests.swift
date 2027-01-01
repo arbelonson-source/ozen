@@ -1132,6 +1132,23 @@ struct HomeServerEngineTests {
         #expect(dropped.summary == DroppedLines().summary)
     }
 
+    @Test("Only a marked time limit links the next home caption", .timeLimit(.minutes(1)))
+    func forcedCut() async throws {
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [
+            #"{"type":"text","utterance":0,"text":"show your boarding","final":true,"forced_cut":true}"#,
+            text(1, "pass at the gate", final: true),
+            text(2, "thank you very much", final: true),
+        ])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "en", audio: audio)
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        try #require(heard.count == 3)
+        #expect(heard[1].continuesAfterCut == heard[0].utteranceID)
+        #expect(heard[2].continuesAfterCut == nil)
+    }
+
     @Test("Delayed home captions follow final audio boundaries even across empty and filtered lines", .timeLimit(.minutes(1)))
     func delayedSpeechBounds() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [
@@ -1201,13 +1218,13 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments, _, _, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _, _, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none, let end, _, _)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, let end, _, _, _)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
@@ -1241,7 +1258,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments, _, _, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _, _, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
@@ -2769,5 +2786,95 @@ struct HomeHistoryStreamTests {
             let eligible = pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }
             #expect(eligible.map(\.text) == (item["save"] as! Bool ? [words] : []), "\(name)")
         }
+    }
+}
+
+private actor PauseConnector: HomeServerConnecting {
+    let live: ScriptedSocket
+    var checked = false
+
+    init(_ live: ScriptedSocket) { self.live = live }
+
+    func open(_ url: URL) async throws -> any HomeServerSocket {
+        defer { checked = true }
+        return checked ? live : ScriptedSocket(helloReply: ready)
+    }
+}
+
+@MainActor
+struct PauseAnswerTests {
+    @Test func pauseKeepsBothReplies() async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/pause-answer.json")
+        let words = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: words.enumerated().map { text($0.offset, $0.element, final: true) })
+        let home = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: PauseConnector(socket))
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in home }, embedder: FakeEmbedder())
+        var settings = AppSettings.default
+        settings.engine = .homeServer
+        await pipeline.start(settings: settings)
+        for _ in 0..<2 { audio.push([Float](repeating: 0.2, count: 16_000)) }
+        await socket.until { $0.sentBytes == 64_000 }
+        try #require(await socket.sentBytes == 64_000)
+        pipeline.pause()
+        #expect(!audio.isCapturing)
+        #expect(pipeline.phase == .paused)
+        audio.push([Float](repeating: 0.3, count: 16_000))
+        await socket.until { $0.isClosed }
+        _ = await eventually(within: .seconds(3)) { pipeline.segments.count == 2 }
+        #expect(pipeline.segments.filter(\.isSettled).map(\.text) == words)
+        #expect(await socket.sentBytes == 64_000)
+        #expect(pipeline.phase == .paused)
+    }
+
+    @Test(arguments: [true, false])
+    func clearAndResumeRejectAnOldReply(clear: Bool) async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.2, count: 16_000))
+        try #require(await eventually { !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Old answer", isFinal: true, timestamp: 1_000))
+        if clear { pipeline.clearTranscript() } else { await pipeline.resume() }
+        await Task.yield()
+        #expect(pipeline.segments.isEmpty)
+    }
+
+    @Test(arguments: [TranscriptionEngineKind.cloud, .whisperKit, .appleSpeech])
+    func lastPassUpdatesTheQuestionInPlace(kind: TranscriptionEngineKind) async throws {
+        let engine = FakeEngine(kind: kind)
+        let (pipeline, audio, _) = makePipeline(engines: [kind: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.engine = kind
+        await pipeline.start(settings: settings)
+        let question = UUID()
+        audio.push([Float](repeating: 0.2, count: 16_000))
+        engine.emit(TranscriptToken(utteranceID: question, text: "Is it", isFinal: false, timestamp: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 && !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        engine.emit(TranscriptToken(utteranceID: question, text: "Is it Monday?", isFinal: true, timestamp: 1_000))
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "No, Tuesday.", isFinal: true, timestamp: 1_001))
+        engine.endStream()
+        #expect(await eventually(within: .seconds(3)) { pipeline.segments.count == 2 })
+        #expect(pipeline.segments.map(\.text) == ["Is it Monday?", "No, Tuesday."])
+    }
+
+    @Test func slowReplyLeavesOneGap() async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        audio.push((0..<16_000).map { $0 % 2 == 0 ? 0.2 : -0.2 })
+        try #require(await eventually { !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        #expect(await eventually(within: .seconds(6)) { !pipeline.segments.isEmpty })
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Too late", isFinal: true, timestamp: 1_000))
+        await Task.yield()
+        #expect(pipeline.segments.map(\.text) == [CaptionStabilizer.cutOffMark])
+        #expect(pipeline.phase == .paused)
     }
 }

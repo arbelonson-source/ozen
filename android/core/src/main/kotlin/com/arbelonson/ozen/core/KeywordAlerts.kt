@@ -1193,6 +1193,20 @@ data class KeywordAlertMatcher(var alerts: List<KeywordAlert>, val captionLangua
         return matching(line, line.length)
     }
 
+    internal fun matchesAcrossCut(previous: String, text: String, live: Boolean): List<KeywordMatch> {
+        if (alerts.none { it.isEnabled && HebrewText.phraseWords(it.phrase).size > 1 }) return emptyList()
+        val line = HebrewText.removingDirectionMarks(previous)
+        val caption = captionWords(line, line.length)
+        val words = caption.takeLast(64)
+        val left = words.joinToString(" ") { it.raw }
+        val before = matches(left)
+        val joined = "$left $text"
+        val both = if (live) matchesInLiveText(joined) else matches(joined)
+        // It must start on the left and need something from the right.
+        return both.filter { it.wordIndex < words.size && it !in before && HebrewText.phraseWords(it.phrase).size > 1 }
+            .map { it.copy(wordIndex = it.wordIndex + caption.size - words.size) }
+    }
+
     /** The matches among the words of [text] before [end]. */
     private fun matching(text: String, end: Int): List<KeywordMatch> {
         if (alerts.none { it.isEnabled }) return emptyList()

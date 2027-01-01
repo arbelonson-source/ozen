@@ -1,0 +1,11 @@
+{
+  "listing": [
+    {"status": 401, "expect": "rejected"},
+    {"status": 403, "expect": "unreachable"}
+  ],
+  "close1008": [
+    {"reason": "Unauthorized Connection: insufficient account balance", "expect": "credit"},
+    {"reason": "Unauthorized Connection: Missing Authorization header", "expect": "key"},
+    {"reason": "Unauthorized Connection: Too many concurrent sessions", "expect": "busy"}
+  ]
+}

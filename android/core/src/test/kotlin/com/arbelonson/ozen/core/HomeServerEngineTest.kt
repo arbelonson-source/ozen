@@ -555,6 +555,19 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun onlyAMarkedTimeLimitLinksTheNextHomeCaption() = runTest {
+        val replies = listOf(
+            """{"type":"text","utterance":0,"text":"show your boarding","final":true,"forced_cut":true}""",
+            """{"type":"text","utterance":1,"text":"pass at the gate","final":true}""",
+            """{"type":"text","utterance":2,"text":"thank you very much","final":true}""",
+        )
+        val heard = listen(engine(socket(READY, replies)), flowOf(FloatArray(16000))).tokens
+        assertEquals(3, heard.size)
+        assertEquals(heard[0].utteranceID, heard[1].continuesAfterCut)
+        assertNull(heard[2].continuesAfterCut)
+    }
+
+    @Test
     fun delayedHomeRepliesUseFinalBoundariesOnlyWhenHidingVoices() = runTest {
         val replies = listOf(
             """{"type":"text","utterance":0,"text":"first words","final":false,"end_s":3.5}""",

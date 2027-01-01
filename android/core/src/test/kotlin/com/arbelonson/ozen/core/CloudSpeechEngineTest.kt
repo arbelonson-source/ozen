@@ -43,6 +43,21 @@ private fun repositoryText(path: String): String {
 }
 
 class CloudSpeechEngineTest {
+    @Test
+    fun speechWithoutListing() = runTest {
+        for (provider in listOf(CloudProvider.OpenAI, CloudProvider.Groq)) {
+            val http = http(
+                answers = listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"Good morning"}""")),
+                keyChecks = listOf(FakeCloudHTTP.Answer.Status(403, "{}"), FakeCloudHTTP.Answer.Status(401, "{}")),
+            )
+            val engine = providerEngine(provider, http, "example-code-123")
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            val tokens = transcribe(engine, speech(1.5) + silence(1.0))
+            assertEquals(listOf("Good morning"), tokens.filter { it.isFinal }.map { it.text })
+            assertEquals(EngineAvailability.Unavailable(CloudSpeechError.KeyRejected.unavailability), engine.checkAvailability("he"))
+        }
+    }
+
     private val chunk = 1_024
 
     private fun speech(seconds: Double): List<FloatArray> =
@@ -156,7 +171,8 @@ class CloudSpeechEngineTest {
             val level = if (index % 6 == 5) 0.001f else 0.05f
             FloatArray(chunk) { level * sin(it.toFloat() * 0.3f) }
         }
-        transcribe(engine(http), talk + silence(1.0))
+        val finals = transcribe(engine(http), talk + silence(1.0)).filter { it.isFinal }
+        assertEquals(finals[0].utteranceID, finals[1].continuesAfterCut)
         val sent = http.transcriptionRequests.map { secondsSent(it) }
         assertTrue(sent.size >= 2)
         assertTrue(sent.all { it <= CloudSpeechEngine.MAX_UTTERANCE_SECONDS }, "$sent")

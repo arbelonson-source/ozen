@@ -76,6 +76,7 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
     private var speaker: String? = null
     private var startMs: Int? = null
     private var newTurn = false
+    private var previousCut: UUID? = null
     private var shown = ""
 
     /**
@@ -99,7 +100,9 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
             val tooLong = (!spaced || startsWithWhitespace(token.text)) &&
                 (startMs?.let { CloudTime.span(it, CloudTime.milliseconds(token.endMs), CloudTime.milliseconds(token.startMs)) >= MAX_LINE_MS } ?: false)
             if (hasWords && (otherVoice || tooLong)) {
+                val previous = id
                 close(out, at)
+                if (!otherVoice) previousCut = previous
             }
             if (startMs == null) {
                 startMs = CloudTime.milliseconds(token.startMs)
@@ -119,7 +122,7 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
         val live = trimmingSpaces(words + guesses.joinToString("") { it.text })
         if (live.isNotEmpty() && live != shown) {
             shown = live
-            out.add(TranscriptToken(utteranceID = id, text = live, isFinal = false, timestamp = at, startsNewSpeakerTurn = newTurn))
+            out.add(TranscriptToken(utteranceID = id, text = live, isFinal = false, timestamp = at, startsNewSpeakerTurn = newTurn, continuesAfterCut = previousCut))
         }
         return out
     }
@@ -162,13 +165,14 @@ internal class CloudStreamLines(private val spaced: Boolean = true) {
         val said = trimmingSpaces(words)
         val line = if (said.isEmpty()) shown else said
         if (line.isNotEmpty()) {
-            out.add(TranscriptToken(utteranceID = id, text = line, isFinal = true, timestamp = at, startsNewSpeakerTurn = newTurn))
+            out.add(TranscriptToken(utteranceID = id, text = line, isFinal = true, timestamp = at, startsNewSpeakerTurn = newTurn, continuesAfterCut = previousCut))
             lastSpeaker = speaker ?: lastSpeaker
         }
         startLine()
     }
 
     private fun startLine() {
+        previousCut = null
         id = UUID.randomUUID()
         words = ""
         speaker = null

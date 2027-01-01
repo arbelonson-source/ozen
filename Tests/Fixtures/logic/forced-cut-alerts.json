@@ -1,0 +1,14 @@
+[
+  ["boarding pass", "show your boarding", "pass at the gate", "cut", "1"],
+  ["Noa Green", "please call Noa", "Green now", "cut", "1"],
+  ["out of time", "we are out", "of time now", "revision", "1"],
+  ["boarding pass", "show your boarding", "pass at the gate", "pause", "0"],
+  ["boarding pass", "show your boarding", "pass at the gate", "speaker", "0"],
+  ["boarding pass", "boarding pass please", "thank you", "cut", "1"],
+  ["boarding pass", "show your boarding", "pass at the gate", "conversation", "0"],
+  ["boarding pass", "show your boarding", "pass at the gate", "language", "0"],
+  ["boarding pass", "show your boarding", "pass at the gate", "cluster", "0"],
+  ["boarding pass", "show your boarding", "pass and boarding pass", "cut", "2"],
+  ["boarding pass", "show your boarding", "pass at the gate", "preview", "1"],
+  ["boarding pass", "show your boarding", "new pass", "cut", "0"]
+]

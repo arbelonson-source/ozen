@@ -722,6 +722,7 @@ sealed class HomeServerMessage {
         val endSample: Int? = null,
         val startSample: Int? = null,
         val cutOff: Boolean = false,
+        val forcedCut: Boolean = false,
     ) : HomeServerMessage()
 
     companion object {
@@ -750,7 +751,7 @@ sealed class HomeServerMessage {
                     val validEnd = end?.takeIf { "start_s" !in root || (start != null && start < it) }
                     Text(
                         utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]),
-                        validEnd, start, isFinal && boolean(root["cut_off"]) == true,
+                        validEnd, start, isFinal && boolean(root["cut_off"]) == true, boolean(root["forced_cut"]) == true,
                     )
                 }
                 else -> null

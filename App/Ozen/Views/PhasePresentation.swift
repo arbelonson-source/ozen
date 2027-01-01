@@ -95,6 +95,7 @@ struct PhasePresentation {
         phase: PipelinePhase,
         engine: TranscriptionEngineKind?,
         interruptedBySystem: Bool,
+        microphoneReply: LiveCaptionViewModel.MicrophoneReply? = nil,
         scheduledRetry: ScheduledRetry? = nil,
         downloadSecondsRemaining: Double? = nil,
         pausedForSpeech: Bool = false,
@@ -114,6 +115,26 @@ struct PhasePresentation {
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
     ) {
+        if let microphoneReply, interruptedBySystem || microphoneReply == .stuck, phase.failure?.kind != .microphonePermissionDenied {
+            let (title, next): (String, String?) = switch microphoneReply {
+            case .trying: (tr("מפעילים את המיקרופון", "Starting the microphone"), nil)
+            case .busy: (tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
+                         tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again."))
+            case .stuck: (tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
+                          tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."))
+            }
+            // While the phone speaks or records, a tap on "Try again" for
+            // sounds does nothing; taking the microphone back does.
+            let sounds = soundsOnlyRequested && !soundsOnly && !pausedForSpeech && !pausedForRecording
+            self.init(
+                title: sounds ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app") : title,
+                detail: sounds ? [title, next].compactMap { $0 }.joined(separator: ". ") : next,
+                systemImage: "phone.fill",
+                tint: .orange,
+                action: sounds ? .retrySounds : interruptedBySystem ? .resume : .retry
+            )
+            return
+        }
         // A night chosen during a call can still have the old listening
         // phase. The choice survives a lost microphone, too. Only actual
         // capture earns the green listening state below.

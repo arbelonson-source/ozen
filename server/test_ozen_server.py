@@ -2045,6 +2045,9 @@ class LongLine(unittest.TestCase):
         self.assertGreaterEqual(len(finals), 3, gpu.passes)
         self.assertTrue(all(n <= 2.0 * S.RATE for n in finals), finals)
         self.assertEqual(sum(finals), session.offset)
+        lines = [json.loads(frame) for frame in session.ws.sent if json.loads(frame).get("final")]
+        self.assertTrue(lines[0].get("forced_cut"))
+        self.assertFalse(lines[-1].get("forced_cut"))
 
 
 class BuriedPause(unittest.TestCase):
@@ -2069,6 +2072,7 @@ class BuriedPause(unittest.TestCase):
         self.assertEqual(len(finals), 2, gpu.passes)
         self.assertTrue(2.1 <= finals[0] <= 3.1, finals)
         self.assertGreaterEqual(finals[1], 1.5, finals)
+        self.assertFalse(any(json.loads(frame).get("forced_cut") for frame in session.ws.sent))
 
 
 class RepeatGPU(SlowGPU):
@@ -2480,6 +2484,16 @@ class Listening(Exception):
 class Startup(unittest.TestCase):
     """What main() makes of its command line, up to where it would listen."""
 
+    def test_existing_short_code_still_starts_with_a_warning(self):
+        with self.assertLogs(S.log, "WARNING") as logged:
+            self.start()
+        self.assertTrue(any("16 characters" in entry for entry in logged.output))
+
+    def test_both_ports_leave_out_the_server_header(self):
+        self.start(listening=True)
+        for options in self.all_serve_options:
+            self.assertIsNone(options.get("server_header", "default"))
+
     tls_failure = None
 
     def start(self, *argv, listening=False):
@@ -2547,13 +2561,16 @@ class Startup(unittest.TestCase):
         port = re.search(r"static let defaultPort = (\d+)", swift_source("OzenKit", "HomeServer.swift")).group(1)
         self.assertEqual(self.served[0][1:3], ("0.0.0.0", int(port)))
         self.assertEqual((made[0][3], made[0][6]), (5, 0.05))
-        self.assertEqual(self.serve_options, {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20})
+        self.assertEqual(self.serve_options,
+                         {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "server_header": None,
+                          "ping_interval": 10, "ping_timeout": 20})
 
     def test_the_encrypted_home_port_serves_the_same_handler_next_to_the_plain_one(self):
         self.start(listening=True)
         self.assertEqual([call[1:3] for call in self.served], [("0.0.0.0", 8765), ("0.0.0.0", 8766)])
         self.assertEqual(self.all_serve_options[1],
-                         {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
+                         {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "server_header": None,
+                          "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
         with mock.patch.object(S, "handle") as handle:
             self.served[1][0]("phone")
         self.assertEqual(handle.call_args.args[0], "phone")
@@ -3054,6 +3071,18 @@ class LogFileRotation(unittest.TestCase):
 
 
 class LaunchScripts(unittest.TestCase):
+    def test_new_pairing_codes_need_sixteen_characters(self):
+        text = self.script("setup.sh")
+        start = text.index('code_file="$home_dir/pairing-code"')
+        snippet = text[start:text.index('chmod 600 "$code_file"', start)]
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(["bash", "-c", "set -euo pipefail\nshort() { echo abcd; }\n" + snippet],
+                                    env=dict(os.environ, home_dir=home, token_python="short"),
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("16", result.stderr)
+            self.assertFalse(os.path.exists(os.path.join(home, "pairing-code")))
+
     def script(self, name):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
             return f.read()
@@ -3239,6 +3268,17 @@ class Logging(unittest.TestCase):
 
 
 class Reports(unittest.TestCase):
+    def test_the_report_just_saved_survives_a_clock_change_backwards(self):
+        stamps = [f"20261004-0159{i:02d}" for i in range(50)] + ["20261004-010000"]
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(S, "REPORTS_DIR", folder), mock.patch.object(S.time, "strftime", side_effect=stamps):
+                earlier = [S.save_report(f"report {i}", "Ozen") for i in range(50)]
+                name = S.save_report("after the clock changed", "Ozen")
+            self.assertEqual(len(os.listdir(folder)), 50)
+            self.assertIn(name, os.listdir(folder))
+            self.assertIn("after the clock changed", Path(folder, name).read_text(encoding="utf-8"))
+            self.assertNotIn(earlier[0], os.listdir(folder))
+
     def test_a_report_the_phone_sent_is_readable_only_by_the_servers_owner(self):
         import os
         import tempfile
@@ -3687,6 +3727,47 @@ class OtherLanguages(unittest.TestCase):
 
 
 class SessionAfterHello(unittest.TestCase):
+    def test_session_labels_stay_on_one_line(self):
+        hello = {"type": "hello", "token": "example-code-123", "client": "Test\nPhone", "purpose": "Test\rRun"}
+        ws = PhoneSocket(hello, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO") as logged:
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertIn("Test Run, Test Phone", logged.output[0])
+        self.assertEqual(len(logged.output[0].splitlines()), 1)
+
+    def test_sound_waits_for_space_during_a_pass(self):
+        async def check():
+            started, release = asyncio.Event(), asyncio.Event()
+            class Held(NamesGPU):
+                async def transcribe(self, *args, **kwargs):
+                    started.set()
+                    await release.wait()
+                    return await super().transcribe(*args, **kwargs)
+
+            class Phone(PhoneSocket):
+                async def _messages(self):
+                    yield pcm(2, 0.3)
+                    await started.wait()
+                    for _ in range(10):
+                        yield pcm(60, 0)
+                    yield json.dumps({"type": "end"})
+
+            phone = Phone({"type": "hello", "token": "example-code-123"}, [])
+            sizes = []
+            add = S.Session.add_chunk
+            def record(session, chunk):
+                add(session, chunk)
+                sizes.append(len(session.buf))
+                if sizes[-1] >= 120 * S.RATE:
+                    asyncio.get_running_loop().call_soon(release.set)
+
+            with mock.patch.object(S.Session, "add_chunk", record):
+                await S.handle(phone, Held(), "example-code-123", 1.0)
+            self.assertEqual(max(sizes), 120 * S.RATE)
+            self.assertTrue(release.is_set())
+            self.assertEqual(json.loads(phone.sent[0])["type"], "ready")
+        asyncio.run(asyncio.wait_for(check(), 20))
+
     def test_new_names_reach_the_next_pass_a_report_is_kept_junk_is_skipped_and_end_finishes_the_line(self):
         import os
         import tempfile
@@ -4674,6 +4755,7 @@ class GuessingTheCode(unittest.TestCase):
             asyncio.run(run())
         self.assertIn("unsupported_language", right.sent[0])
         self.assertEqual(wrong.sent, [])
+        self.assertEqual(wrong.close_timeout, S.REFUSED_GOODBYE_WAIT)
 
 
 class SessionLimit(unittest.TestCase):

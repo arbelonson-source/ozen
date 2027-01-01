@@ -6,7 +6,8 @@ import java.util.UUID
  * reach the public transcript, the announcer, saved history and keyword alerts. */
 internal class CaptionPipelineVisibility {
     private val gate = HiddenVoiceGate()
-    private val voices = HiddenVoiceSpans()
+    // A timed reply can still be on its way after a long pause.
+    private val voices = HiddenVoiceSpans(retainPending = true)
     private val replay = HiddenVoiceSpans()
     private var origin = 0L
     private var lastSpeech = 0L
@@ -109,7 +110,9 @@ internal class CaptionPipelineVisibility {
                 AudioSpan(maxOf(unclaimedFrom, lastSpeech - FRESH_SAMPLES), lastSpeech)
             else -> null
         }
-        if (own != null) voices.consume(own) { voice, other -> gate.heard(line.id, voice, other, own.start) }
+        if (own != null) voices.consume(own, timed = item.span != null) { voice, other ->
+            gate.heard(line.id, voice, other, own.start)
+        }
         if (line.isCommitted) unclaimedFrom = maxOf(unclaimedFrom, item.until)
     }
 

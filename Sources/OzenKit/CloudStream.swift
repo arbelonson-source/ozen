@@ -71,6 +71,7 @@ struct CloudStreamLines {
     private var speaker: String?
     private var startMs: Int?
     private var newTurn = false
+    private var previousCut: UUID?
     private var shown = ""
     /// Whose line came before, so a line in another voice is marked as a
     /// new turn and the voice heard just before is not counted as its own.
@@ -94,7 +95,9 @@ struct CloudStreamLines {
             let tooLong = (!spaced || token.text.first?.isWhitespace == true)
                 && (startMs.map { CloudTime.span(from: $0, to: CloudTime.milliseconds(token.endMs), wordStart: CloudTime.milliseconds(token.startMs)) >= Self.maxLineMs } ?? false)
             if hasWords && (otherVoice || tooLong) {
+                let previous = id
                 close(into: &out, at: timestamp)
+                if !otherVoice { previousCut = previous }
             }
             if startMs == nil {
                 startMs = CloudTime.milliseconds(token.startMs)
@@ -113,7 +116,7 @@ struct CloudStreamLines {
         let live = (words + guesses.map(\.text).joined()).trimmingCharacters(in: .whitespaces)
         if !live.isEmpty && live != shown {
             shown = live
-            out.append(TranscriptToken(utteranceID: id, text: live, isFinal: false, timestamp: timestamp, startsNewSpeakerTurn: newTurn))
+            out.append(TranscriptToken(utteranceID: id, text: live, isFinal: false, timestamp: timestamp, startsNewSpeakerTurn: newTurn, continuesAfterCut: previousCut))
         }
         return out
     }
@@ -152,13 +155,14 @@ struct CloudStreamLines {
         let said = words.trimmingCharacters(in: .whitespaces)
         let line = said.isEmpty ? shown : said
         if !line.isEmpty {
-            out.append(TranscriptToken(utteranceID: id, text: line, isFinal: true, timestamp: timestamp, startsNewSpeakerTurn: newTurn))
+            out.append(TranscriptToken(utteranceID: id, text: line, isFinal: true, timestamp: timestamp, startsNewSpeakerTurn: newTurn, continuesAfterCut: previousCut))
             lastSpeaker = speaker ?? lastSpeaker
         }
         startLine()
     }
 
     private mutating func startLine() {
+        previousCut = nil
         id = UUID()
         words = ""
         speaker = nil

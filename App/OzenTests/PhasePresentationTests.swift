@@ -12,6 +12,71 @@ struct PhasePresentationTests {
         .failed(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why))
     }
 
+    @Test("A busy microphone gives an action in every language")
+    func translatedCallAdvice() {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let busy = PhasePresentation(phase: .listening, engine: nil, interruptedBySystem: true, microphoneReply: .busy)
+                #expect(busy.action == .resume)
+                #expect(busy.detail?.isEmpty == false)
+                #expect((busy.title == "Another app still has the microphone") == (language == .english))
+                #expect((busy.detail == "End the call or close that app, then tap again.") == (language == .english))
+            }
+        }
+    }
+
+    @Test("A microphone that answers nothing asks to open Ozen again", arguments: [true, false])
+    func stuckMicrophone(interrupted: Bool) {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let stuck = PhasePresentation(phase: .listening, engine: nil, interruptedBySystem: interrupted, microphoneReply: .stuck)
+                #expect(stuck.action == (interrupted ? .resume : .retry))
+                #expect(stuck.detail?.contains("Ozen") == true)
+                #expect((stuck.title == "The microphone isn’t responding") == (language == .english))
+            }
+        }
+    }
+
+    @Test("After a tap the next tap always does something, also while the phone speaks or records", arguments: [true, false])
+    func replyKeepsAWorkingTap(speaking: Bool) {
+        for reply in [LiveCaptionViewModel.MicrophoneReply.trying, .busy, .stuck] {
+            let held = PhasePresentation(
+                phase: .paused, engine: nil, interruptedBySystem: true, microphoneReply: reply,
+                pausedForSpeech: speaking, soundsOnlyRequested: true, pausedForRecording: !speaking
+            )
+            #expect(held.action == .resume)
+        }
+    }
+
+    @Test("A missing microphone permission is still named after a tap")
+    func replyKeepsThePermissionAdvice() {
+        let denied = PipelinePhase.failed(PipelineFailure(kind: .microphonePermissionDenied, detail: ""))
+        let plain = PhasePresentation(phase: denied, engine: nil, interruptedBySystem: true)
+        let tapped = PhasePresentation(phase: denied, engine: nil, interruptedBySystem: true, microphoneReply: .busy)
+        #expect(tapped.title == plain.title)
+        #expect(tapped.action == plain.action)
+    }
+
+    @Test("Every interrupted screen offers a way back")
+    func sharedCallCases() throws {
+        struct Row: Decodable {
+            let phase: String
+            let speech: Bool
+            let sounds: Bool
+            let callStatus: Bool
+        }
+        struct Table: Decodable { let cases: [Row] }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let rows = try JSONDecoder().decode(Table.self, from: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/logic/call-retry.json")))
+        let phases: [String: PipelinePhase] = ["idle": .idle, "paused": .paused, "starting": .startingAudio, "listening": .listening]
+        for row in rows.cases {
+            let phase = try #require(phases[row.phase])
+            let status = PhasePresentation(phase: phase, engine: nil, interruptedBySystem: true, pausedForSpeech: row.speech, soundsOnlyRequested: row.sounds)
+            #expect((status.systemImage == "phone.fill") == row.callStatus)
+            #expect(status.action != .none)
+        }
+    }
+
     @Test("a call only promises captions back when it interrupted them, not ones she paused or stopped")
     func callWordingOnlyForInterruptedCaptions() {
         let call = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: true)

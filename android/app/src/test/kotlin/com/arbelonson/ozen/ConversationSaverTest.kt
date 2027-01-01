@@ -99,6 +99,22 @@ class ConversationSaverTest {
         saver.listeningChanged()
     }
 
+    @Test
+    fun `an answer received while paused joins the same saved conversation without moving its end`() {
+        settings.saveHistory = true
+        start()
+        say("Is it Monday?")
+        stop()
+        val paused = saved().single()
+        clock += 2
+        say("No, Tuesday.")
+        saver.saveAfterPause()
+        val finished = saved().single()
+        assertEquals(paused.id, finished.id)
+        assertEquals(paused.endedAt, finished.endedAt)
+        assertEquals(lines.map { it.text }, store.load(paused.id)?.segments?.map { it.text })
+    }
+
     private fun saved() = writer.waitUntilIdle().let { store.listSummaries() }
 
     /** The caption screen's own step, as `CaptionPipeline.correctWord` makes it: whether the line on screen changed. */
@@ -1785,6 +1801,63 @@ class ConversationSaverTest {
             deleteWhileTheScreenReads(threads, history) { history.delete(morning) }
             assertNull(threads.onMain { history.conversationOfLine(0) })
             assertTrue(saved().isEmpty())
+        }
+    }
+
+    @Test
+    fun `a refused star on a current line warns the caption screen right away`() = refusedStar(closed = false)
+
+    @Test
+    fun `a refused star on a closed line warns the caption screen right away`() = refusedStar(closed = true)
+
+    private fun refusedStar(closed: Boolean) {
+        Threads().use { threads ->
+            val notices = mutableListOf<Boolean>()
+            val screen = savingOn(threads, saveDone = { notices += writer.lastFailure != null })
+            listening = true
+            screen.listeningChanged()
+            say("Morning", at = clock - 30 * 60)
+            if (closed) {
+                assertTrue(screen.checkForConversationBreak())
+                writer.waitUntilIdle()
+                threads.onMain { scope.runCurrent() }
+                notices.clear()
+                say("Evening")
+            }
+            assertTrue(folder.setWritable(false))
+            try {
+                assertTrue(threads.answersAtOnce { screen.toggleLiveStar(lines.first().id) })
+                writer.waitUntilIdle()
+                threads.onMain { scope.runCurrent() }
+                assertNotNull(writer.lastFailure)
+                assertEquals(listOf(true), notices)
+            } finally {
+                folder.setWritable(true)
+            }
+        }
+    }
+
+    @Test
+    fun `opening the running conversation lets captions continue and History reads the chosen line`() {
+        val disk = SerialQueue("slow disk")
+        val slow = TranscriptHistoryWriter(store, disk)
+        Threads().use { threads ->
+            val screen = savingOn(threads, slow)
+            listening = true
+            screen.listeningChanged()
+            say("First line")
+            screen.save(ended = false)
+            say("Chosen line")
+            val chosen = lines.last().id
+            val conversation = assertNotNull(screen.savedConversation(1))
+            disk.suspend()
+            try {
+                threads.answersAtOnce { screen.saveBeforeReading() }
+                threads.answersAtOnce { say("Next line") }
+            } finally {
+                disk.resume()
+            }
+            assertEquals(chosen, assertNotNull(screen.load(conversation)).segments.last().id)
         }
     }
 

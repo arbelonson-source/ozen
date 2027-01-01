@@ -28,9 +28,9 @@ Keep the computer awake and reachable while you want captions. For live
 use, you need Windows 10/11 or Linux, the NVIDIA driver and a GTX 16-series,
 RTX 20-series or newer card with at least 6 GB of graphics memory.
 
-Allow 7 GB of free disk space for ivrit.ai Whisper Turbo. With 8 GB or
+Allow 9 GB on Windows or 7 GB on Linux for ivrit.ai Whisper Turbo. With 8 GB or
 more of graphics memory, Windows setup also installs large-v3 for finished
-Hebrew lines and **requires 12 GB free** on first install. On Linux the
+Hebrew lines and **requires 17 GB free** on first install. On Linux the
 second model is optional. Allow another 1.6 GB for the general model if
 you use other spoken languages. See
 [Home computer requirements](home-computer-requirements.md).

@@ -36,6 +36,7 @@ class StoppedCaptionsNoticeSharedCasesTest {
         "otherAppSoundsOnly" -> StoppedCaptionsNotice.Cause.SoundAlertsPausedByAnotherApp
         "callEndedSoundsOnly" -> StoppedCaptionsNotice.Cause.SoundAlertsStoppedAfterCall
         "soundAlertsNotWorking" -> StoppedCaptionsNotice.Cause.SoundAlertsNotWorking
+        "silent" -> StoppedCaptionsNotice.Cause.SoundAlertsMicrophoneSilent
         "soundAlertsStopped" -> StoppedCaptionsNotice.Cause.SoundAlertsStopped
         else -> StoppedCaptionsNotice.Cause.Failed(failure(name))
     }

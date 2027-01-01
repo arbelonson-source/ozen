@@ -91,7 +91,12 @@ class HiddenVoiceHomeDelayTest {
         delayedFinals(readerFirst = true, resumeSaving = true)
     }
 
-    private suspend fun TestScope.delayedFinals(readerFirst: Boolean, resumeSaving: Boolean = false) {
+    @Test
+    fun aTimedReaderFinalStillHasItsVoiceAfterLongSilence() = runTest {
+        delayedFinals(readerFirst = true, extraQuiet = 310)
+    }
+
+    private suspend fun TestScope.delayedFinals(readerFirst: Boolean, resumeSaving: Boolean = false, extraQuiet: Int = 0) {
         lateinit var socket: ScriptedSocket
         val computer = object : HomeServerConnecting {
             override suspend fun open(url: URI): HomeServerSocket = ScriptedSocket(SCRIPTED_READY).also { socket = it }
@@ -119,22 +124,22 @@ class HiddenVoiceHomeDelayTest {
         pipeline.start(settings)
         try {
             val first = if (readerFirst) 0.5f else -0.5f
-            repeat(80) { tick ->
+            repeat(80 + extraQuiet) { tick ->
                 if (resumeSaving && tick == 33) pipeline.historySavingResumed()
                 val level = when (tick) {
                     in 0..29 -> first
-                    in 40..74 -> -first
-                    else -> 0f
+                    in (40 + extraQuiet)..(74 + extraQuiet) -> -first
+                    else -> if (extraQuiet > 0) 0.0001f else 0f
                 }
                 audio.push(FloatArray(1_600) { level })
                 delay(100)
             }
-            assertEquals(128_000 * 2, socket.sentBytes)
-            assertEquals(80, pipeline.stats.audioChunksReceived)
+            assertEquals((80 + extraQuiet) * 1_600 * 2, socket.sentBytes)
+            assertEquals(80 + extraQuiet, pipeline.stats.audioChunksReceived)
             val guest = "The train leaves tomorrow morning"
             val hidden = "Avi has the tickets for tonight"
             val lines = if (readerFirst) listOf(hidden, guest) else listOf(guest, hidden)
-            for ((index, end) in listOf(3.3, 7.8).withIndex()) {
+            for ((index, end) in listOf(3.3, 7.8 + extraQuiet / 10.0).withIndex()) {
                 socket.deliver("""{"type":"text","utterance":$index,"text":"${lines[index]}","final":true,"end_s":$end}""")
                 assertTrue(eventually { pipeline.stats.tokensReceived == index + 1 })
             }

@@ -72,7 +72,7 @@ struct HiddenVoiceLifecycleTests {
         let (pipeline, audio, _) = makePipeline()
         defer { pipeline.stop() }
         var configuration = settings
-        configuration.keywordAlerts = [KeywordAlert(phrase: "Dana")]
+        configuration.keywordAlerts = [KeywordAlert(phrase: "Dana"), KeywordAlert(phrase: "tomorrow Lunch")]
         await pipeline.start(settings: configuration)
         var snapshots: [[String]] = []
         pipeline.onCaptionsChanged = { [weak pipeline] in
@@ -99,7 +99,8 @@ struct HiddenVoiceLifecycleTests {
 
         let guest = UUID()
         let reply = "Lunch is ready"
-        pipeline.handle(token: token(guest, reply))
+        pipeline.handle(token: TranscriptToken(utteranceID: guest, text: reply, isFinal: false,
+                                               timestamp: 1000, continuesAfterCut: id))
         #expect(pipeline.segments.map(\.text) == [reply])
         audio.push(Array(repeating: -0.5, count: 24_000))
         try #require(await eventually { pipeline.speakerClusters.contains { $0.centroid == [0, 1, 0] } })

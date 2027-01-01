@@ -3,6 +3,33 @@ import Testing
 @testable import OzenKit
 
 struct CloudKeyCheckTests {
+    private func cases(_ group: String) throws -> [[String: Any]] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/cloud-checks.json")
+        let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: [[String: Any]]]
+        return try #require(rows[group])
+    }
+
+    @Test func listingPermission() async throws {
+        let results: [String: CloudKeyCheck] = ["rejected": .rejected, "unreachable": .unreachable]
+        for row in try cases("listing") {
+            for provider in [CloudProvider.openAI, .groq] {
+                let actual = await check(provider, .status(row["status"] as! Int, "{}"))
+                let expected = try #require(results[row["expect"] as! String])
+                #expect(actual == expected, "\(provider)")
+            }
+        }
+    }
+
+    @Test func sameCloseCodeDifferentReasons() throws {
+        let results: [String: CloudSpeechError] = ["credit": .outOfCredit, "key": .keyRejected, "busy": .rateLimited]
+        for row in try cases("close1008") {
+            let reason = row["reason"] as! String
+            let expected = try #require(results[row["expect"] as! String])
+            #expect(AssemblyAISpeech.failure(closedWith: 1008, reason: reason) == expected)
+        }
+    }
+
     private func check(_ provider: CloudProvider, _ answer: FakeCloudHTTP.Answer) async -> CloudKeyCheck {
         await CloudKeyCheck.result(for: provider, key: "example-code-123", http: FakeCloudHTTP(keyChecks: [answer]))
     }

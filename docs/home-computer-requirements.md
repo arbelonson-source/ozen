@@ -11,12 +11,12 @@ Intel and Apple graphics are unsupported.
 
 | Hebrew captions | Graphics memory | Free disk space | Live words | Finished lines |
 |---|---|---|---|---|
-| Minimum | 6 GB | 7 GB | ivrit.ai Turbo | ivrit.ai Turbo |
-| Recommended | 8 GB or more | 12 GB | ivrit.ai Turbo | ivrit.ai large-v3 |
+| Minimum | 6 GB | 9 GB Windows / 7 GB Linux | ivrit.ai Turbo | ivrit.ai Turbo |
+| Recommended | 8 GB or more | 17 GB Windows / 12 GB Linux | ivrit.ai Turbo | ivrit.ai large-v3 |
 
 The [Windows installer](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd)
 automatically installs both models on cards with at least 8 GB of graphics
-memory. **That setup requires 12 GB free** on first install.
+memory. **That setup requires 17 GB free** on first install, including room for later model copies.
 
 On [Linux](../server/README.md#running-it-on-linux), add the second model
 manually. To try Ozen without a supported card, use `bash setup.sh --cpu`.

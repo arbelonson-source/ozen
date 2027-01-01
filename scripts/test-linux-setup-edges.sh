@@ -38,14 +38,17 @@ real_python_stubs() {
     cat > "$dir/python3" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    -c) exit 0 ;;
-    -m) mkdir -p "$3/bin"; printf '#!/usr/bin/env bash\nexit 0\n' > "$3/bin/pip"; cp "$(dirname "$0")/venv-python" "$3/bin/python"; chmod +x "$3/bin/pip" "$3/bin/python" ;;
+    -c) [[ "$2" == *ensurepip* ]] || exec /usr/bin/python3 -c "import sys; sys.base_prefix='$STUB_PREFIX'; $2" ;;
+    -m) mkdir -p "$3/bin"; printf '#!/usr/bin/env bash\ntouch "$HOME/pip-ran"\n' > "$3/bin/pip"; cp "$(dirname "$0")/venv-python" "$3/bin/python"; chmod +x "$3/bin/pip" "$3/bin/python" ;;
 esac
 STUB
     cat > "$dir/venv-python" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    -c) case "$2" in *secrets*) echo stub-code-1234 ;; esac ;;
+    -c) case "$2" in
+        *secrets*) echo stub-code-123456 ;;
+        *) exec /usr/bin/python3 -c "import sys; sys._base_executable='$STUB_BASE'; $2" ;;
+    esac ;;
     */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
 esac
 exit 0
@@ -56,7 +59,7 @@ STUB
 run_setup() {
     local d="$1"; shift
     ( cd "${SETUP_CWD:-.}" && env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="${HOME_ARG:-$d/ozen}" XDG_CONFIG_HOME="$d/cfg" HF_HOME="$d/hf" \
-        STUB_ANSWERS="$d/answers" OZEN_SETUP_DRY_RUN="${DRY:-0}" bash "$root/server/setup.sh" "$@" < /dev/null > "$out_file" 2>&1 )
+        STUB_PREFIX="${PREFIX_ARG:-/usr}" STUB_BASE="${BASE_ARG:-/usr/bin/python3}" STUB_ANSWERS="$d/answers" OZEN_SETUP_DRY_RUN="${DRY:-0}" bash "$root/server/setup.sh" "$@" < /dev/null > "$out_file" 2>&1 )
 }
 
 d="$work/refused"
@@ -75,6 +78,35 @@ echo log > "$d/ozen/setup.log"
 DRY=1 run_setup "$d" --uninstall --yes; st=$?
 check log-and-stranger-file-refused test "$st" = 1
 check log-and-stranger-file-kept test -f "$d/ozen/notes.txt"
+
+for location in prefix executable persistent; do
+    d="$work/python-$location"
+    mkdir -p "$d/home" "$d/cfg/systemd/user"
+    stubs "$d/bin" 11264 active
+    real_python_stubs "$d/bin"
+    ln -s /bin/true "$d/bin/loginctl"
+    unit="$d/cfg/systemd/user/ozen-server.service"
+    echo original > "$unit"
+    touch "$d/answers"
+    out_file="$d.out"
+    case "$location" in
+        prefix) PREFIX_ARG=/tmp/python run_setup "$d" --service; st=$? ;;
+        executable) BASE_ARG=/var/tmp/python/bin/python3 run_setup "$d" --service; st=$? ;;
+        persistent) run_setup "$d" --service; st=$? ;;
+    esac
+    if [[ "$location" == persistent ]]; then
+        check persistent-python-accepted test "$st" = 0
+        check persistent-python-installed test -f "$d/ozen/.setup-complete"
+    else
+        check "$location-refused" test "$st" = 1
+        check "$location-explained" out_has "temporary folder"
+        check "$location-before-downloads" test ! -e "$d/home/pip-ran"
+        check "$location-service-untouched" grep -qx original "$unit"
+        if [[ "$location" == prefix ]]; then
+            check prefix-before-venv test ! -e "$d/ozen/venv"
+        fi
+    fi
+done
 
 d="$work/service-update"
 mkdir -p "$d/home" "$d/cfg/systemd/user"

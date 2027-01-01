@@ -316,6 +316,7 @@ public actor HomeServerEngine: TranscriptionEngine {
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async {
         var ids: [Int: UUID] = [:]
+        var previousCut: (number: Int, id: UUID)?
         var shown: [Int: (words: String, span: AudioSpan?)] = [:]
         var bounds = SpeechBounds()
         var skipped = false
@@ -396,7 +397,7 @@ public actor HomeServerEngine: TranscriptionEngine {
                 if !skipped { showGap() }
                 continue
             }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start, let cutOff) = message,
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start, let cutOff, let forcedCut) = message,
                   !finished.contains(number)
             else { continue }
             let cut = cutOff || (skipped && isFinal && shown[number] != nil)
@@ -427,6 +428,8 @@ public actor HomeServerEngine: TranscriptionEngine {
             } else {
                 shown[number] = (words, span)
             }
+            let previous = previousCut.flatMap { $0.number < Int.max && $0.number + 1 == number ? $0.id : nil }
+            if isFinal { previousCut = forcedCut && !words.isEmpty ? (number, id) : nil }
             guard !words.isEmpty else {
                 if skipped { showGap() }
                 continue
@@ -439,7 +442,8 @@ public actor HomeServerEngine: TranscriptionEngine {
                 confidence: confidence,
                 speechStartSample: span?.start,
                 speechEndSample: span?.end,
-                isCutOff: cut
+                isCutOff: cut,
+                continuesAfterCut: previous
             ))
             if skipped { showGap() }
         }

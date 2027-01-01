@@ -211,6 +211,8 @@ class OnDeviceWhisperEngineTest {
         assertEquals(2, finals.size)
         assertTrue(finals[0].samples in dip * CHUNK..(dip + 1) * CHUNK, "cut at ${finals[0].samples}, the quiet chunk is ${dip * CHUNK}..${(dip + 1) * CHUNK}")
         assertEquals(30 * RATE - finals[0].samples, finals[1].samples)
+        val lines = tokens.filter { it.isFinal }
+        assertEquals(lines[0].utteranceID, lines[1].continuesAfterCut)
         assertEquals(2, tokens.count { it.isFinal })
         assertTrue(tokens.filter { it.isFinal }.map { it.utteranceID }.toSet().size == 2)
     }

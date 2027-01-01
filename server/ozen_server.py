@@ -43,7 +43,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       unreachable. "report_not_saved" answers a report the computer had no
       room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
-     "confidence": 0.93, "start_s": 9.5, "end_s": 12.4,
+     "confidence": 0.93, "start_s": 9.5, "end_s": 12.4, "forced_cut": false,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
@@ -857,6 +857,7 @@ class Session:
         self.utterance = 0
         self.previous_text = ""
         self.changed = asyncio.Event()
+        self.space = asyncio.Event()
         self.lines = 0
         self.empty_finals = 0
         self.left_to_phone = 0
@@ -887,6 +888,21 @@ class Session:
     def add_audio(self, pcm16: bytes):
         self.add_chunk(self.clean(pcm16))
 
+    async def receive_audio(self, message, worker):
+        chunk = self.clean(message) if self.enhancer is None else await asyncio.to_thread(self.clean, message)
+        limit = int(self.max_backlog * RATE)
+        while len(chunk):
+            room = limit - len(self.buf)
+            if room <= 0:
+                self.space.clear()
+                if worker.done():
+                    await worker
+                    return
+                await self.space.wait()
+                continue
+            self.add_chunk(chunk[:room])
+            chunk = chunk[room:]
+
     def add_chunk(self, chunk):
         # The phone sends whatever it has (Android 100 ms frames); the
         # detector reads DETECTOR_BLOCK samples at a time, carrying what
@@ -907,12 +923,12 @@ class Session:
         self.changed.set()
 
     def skip_backlog(self):
-        """Drops the oldest unprocessed audio when more than max_backlog
+        """Drops the oldest unprocessed audio when max_backlog
         seconds wait, keeping the newest backlog_target seconds. Only
         between passes: a pass in progress holds indices into buf. Returns
         the samples dropped."""
         drop = len(self.buf) - int(self.backlog_target * RATE)
-        if len(self.buf) <= int(self.max_backlog * RATE) or drop <= 0:
+        if len(self.buf) < int(self.max_backlog * RATE) or drop <= 0:
             return 0
         self.buf = self.buf[drop:].copy()
         self.offset += drop
@@ -1030,6 +1046,7 @@ class Session:
             # and the wait still wakes it.
             self.changed.clear()
             skipped = self.skip_backlog()
+            self.space.set()
             if skipped:
                 await self.end_skipped_line(skipped)
             await self.tell_if_behind()
@@ -1117,6 +1134,7 @@ class Session:
                 frame = {
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
+                    "forced_cut": final and cut_for_length and len(window) < line_end,
                     "start_s": self.offset / R, "end_s": round((self.offset + len(window)) / R, 3)}
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
@@ -1296,8 +1314,9 @@ def save_report(text, client):
     # The new report is saved by now: an old one that can't be removed (held
     # open on Windows, say) is no reason to tell the phone it wasn't.
     with contextlib.suppress(OSError):
-        reports = sorted((n for n in os.listdir(REPORTS_DIR) if n.endswith(".txt")), key=report_order)
-        for old in reports[:-50]:
+        # After a clock change the new report can sort before every older one.
+        previous = (n for n in os.listdir(REPORTS_DIR) if n != name and n.endswith(".txt"))
+        for old in sorted(previous, key=report_order)[:-49]:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(REPORTS_DIR, old))
     return name
@@ -1465,6 +1484,10 @@ async def wait_for_wrong_code_turn():
     await asyncio.sleep(slot - now)
 
 
+def session_label(value, limit):
+    return "".join(c if c.isprintable() else " " for c in str(value)[:limit])
+
+
 async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None):
     global open_sessions
     peer = ws.remote_address
@@ -1478,6 +1501,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     guess = str(hello.get("token", "")).encode(errors="surrogatepass")
     if hello.get("type") != "hello" or not hmac.compare_digest(guess, token.encode()):
         if wrong_code_queue_full():
+            ws.close_timeout = REFUSED_GOODBYE_WAIT
             return
         await wait_for_wrong_code_turn()
         log.warning("wrong pairing code from %s", peer)
@@ -1507,7 +1531,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     worker = None
     waiting = None
     session = None
-    purpose = str(hello.get("purpose", "captions"))[:20]
+    purpose = session_label(hello.get("purpose", "captions"), 20)
     open_sessions += 1
     try:
         # A check or a report sends no sound: loading for one would take
@@ -1520,7 +1544,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
                           clean_vocabulary(vocabulary),
                           live_interval, make_enhancer() if make_enhancer and purpose == "captions" else None, beam)
         await ws.send(ready_frame(transcriber.name))
-        client = str(hello.get("client", ""))[:80]
+        client = session_label(hello.get("client", ""), 80)
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())
         if on_demand and purpose == "captions":
@@ -1532,6 +1556,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         # open socket that never sends text again would keep the phone waiting
         # instead of switching to its own model.
         def worker_done(task):
+            session.space.set()
             if not task.cancelled() and worker_failed(task.exception()):
                 log.error("session from %s failed: %r", peer, task.exception())
                 loading = getattr(task.exception(), "models_unavailable", False)
@@ -1541,10 +1566,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         worker.add_done_callback(worker_done)
         async for message in ws:
             if isinstance(message, bytes):
-                if session.enhancer is None:
-                    session.add_audio(message)
-                else:
-                    session.add_chunk(await asyncio.to_thread(session.clean, message))
+                await session.receive_audio(message, worker)
                 continue
             try:
                 msg = json.loads(message)
@@ -1642,6 +1664,9 @@ async def main():
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")
     setup_logging(args.log_file) if args.log_file else setup_logging()
+    if len(token) < 16:
+        log.warning("This pairing code has fewer than 16 characters. To replace it, remove the pairing-code file, "
+                    "run setup again and pair each phone again.")
     watch_problems(args.cert_dir)
     raise_open_file_limit()
     general = OnDemandTranscriber(lambda: load_general(args), args.general_model, args.beam,
@@ -1737,7 +1762,8 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
     async with contextlib.AsyncExitStack() as servers:
         try:
             await servers.enter_async_context(
-                websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20))
+                websockets.serve(connection, args.host, args.port, max_size=2**22,
+                                 compression=None, max_queue=1, server_header=None, ping_interval=10, ping_timeout=20))
         except OSError as error:
             if port_is_taken(error):
                 raise port_taken_exit(args.port, args.cert_dir) from None
@@ -1776,8 +1802,8 @@ async def listen_encrypted(args, connection, servers):
     try:
         context = tls_context(args.cert_dir)
         await servers.enter_async_context(
-            websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22, ping_interval=10,
-                             ping_timeout=20))
+            websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22,
+                             compression=None, max_queue=1, server_header=None, ping_interval=10, ping_timeout=20))
     except Exception as error:
         # Whatever stops the encrypted port (a missing library, a port taken,
         # certificate files that can't be read) must not stop the plain one.
