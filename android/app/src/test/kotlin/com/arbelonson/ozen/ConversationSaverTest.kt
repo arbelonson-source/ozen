@@ -1773,6 +1773,63 @@ class ConversationSaverTest {
         }
     }
 
+    @Test
+    fun `a refused star on a current line warns the caption screen right away`() = refusedStar(closed = false)
+
+    @Test
+    fun `a refused star on a closed line warns the caption screen right away`() = refusedStar(closed = true)
+
+    private fun refusedStar(closed: Boolean) {
+        Threads().use { threads ->
+            val notices = mutableListOf<Boolean>()
+            val screen = savingOn(threads, saveDone = { notices += writer.lastFailure != null })
+            listening = true
+            screen.listeningChanged()
+            say("Morning", at = clock - 30 * 60)
+            if (closed) {
+                assertTrue(screen.checkForConversationBreak())
+                writer.waitUntilIdle()
+                threads.onMain { scope.runCurrent() }
+                notices.clear()
+                say("Evening")
+            }
+            assertTrue(folder.setWritable(false))
+            try {
+                assertTrue(threads.answersAtOnce { screen.toggleLiveStar(lines.first().id) })
+                writer.waitUntilIdle()
+                threads.onMain { scope.runCurrent() }
+                assertNotNull(writer.lastFailure)
+                assertEquals(listOf(true), notices)
+            } finally {
+                folder.setWritable(true)
+            }
+        }
+    }
+
+    @Test
+    fun `opening the running conversation lets captions continue and History reads the chosen line`() {
+        val disk = SerialQueue("slow disk")
+        val slow = TranscriptHistoryWriter(store, disk)
+        Threads().use { threads ->
+            val screen = savingOn(threads, slow)
+            listening = true
+            screen.listeningChanged()
+            say("First line")
+            screen.save(ended = false)
+            say("Chosen line")
+            val chosen = lines.last().id
+            val conversation = assertNotNull(screen.savedConversation(1))
+            disk.suspend()
+            try {
+                threads.answersAtOnce { screen.saveBeforeReading() }
+                threads.answersAtOnce { say("Next line") }
+            } finally {
+                disk.resume()
+            }
+            assertEquals(chosen, assertNotNull(screen.load(conversation)).segments.last().id)
+        }
+    }
+
     /** Asked of the main thread, which must answer within a few seconds: it is not to wait for the disk. */
     private fun <T> Threads.answersAtOnce(work: () -> T): T {
         val asked = FutureTask { onMain(work) }

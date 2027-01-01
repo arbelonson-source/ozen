@@ -196,6 +196,9 @@ class ConversationSaver(
         return made.get()
     }
 
+    /** History reads on the same queue, so it sees the chosen line without the caption screen waiting. */
+    fun saveBeforeReading() = saveInBackground()
+
     /** [save] handed to the writer now, its record made there in turn with the other saves; the function returned waits for it. */
     private fun writeInTurn(ended: Boolean, endedAt: Double?, made: (TranscriptSessionRecord) -> Unit = {}): Pair<Recording, () -> Boolean>? {
         val recording = recording(ended, endedAt, speakerNames()) ?: return null
@@ -747,9 +750,10 @@ class ConversationSaver(
         mark(segmentID, starring)
         if (segmentID in privateLineIDs) return starring
         if (currentLines.any { it.id == segmentID }) {
-            writeInTurn(ended = false, endedAt = null)
+            writeInTurn(ended = false, endedAt = null)?.let { whenWritten(it.second) }
         } else if (closed.isNotEmpty()) {
             writer.toggleStarInBackground(closed.keys.reversed(), segmentID, starring)
+            whenWritten()
         }
         return starring
     }
