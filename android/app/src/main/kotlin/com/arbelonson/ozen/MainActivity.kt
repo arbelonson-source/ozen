@@ -1661,7 +1661,13 @@ private fun CaptionScreen(
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
                         Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
-                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                            StatusLine(state.status, look, live = state.captionsRunning) {
+                                when (state.status.action) {
+                                    PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->
+                                        if (state.needsCaptionSource) onMicrophone() else onStatusTap()
+                                    else -> onStatusTap()
+                                }
+                            }
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = OzenSpacing.Page),
                                 color = MaterialTheme.colorScheme.outlineVariant,

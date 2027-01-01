@@ -130,7 +130,17 @@ class ServiceRestartDeviceTest {
     @Test fun parkedAlertsKeepTheirServiceUntilTheOtherRecorderLeaves() =
         waitingAlerts(stopDuringCall = false, park = true)
 
-    private fun waitingAlerts(stopDuringCall: Boolean, park: Boolean = false) {
+    @Test fun parkedRoomAlertsDoNotAuthorizeCaptionsAfterSharing() {
+        val source = context.getSharedPreferences("ozen-caption-source", 0)
+        source.edit().putBoolean("playback", true).commit()
+        try {
+            waitingAlerts(stopDuringCall = false, park = true, afterSharing = true)
+        } finally {
+            source.edit().remove("playback").remove("microphone-notice").commit()
+        }
+    }
+
+    private fun waitingAlerts(stopDuringCall: Boolean, park: Boolean = false, afterSharing: Boolean = false) {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
         val work = File(context.cacheDir, "waiting-alerts").apply { mkdirs() }
         val audio = AndroidAudioCapture(context)
@@ -146,8 +156,12 @@ class ServiceRestartDeviceTest {
                 audio, historyFolder = File(work, "history"),
             )
             audio.silencedChanged(true)
-            session.listen()
-            session.listenForSoundsOnly()
+            if (afterSharing) {
+                session.listen(afterRestart = true)
+            } else {
+                session.listen()
+                session.listenForSoundsOnly()
+            }
         }
         try {
             waitUntil { session.pipeline.soundsOnlyWaitsForCall }
@@ -174,6 +188,11 @@ class ServiceRestartDeviceTest {
                 assertFalse(CaptionState.screen.value.interruptedBySystem)
                 assertTrue(session.pipeline.isListeningForSoundsOnly)
                 assertEquals(PipelinePhase.Idle, session.pipeline.phase)
+                if (afterSharing) {
+                    assertTrue(audio.needsCaptionSource)
+                    assertTrue(CaptionState.screen.value.needsCaptionSource)
+                    assertFalse(audio.capturingPlayback)
+                }
             }
             assertFalse(ServiceKeepAlive.ends(CaptionState.screen.value))
             instrumentation.runOnMainSync { session.stopFromNotification() }

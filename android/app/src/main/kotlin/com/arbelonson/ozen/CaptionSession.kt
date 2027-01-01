@@ -979,6 +979,9 @@ class CaptionSession(
             changed = {
                 if (it != PipelinePhase.Idle && it != PipelinePhase.Paused) endPendingStart()
                 if (it.isListening || pipeline.isListeningForSoundsOnly) notifier.withdraw(ListeningRestart.IDENTIFIER)
+                if (it.isListening && (audio as? AndroidAudioCapture)?.takeMicrophoneNotice() == true) {
+                    CaptionState.phoneSoundStopped(true)
+                }
                 captionsBusy.value = it.isListening || it.isTransitioning
                 saveSoundsOnlyChoice()
                 conversations.listeningChanged()
@@ -1295,15 +1298,17 @@ class CaptionSession(
         light.stop()
         replies.userTookControl()
         pipeline.pause()
+        (audio as? AndroidAudioCapture)?.stoppedByHand()
     }
 
-    fun stopFromNotification() {
+    fun stopFromNotification(byHand: Boolean = true) {
         cancelMicrophoneAttempt()
         choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
         pipeline.stopFromNotification()
+        if (byHand) (audio as? AndroidAudioCapture)?.stoppedByHand()
         (audio as? AndroidAudioCapture)?.silencedChanged(false)
         dropRecordingHandover()
         publish()

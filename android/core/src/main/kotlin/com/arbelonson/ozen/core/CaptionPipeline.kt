@@ -2478,6 +2478,8 @@ class CaptionPipeline(
      * captions never got as far as setting up the microphone.
      */
     fun refreshInputs() {
+        // A fresh process can need the picker before any recorder has opened.
+        audio.onInputsChanged = { inputsChanged() }
         audio.refreshInputs()
         syncInputs()
     }

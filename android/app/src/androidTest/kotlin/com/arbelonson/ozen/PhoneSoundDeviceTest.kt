@@ -12,6 +12,7 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -50,7 +51,7 @@ class PhoneSoundDeviceTest {
         compose.runOnUiThread {
             app.captions.pipeline.stop()
             app.captions.endPhoneSound()
-            app.getSharedPreferences("ozen-caption-source", 0).edit().remove("playback").commit()
+            app.getSharedPreferences("ozen-caption-source", 0).edit().remove("playback").remove("microphone-notice").commit()
             app.settings.change {
                 it.appLanguage = language
                 it.preferredInputUID = preferred
@@ -88,13 +89,11 @@ class PhoneSoundDeviceTest {
         track.play()
     }
 
-    @Test
-    fun aToneThePhonePlaysRaisesTheInputLevelAndTheProjectionStoppingBringsTheMicrophoneBack() {
+    private fun startOnMicrophone() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
         shell("appops set ${app.packageName} PROJECT_MEDIA allow")
         app.settings.change { it.appLanguage = AppLanguage.English }
         compose.activityRule.scenario.recreate()
-        val savedBefore = app.settings.current.value.preferredInputUID
         // The input only changes while captions listen, and on the phone's
         // own engine they listen only with its model on the phone. GitHub's
         // emulator has no model files, and the captions there never got past
@@ -104,6 +103,83 @@ class PhoneSoundDeviceTest {
         assumeTrue("put the model at ${model.path}", settings.engine != TranscriptionEngineKind.WhisperKit || model.exists())
         compose.runOnUiThread { app.captions.listen() }
         assertWithin(90_000, { "captions never listened: ${app.captions.pipeline.phase}" }) { app.captions.pipeline.phase == PipelinePhase.Listening }
+    }
+
+    @Test fun handStop() = handEnd(stop = true)
+    @Test fun handPause() = handEnd(stop = false)
+    @Test fun handStopThenRecreation() = handEnd(stop = true, recreate = true)
+
+    private fun handEnd(stop: Boolean, recreate: Boolean = false) {
+        startOnMicrophone()
+        choosePhoneSound()
+        compose.onNodeWithText("Close").performClick()
+        if (stop) compose.onNodeWithTag(STATUS_BUTTON).performClick()
+        else compose.runOnUiThread { app.captions.pause() }
+        assertWithin(10_000, { "the old sharing service never stopped" }) {
+            !ListeningService.running && !app.captions.pipeline.phase.isListening
+        }
+        if (recreate) {
+            assertTrue("fresh capture still blocked", !AndroidAudioCapture(app).needsCaptionSource)
+            recreateSession()
+        }
+        compose.onNodeWithTag(STATUS_BUTTON).performClick()
+        assertWithin(30_000, {
+            val session = app.captions
+            "microphone captions did not return: ${session.pipeline.phase}, blocked=${session.audio.needsCaptionSource}, playback=${session.audio.capturingPlayback}, route=${session.audio.inputInUse?.uid}"
+        }) {
+            app.captions.pipeline.phase.isListening && !app.captions.audio.capturingPlayback &&
+                app.captions.audio.inputInUse != null
+        }
+        assertTrue(CaptionState.screen.value.phoneSoundStopped)
+    }
+
+    private fun recreateSession() {
+        compose.runOnUiThread {
+            app.captions.close()
+            CaptionState.clear()
+            val fresh = CaptionSession(app, app.settings, app.homeServerCode, app.cloudKeys)
+            fresh.launchHandled = true
+            app.replaceCaptions(fresh)
+        }
+        compose.activityRule.scenario.recreate()
+    }
+
+    @Test fun processLostWhileSharingRequiresChoice() {
+        startOnMicrophone()
+        choosePhoneSound()
+        compose.onNodeWithText("Close").performClick()
+        assertTrue(AndroidAudioCapture(app).needsCaptionSource)
+        compose.runOnUiThread {
+            app.captions.endPhoneSound()
+            app.captions.stopFromNotification(byHand = false)
+        }
+        assertTrue(within(10_000) { !ListeningService.running })
+        recreateSession()
+        compose.runOnUiThread { app.captions.listen(afterRestart = true) }
+        assertWithin(10_000, { "restart lost the sharing choice" }) {
+            CaptionState.screen.value.needsCaptionSource && app.captions.pipeline.isListeningForSoundsOnly
+        }
+        assertTrue(!app.captions.pipeline.phase.isListening)
+        compose.onNodeWithText(PhoneSound.chooseAgain).assertIsDisplayed()
+    }
+
+    @Test fun startAfterUnexpectedLossOpensPicker() {
+        startOnMicrophone()
+        choosePhoneSound()
+        assertTrue(AndroidAudioCapture(app).needsCaptionSource)
+        compose.runOnUiThread { (app.captions.audio as AndroidAudioCapture).projectionEnded() }
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag(STATUS_BUTTON).performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Sound playing on this phone") and isSelectable()).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(app.captions.audio.needsCaptionSource && !app.captions.pipeline.phase.isListening)
+    }
+
+    @Test
+    fun aToneThePhonePlaysRaisesTheInputLevelAndTheProjectionStoppingBringsTheMicrophoneBack() {
+        startOnMicrophone()
+        val savedBefore = app.settings.current.value.preferredInputUID
         val microphone = app.captions.pipeline.selectedInputUID
         assertNotEquals(PhoneSound.UID, microphone)
         Thread.sleep(1_000)
@@ -113,6 +189,12 @@ class PhoneSoundDeviceTest {
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
 
         assertTrue(AndroidAudioCapture(app).needsCaptionSource)
+        val capture = app.captions.audio as AndroidAudioCapture
+        compose.runOnUiThread {
+            capture.silencedChanged(true)
+            assertTrue(!CaptionState.screen.value.interruptedBySystem)
+            assertEquals(PhoneSound.UID, capture.selectedInputUID)
+        }
         var loudest = 0f
         Thread { toneForTwoSeconds() }.start()
         val until = System.currentTimeMillis() + 2_000

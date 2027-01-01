@@ -430,6 +430,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 if (id == stream.get()) {
                     main.post {
                         if (parked.get() !== resume) return@post
+                        if (phoneSound.active) {
+                            resume.complete(Restart.Tap)
+                            return@post
+                        }
                         if (!silenced) silencedChanged(true)
                         // An unopened recorder did not use up an attempt.
                         if (reason == Restart.Automatic) interruption?.let {
@@ -551,7 +555,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         devices[uid] ?: throw IllegalArgumentException("no input $uid")
         if (phoneSound.active) leavePhoneSound()
-        if (needsCaptionSource) captionSource.preferences.edit().remove(PLAYBACK).apply()
+        captionSource.preferences.edit().remove(PLAYBACK).remove(MIC_NOTICE).commit()
         preferredInputUID = uid
         selectedInputUID = uid
         selection++
@@ -585,7 +589,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     /** She agreed in the system's dialog: [granted] is the sharing, and the phone's sound is heard from now on. */
     fun startPhoneSound(granted: MediaProjection): Boolean {
-        if (!captionSource.preferences.edit().putBoolean(PLAYBACK, true).commit()) {
+        if (!captionSource.preferences.edit().putBoolean(PLAYBACK, true).remove(MIC_NOTICE).commit()) {
             granted.stop()
             return false
         }
@@ -593,6 +597,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (silenced) silencedChanged(false)
         phoneSound.begin(selectedInputUID)
         selectedInputUID = PhoneSound.UID
+        inputInUse = null
         projection = granted
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
@@ -603,7 +608,25 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         granted.registerCallback(callback, main)
         refreshInputs()
         sourceVersion++
+        parked.get()?.complete(Restart.Tap)
         onInputsChanged?.invoke()
+        return true
+    }
+
+    // Only an explicit stop or pause authorizes a later microphone start.
+    // Finish the recorder before lifting the block on microphone chunks.
+    internal fun stoppedByHand() {
+        endPhoneSound()
+        if (needsCaptionSource) {
+            captionSource.preferences.edit().remove(PLAYBACK).putBoolean(MIC_NOTICE, true).commit()
+            onInputsChanged?.invoke()
+        }
+    }
+
+    internal fun takeMicrophoneNotice(): Boolean {
+        val saved = captionSource.preferences
+        if (!saved.getBoolean(MIC_NOTICE, false)) return false
+        saved.edit().remove(MIC_NOTICE).apply()
         return true
     }
 
@@ -778,6 +801,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     companion object {
         private const val PLAYBACK = "playback"
+        private const val MIC_NOTICE = "microphone-notice"
         const val RATE = 16_000
         const val CHUNK = 1_600
         internal const val CALL_CHECK_MS = 1_000L

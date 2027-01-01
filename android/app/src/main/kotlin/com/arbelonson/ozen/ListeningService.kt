@@ -148,7 +148,7 @@ class ListeningService : Service() {
         val phase = captions.pipeline.phase
         if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) ||
             captions.pipeline.soundsOnlyChosen || captions.pipeline.soundsOnlyWaitsForCall
-        ) captions.stopFromNotification()
+        ) captions.stopFromNotification(byHand = false)
         super.onDestroy()
     }
 
