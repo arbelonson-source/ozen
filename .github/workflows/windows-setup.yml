@@ -207,6 +207,7 @@ jobs:
           foreach ($f in $zipFiles) {
               if ($f -eq 'VERSION') { Set-Content -Encoding ascii (Join-Path $unpacked $f) 'v0.0.0' }
               elseif ($f -eq 'LICENSE') { Copy-Item -LiteralPath 'LICENSE' -Destination $unpacked }
+              elseif ($f -eq 'THIRD-PARTY-NOTICES.txt') { Copy-Item -LiteralPath 'notices/server/THIRD-PARTY-NOTICES.txt' -Destination $unpacked }
               else { Copy-Item (Join-Path 'server' $f) $unpacked }
           }
           $env:OZEN_SETUP_LOG = $goodLog

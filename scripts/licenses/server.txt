@@ -1,0 +1,6 @@
+Ozen home server
+
+This archive contains Ozen code under AGPL-3.0 (see LICENSE).
+It does not bundle third-party libraries, models, sounds or fonts.
+Setup installs separate packages listed in requirements.txt and the
+setup script. Downloads carry their own licenses.

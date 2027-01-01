@@ -1779,6 +1779,7 @@ struct SettingsView: View {
             Link(destination: URL(string: "https://github.com/argmaxinc/argmax-oss-swift")!) {
                 Label(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"), systemImage: "shippingbox")
             }
+            LicenseLink()
         } header: {
             heading(.about)
         } footer: {

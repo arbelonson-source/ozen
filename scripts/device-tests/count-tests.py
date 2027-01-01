@@ -28,13 +28,31 @@ for cls, test, code in skipped:
 unfinished = Counter(started) - Counter((cls, test) for cls, test, code in results)
 for cls, test in unfinished:
     print(f"unfinished {cls}#{test}")
-finished = re.search(r"^INSTRUMENTATION_CODE: -1\s*$", text, re.M) is not None
+groups = re.split(r"^INSTRUMENTATION_CODE: -1\s*$", text, flags=re.M)
+finished = len(groups) > 1
 ran = {(cls, test) for cls, test, code in results if code not in (-3, -4)}
 if not ran:
     sys.exit("No device test completed without being skipped.")
 missing = []
 chosen = os.environ["SELECTORS"]
-for selector in ([] if chosen == "all" else chosen.split(",")):
+if chosen in ("all", "required"):
+    app = "com.arbelonson.ozen"
+    selectors = [
+        f"{app}.StartupWaitDeviceTest#aLaunchInFrenchWithAHomeComputerNeverHoldsTheMainThreadForALongRead",
+        f"{app}.whisper.ModelFileLoaderDeviceTest#aModelWhoseLoadingIsStoppedDoesNotStayInMemory",
+        f"{app}.whisper.WhisperCppDeviceTest#hebrewSpeechComesBackAsTheWordsThatWereSaid",
+        f"{app}.whisper.WhisperCppDeviceTest#theProcessorsOwnBuildOfTheSpeechModelCodeLoads",
+    ]
+    if any(f"{cls}#{test}" in selectors for cls, test, _ in skipped):
+        sys.exit("A required device test was skipped.")
+    expected = 3 if chosen == "all" else 2
+    if len(groups) != expected + 1 or any(
+        not re.search(r"^INSTRUMENTATION_STATUS_CODE: 0\s*$", group, re.M) for group in groups[:-1]
+    ):
+        sys.exit("Each device test group must finish with at least one pass.")
+else:
+    selectors = chosen.split(",")
+for selector in selectors:
     cls, _, method = selector.partition("#")
     if selector and not any(c == cls and (not method or t == method) for c, t in ran):
         missing.append(selector)
