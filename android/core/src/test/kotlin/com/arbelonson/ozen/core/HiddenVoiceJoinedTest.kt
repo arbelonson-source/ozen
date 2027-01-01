@@ -8,7 +8,7 @@ import kotlinx.coroutines.test.runTest
 
 class HiddenVoiceJoinedTest {
     @Test fun aReplyJoinsAReadersDraftBeforeOrAfterHidingEnds() = runTest {
-        repeat(24) { seed ->
+        for (seed in 25 downTo 0) {
             val audio = FakeAudioCapturer()
             val engine = FakeEngine().apply { reportsSpeechPositions = true }
             val pipeline = captionPipeline(audio, { engine })
@@ -41,15 +41,15 @@ class HiddenVoiceJoinedTest {
             write(draft, false)
             if (seed % 4 < 2) edit()
             val reply = seed < 16
-            if (seed < 20) hear(0f, 1_600 * (1 + seed * 7 % 6))
+            if (seed < 20 || seed >= 24) hear(0f, 1_600 * (1 + seed * 7 % 6))
             val length = listOf(3, 8, 14, 15, 20, 40)[seed * 5 % 6]
             if (reply || seed >= 20) hear(if (reply) -0.5f else 0.5f, length * 1_600)
             if (seed % 4 >= 2) edit()
             assertTrue(pipeline.segments.isEmpty())
             hear(0f, 4_800)
-            val final = if (reply) "$draft Yes please" else "$draft now"
+            val final = if (seed >= 24) draft else if (reply) "$draft Yes please" else "$draft now"
             write(final, true)
-            assertEquals(if (reply) listOf(final) else emptyList(), pipeline.segments.map { it.text }, "seed $seed")
+            assertEquals(if (reply) listOf("Yes please") else emptyList(), pipeline.segments.map { it.text }, "seed $seed")
             assertEquals(if (reply) 1 else 0, pipeline.committedLineCount)
             pipeline.stop()
         }

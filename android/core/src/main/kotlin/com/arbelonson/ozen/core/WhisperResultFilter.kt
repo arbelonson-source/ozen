@@ -973,7 +973,8 @@ class WhisperResultFilter(
 
         // Only when removing copies from the caption. Keep the separate
         // unit after a number case-sensitive too (mg and Mg differ).
-        private fun copyKeys(words: List<String>): List<String> {
+        private fun copyKeys(input: List<String>): List<String> {
+            val words = input.map { HebrewText.removingDirectionMarks(it) }
             val exact = mutableSetOf<String>()
             for ((index, word) in words.withIndex()) {
                 if (!word.any(Char::isDigit)) continue

@@ -812,7 +812,8 @@ public struct WhisperResultFilter: Sendable, Equatable {
 
     // Only when removing copies from the caption. Keep the separate
     // unit after a number case-sensitive too (mg and Mg differ).
-    private static func copyKeys(_ words: [String]) -> [String] {
+    private static func copyKeys(_ input: [String]) -> [String] {
+        let words = input.map(HebrewText.removingDirectionMarks)
         var exact = Set<String>()
         for (index, word) in words.enumerated() where word.contains(where: \.isNumber) {
             exact.insert(word)

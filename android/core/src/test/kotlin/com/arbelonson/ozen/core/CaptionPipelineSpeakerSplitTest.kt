@@ -39,6 +39,70 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun correctedPriceWithKnownReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        for ((voice, text) in listOf(voiceA to "hello", voiceB to "hi")) {
+            val id = UUID.randomUUID()
+            engine.say(id, text)
+            audio.window(voice)
+            engine.say(id, text, final = true)
+        }
+        val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15")
+        audio.window(voiceB)
+        engine.say(id, "the price is 50 yes", final = true)
+        assertEquals(listOf("hello", "hi", "the price is 50", "yes"), pipeline.segments.map { it.text })
+        assertEquals(speakers + speakers, pipeline.segments.map { it.speakerClusterID })
+    }
+
+    @Test
+    fun confirmedSplitUsesTheFinalPrice() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "the price is 50 dollars yes", final = true)
+        assertEquals(listOf("the price is 50 dollars", "yes"), pipeline.segments.map { it.text })
+        assertNotEquals(pipeline.segments.first().speakerClusterID, pipeline.segments.last().speakerClusterID)
+    }
+
+    @Test
+    fun heldPriceAtSplit() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 dollars")
+        engine.say(id, "the price is 50 dollars yes")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        assertEquals(2, pipeline.segments.size)
+        engine.say(id, "the price is 50 dollars yes", final = true)
+        assertEquals(listOf("the price is 50 dollars", "yes"), pipeline.segments.map { it.text })
+        assertNotEquals(pipeline.segments.first().speakerClusterID, pipeline.segments.last().speakerClusterID)
+    }
+
+    @Test
+    fun markedPrice() = runTest {
+        val (pipeline, _, engine) = start()
+        pipeline.start(AppSettings.default)
+        val price = "the ticket costs 50 dollars"
+        val result = WhisperSegmentSummary(text = "$price the ticket costs \u200F50 dollars",
+            noSpeechProb = 0f, avgLogprob = -0.1f, compressionRatio = 3f)
+        engine.say(UUID.randomUUID(), WhisperResultFilter().acceptedText(listOf(result)), final = true)
+        assertEquals(listOf(price), pipeline.segments.map { it.text })
+    }
+
+    @Test
     fun `a corrected word stays with the first speaker after a split`() = runTest {
         val file = File(System.getProperty("ozen.fixtures"), "logic/split-replies.json")
         val failures = mutableListOf<String>()

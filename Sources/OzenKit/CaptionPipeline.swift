@@ -3402,7 +3402,7 @@ public final class CaptionPipeline {
     /// may move up to two words either way where the words line up better
     /// (an old word the engine dropped). Also returns how many of
     /// the cleared words `text` accounted for.
-    private static func words(of text: String, after cleared: [String], dropsUnmatched: Bool = false) -> (rest: String?, clearedWordsUsed: Int) {
+    private static func words(of text: String, after cleared: [String], dropsUnmatched: Bool = false, speakerBoundary: Bool = false) -> (rest: String?, clearedWordsUsed: Int) {
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return (nil, 0) }
         let comparable = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
@@ -3420,7 +3420,12 @@ public final class CaptionPipeline {
         func consider(clearedWords: Int, cut: Int) {
             let cost = edits[clearedWords][cut]
             guard cost <= clearedWords / 3 else { return }
-            if let current = best, (current.edits, current.cut) <= (cost, cut) { return }
+            if let current = best {
+                // At a voice change, a substitution beats an equally good
+                // deletion that would hand the replacement to the reply.
+                let replaces = speakerBoundary && cut == cleared.count && cut < words.count
+                if current.edits < cost || (current.edits == cost && !replaces && current.cut <= cut) { return }
+            }
             best = (cost, cut, clearedWords)
         }
         // Words after the cut are new only once all of the cleared ones
@@ -3497,21 +3502,21 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
-    // An unchanged reply pins the cut when the final substitutes one word.
-    // A shorter match can otherwise put the corrected word on the reply.
+    // The engine may have already corrected the words while the preview
+    // still held an older version. Compare the final with the displayed head.
     private func correctedSplitReply(id: UUID, text: String, route: SplitRoute) -> String? {
         guard route.parts.count == 1 else { return nil }
         let cut = route.spoken.count
         let words = Self.comparableWords(text)
         guard words.count == cut + route.reply.count,
-              route.reply.indices.allSatisfy({ route.reply[$0].lowercased() == words[cut + $0].lowercased() }),
-              route.spoken.indices.filter({ route.spoken[$0].lowercased() != words[$0].lowercased() }).count == 1 else { return nil }
+              route.reply.indices.allSatisfy({ route.reply[$0].lowercased() == words[cut + $0].lowercased() }) else { return nil }
 
         let raw = text.split(whereSeparator: \.isWhitespace)
         if let head = stabilizer.segment(id: id), handFixes[id] == nil, !withheldLines.contains(id),
            segments.last(where: { $0.id == id })?.text == head.text {
             let fixed = WordFixes.apply(activeSettings?.wordFixes ?? [], to: raw.prefix(cut).joined(separator: " "))
-            if let updated = stabilizer.reviseSplitHead(id: id, text: fixed) {
+            if Self.comparableWords(head.text.lowercased()) != Self.comparableWords(fixed.lowercased()),
+               let updated = stabilizer.reviseSplitHead(id: id, text: fixed) {
                 upsert(updated)
                 if !voiceGate.isEnabled { scanForKeywords(in: updated) }
             }
@@ -3580,6 +3585,7 @@ public final class CaptionPipeline {
             if let voice = lineVoices[line], voice.confirmed != nil ||
                 (voice.knownReplyPending && !correctedUtterances.contains(line) &&
                  Self.wordCount(of: stabilizer.segment(id: line)?.text ?? "") <= (voice.suspectStart ?? 0)) {
+                stabilizer.prepareFinalSplit(id: line)
                 handle(token: TranscriptToken(
                     utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
                     speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
@@ -3703,9 +3709,18 @@ public final class CaptionPipeline {
         enriched.scoredBy = activeSettings.map { CaptionConfidence.Scorer(engine: $0.engine, model: $0.whisperModelVariant) }
         enriched.languageCode = activeSettings?.languageCode
         let previously = stabilizer.segment(id: token.utteranceID)
-        if token.isFinal, !cutOff, !voiceGate.isEnabled, withheldLines.contains(token.utteranceID),
-           let span, hasReplyAfterReader(span) {
-            withheldLines.remove(token.utteranceID)
+        if !voiceGate.isEnabled, withheldLines.contains(token.utteranceID), let previously {
+            // Keep the hidden draft as the comparison point through later previews.
+            guard token.isFinal else { return }
+            if !previously.isSettled, !cutOff, let span, hasReplyAfterReader(span) {
+                let draft = Self.comparableWords(previously.text).map { $0.lowercased() }
+                let words = Self.comparableWords(token.text).map { $0.lowercased() }
+                if !draft.isEmpty, words.count > draft.count, words.starts(with: draft) {
+                    enriched.text = token.text.split(whereSeparator: \.isWhitespace).dropFirst(draft.count).joined(separator: " ")
+                    enriched.uncertainWords = enriched.uncertainWords.filter { enriched.text.contains($0) }
+                    withheldLines.remove(token.utteranceID)
+                }
+            }
         }
         let segment = stabilizer.ingest(enriched)
         if voiceGate.checks(span?.start ?? nextVoiceStart) || !voiceChecks.isEmpty {
@@ -3761,7 +3776,7 @@ public final class CaptionPipeline {
     }
 
     // Once hiding ends, a timed final can join a guest's answer to a
-    // hidden draft. Show the whole line if speech resumes after a pause.
+    // hidden draft. Only consider new words after speech resumes.
     // A longer timestamp alone can just be silence added by the engine.
     private func hasReplyAfterReader(_ span: AudioSpan) -> Bool {
         guard span.start >= 0, span.end > span.start else { return false }
@@ -4280,7 +4295,7 @@ public final class CaptionPipeline {
     /// words now: a revised "can not" / "cannot" moves the count.
     private static func position(of count: Int, prefix: [String], in engineWords: [String]) -> Int {
         guard prefix.count == count, count > 0 else { return count }
-        let rest = words(of: engineWords.joined(separator: " "), after: prefix, dropsUnmatched: true).rest
+        let rest = words(of: engineWords.joined(separator: " "), after: prefix, dropsUnmatched: true, speakerBoundary: true).rest
         return engineWords.count - (rest.map { wordCount(of: $0) } ?? 0)
     }
 
