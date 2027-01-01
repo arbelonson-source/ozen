@@ -1,3 +1,4 @@
+import Security
 import Foundation
 import Testing
 import OzenKit
@@ -52,5 +53,24 @@ struct PairingWriteTests {
         #expect(SettingsStore(fileURL: file).load().homeServerAddress == "wss://first.example.org")
         let preserved = HomeServerCodeStore.read() == old
         #expect(preserved)
+    }
+}
+
+extension PairingWriteTests {
+    @Test func pairAgainAfterDamagedPendingItem() async throws {
+        await HomeServerCodeGate.enter()
+        defer { HomeServerCodeGate.leave() }
+        defer { HomeServerCodeStore.remove() }
+        try #require(HomeServerCodeStore.save("firsttest"))
+        let query = [kSecClass as String: kSecClassGenericPassword as String,
+                     kSecAttrService as String: "com.arbelonson.ozen.homeserver",
+                     kSecAttrAccount as String: "pairing-code"]
+        let update = [kSecValueData as String: Data([0xff, 0x7b])]
+        try #require(SecItemUpdate(query as CFDictionary, update as CFDictionary) == errSecSuccess)
+        let next = try #require(HomeServerPairing(address: "wss://second.example.org", code: "secondtest"))
+        let finish = try #require(HomeServerCodeStore.stage(next, replacing: .default))
+        finish(true)
+        let matches = HomeServerCodeStore.read() == next.code
+        #expect(matches)
     }
 }

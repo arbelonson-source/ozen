@@ -39,7 +39,7 @@ public enum HomeServerCodeStore {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else { throw CocoaError(.fileReadUnknown) }
         if data.first == 0xff {
-            let pending = try JSONDecoder().decode(Pending.self, from: data.dropFirst())
+            guard let pending = try? JSONDecoder().decode(Pending.self, from: data.dropFirst()) else { return nil }
             guard let settings else { return pending.code }
             return settings.homeServerAddress == pending.address && settings.homeServerCertificatePin == pending.pin
                 ? pending.code : pending.previous
