@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "A word from your list was spoken": "በዝርዝርዎ ውስጥ ያለ ቃል ተነግሯል",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "የስልኩን ድምፅ በሚያጋሩበት ጊዜ Ozen የጭስ ማንቂያን ጨምሮ በክፍሉ ውስጥ ያሉ ድምፆችን መስማት አይችልም።",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "ይህን ድምፅ መለየት አልተቻለም። የሚናገሩት ቃላት አሁንም ሊታዩ ይችላሉ። “ተናጋሪ መጨመር” ይምረጡና ተመሳሳዩን ስም ይጠቀሙ።",
   "Big letters can’t open over this screen. Finish here first, then try again.": "ትላልቅ ፊደላት በዚህ ስክሪን ላይ ሊከፈቱ አይችሉም። መጀመሪያ እዚህ ይጨርሱ፣ ከዚያ እንደገና ይሞክሩ።",
@@ -1317,6 +1318,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "A word from your list was spoken": "قيلت كلمة من قائمتك",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "أثناء مشاركة صوت الهاتف، لا يستطيع Ozen سماع الأصوات في الغرفة، بما فيها إنذار الدخان.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "يتعذر التعرّف على هذا الصوت. قد يستمر ظهور كلام هذا الشخص. اختاروا «إضافة متحدث» واستخدموا الاسم نفسه.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "لا يمكن فتح الحروف الكبيرة فوق هذه الشاشة. أنهوا هنا أولًا، ثم حاولوا مرة أخرى.",
@@ -2634,6 +2636,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "A word from your list was spoken": "有人说了你列表中的一个词",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "共享手机声音时，Ozen 听不到房间里的声音，包括烟雾报警声。",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "无法识别此声音。此人说的话仍可能显示在字幕中。请选择“添加说话人”并使用相同的名字。",
   "Big letters can’t open over this screen. Finish here first, then try again.": "无法在此页面上打开大字体。请先完成这里的操作，然后再试一次。",
@@ -3951,6 +3954,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "A word from your list was spoken": "Un mot de votre liste a été prononcé",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Pendant le partage du son du téléphone, Ozen n’entend pas les bruits de la pièce, même l’alarme du détecteur de fumée.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Cette voix n’est pas reconnue. Les paroles de cette personne peuvent encore apparaître. Choisissez « Ajouter un interlocuteur » et utilisez le même nom.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Les grandes lettres ne peuvent pas s’ouvrir par-dessus cet écran. Terminez d’abord ici, puis réessayez.",
@@ -5268,6 +5272,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "A word from your list was spoken": "Ein Wort aus deiner Liste wurde gesagt",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Wenn du den Ton deines Telefons teilst, hört Ozen keine Geräusche im Raum, auch keinen Rauchmelder.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Diese Stimme wird nicht erkannt. Die Worte dieser Person können weiterhin erscheinen. Wählen Sie „Sprecher hinzufügen“ und verwenden Sie denselben Namen.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Die großen Buchstaben können sich nicht über diesem Bildschirm öffnen. Schließen Sie zuerst hier ab und versuchen Sie es dann erneut.",
@@ -6585,6 +6590,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "A word from your list was spoken": "आपकी सूची का एक शब्द बोला गया",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "फ़ोन की आवाज़ शेयर करते समय Ozen कमरे की आवाज़ें नहीं सुन सकता, यहाँ तक कि स्मोक अलार्म भी नहीं।",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "इस आवाज़ को पहचाना नहीं जा सकता। इस व्यक्ति की बातें अब भी दिखाई दे सकती हैं। “बोलने वाला जोड़ें” चुनें और उसी नाम का इस्तेमाल करें।",
   "Big letters can’t open over this screen. Finish here first, then try again.": "बड़े अक्षर इस स्क्रीन के ऊपर नहीं खुल सकते। पहले यहाँ का काम पूरा करें, फिर दोबारा कोशिश करें।",
@@ -7902,6 +7908,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "A word from your list was spoken": "Alguém disse uma palavra da sua lista",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Enquanto o som do celular é compartilhado, o Ozen não ouve os sons do ambiente, nem mesmo o alarme de fumaça.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Não é possível reconhecer esta voz. As palavras desta pessoa podem continuar a aparecer. Escolha «Adicionar orador» e use o mesmo nome.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "As letras grandes não podem abrir por cima deste ecrã. Termine primeiro aqui e depois tente de novo.",
@@ -9219,6 +9226,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "A word from your list was spoken": "Прозвучало слово из вашего списка",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Пока вы делитесь звуком телефона, Ozen не слышит звуки в комнате, даже сигнал датчика дыма.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Этот голос не удаётся распознать. Слова этого человека могут по-прежнему появляться в субтитрах. Выберите «Добавить говорящего» и введите то же имя.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Крупные буквы не могут открыться поверх этого экрана. Сначала закончите здесь, затем попробуйте снова.",
@@ -10536,6 +10544,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "A word from your list was spoken": "Se dijo una palabra de tu lista",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Al compartir el sonido del teléfono, Ozen no oye los sonidos de la habitación, ni siquiera la alarma de humo.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "No se puede reconocer esta voz. Las palabras de esta persona aún pueden aparecer. Elige «Añadir interlocutor» y usa el mismo nombre.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Las letras grandes no se pueden abrir encima de esta pantalla. Termina primero aquí y vuelve a intentarlo.",
@@ -11853,6 +11862,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "A word from your list was spoken": "Прозвучало слово з вашого списку",
   "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.": "Поки ви ділитеся звуком телефона, Ozen не чує звуків у кімнаті, навіть сигналу датчика диму.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Не вдається розпізнати цей голос. Слова цієї людини можуть і далі з’являтися в субтитрах. Виберіть «Додати мовця» й введіть те саме ім’я.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Великі літери не можуть відкритися поверх цього екрана. Спершу закінчіть тут, а потім спробуйте знову.",

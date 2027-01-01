@@ -122,10 +122,7 @@ class AlertNotifier(private val context: Context) {
         }
         manager.createNotificationChannel(channel)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        // A sound's name or "captions stopped" holds nothing private, and a
-        // locked phone that hides contents left a smoke alarm looking like a
-        // doorbell. A word alert's line can be private: on such a phone it
-        // shows only "Said: <word>".
+        // The saved word is in the title and the sentence is in the body.
         val words = content.threadIdentifier == KEYWORDS_THREAD
         // The time it was heard, in the header: Android leaves it out unless
         // asked, so a doorbell found on the lock screen an hour later still
@@ -155,7 +152,7 @@ class AlertNotifier(private val context: Context) {
                             .setWhen(heard)
                             .setShowWhen(true)
                             .setSmallIcon(R.drawable.ic_listening)
-                            .setContentTitle(content.title)
+                            .setContentTitle(tr("נאמרה מילה מהרשימה שלך", "A word from your list was spoken"))
                             .build(),
                     )
                 }

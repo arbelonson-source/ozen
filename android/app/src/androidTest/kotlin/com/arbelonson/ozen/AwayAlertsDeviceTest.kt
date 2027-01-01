@@ -16,6 +16,9 @@ import com.arbelonson.ozen.core.BackgroundAlertPolicy
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SoundEventCatalog
+import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.UILanguage
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -139,19 +142,27 @@ class AwayAlertsDeviceTest {
         }
     }
 
+    private fun hiddenTitle(title: String): String {
+        val rows = JSONArray(instrumentation.context.assets.open("logic/hidden-alerts.json").bufferedReader().use { it.readText() })
+        return (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("title") == title }.getString("hidden")
+    }
+
     // On a phone that hides notification contents when locked, a smoke alarm
     // showed only "Ozen", like a doorbell or any other alert.
     @Test
-    fun soundAlertsCanBeReadOnALockedPhone() {
+    fun soundAlertsCanBeReadOnALockedPhone() = Localization.withLanguage(UILanguage.English) {
         for (identifier in listOf("door_bell", "smoke_detector")) {
-            assertEquals(identifier, Notification.VISIBILITY_PUBLIC, postedWhileAway(identifier).visibility)
+            val notice = postedWhileAway(identifier)
+            assertEquals(identifier, Notification.VISIBILITY_PUBLIC, notice.visibility)
+            val title = checkNotNull(SoundEventCatalog.event(identifier)).name
+            assertEquals(hiddenTitle(title), notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         }
     }
 
     // A word alert quotes the line, which can be private: a locked phone that
-    // hides contents shows only the word, never the line.
+    // hides contents must hide both the word and the line.
     @Test
-    fun aWordAlertShowsOnlyTheWordOnALockedPhoneThatHidesContents() {
+    fun aWordAlertHidesTheWordAndLineWhenPreviewsAreHidden() = Localization.withLanguage(UILanguage.English) {
         val content = AlertNotificationContent("keyword-DEVICE-TEST", "Said: Dana", "Dana, the test results came back", AlertNotifier.KEYWORDS_THREAD, false)
         manager.cancel(content.identifier, 0)
         posted += content.identifier
@@ -165,7 +176,11 @@ class AwayAlertsDeviceTest {
         checkNotNull(notification) { "the word alert was never posted" }
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
         val public = checkNotNull(notification.publicVersion) { "no lock-screen version" }
-        assertEquals("Said: Dana", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(content.title, notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(content.body, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        val hidden = public.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        assertEquals(hiddenTitle(content.title), hidden)
+        assertNull(public.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertNull(public.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertTrue("the lock-screen version hides when it was said", public.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
         assertEquals(notification.`when`, public.`when`)
