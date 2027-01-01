@@ -321,8 +321,9 @@ public final class LiveCaptionViewModel {
     enum MicrophoneReply { case trying, busy, stuck }
     private(set) var microphoneReply: MicrophoneReply?
     /// The phone answers no request for the microphone any more.
+    private var microphoneAnswersNothing = false
     var microphoneIsStuck: Bool {
-        audioManager?.isStuck == true && (isInterruptedBySystem || pipeline.phase.failure != nil)
+        microphoneAnswersNothing && (isInterruptedBySystem || pipeline.phase.failure != nil)
     }
     private var interruptionWatch: Task<Void, Never>?
     private var recoveryTicket = UUID()
@@ -559,6 +560,7 @@ public final class LiveCaptionViewModel {
             pipeline.enroll(profile: profile)
         }
         pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        audioManager?.onStuckChanged = { [weak self] in self?.microphoneAnswersNothing = $0 }
         audioManager?.mayRecover = { [weak self] in
             guard let self else { return true }
             return !(self.isInterruptedBySystem && self.isCallInProgress)

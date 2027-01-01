@@ -36,7 +36,11 @@ public final class PhoneCallMonitor {
     /// answer, and during a call this is asked again and again.
     public func refreshCallsInBackground() async {
         #if os(iOS)
-        report(await Task.detached { Self.anyCallInProgress(CXCallObserver()) }.value)
+        let asked = answers
+        let inProgress = await Task.detached { Self.anyCallInProgress(CXCallObserver()) }.value
+        // The phone reported something newer meanwhile.
+        guard asked == answers else { return }
+        report(inProgress)
         #endif
     }
 
@@ -48,7 +52,10 @@ public final class PhoneCallMonitor {
         report(Self.anyCallInProgress(observer))
     }
 
+    private var answers = 0
+
     private func report(_ inProgress: Bool) {
+        answers += 1
         guard inProgress != isCallInProgress else { return }
         isCallInProgress = inProgress
         onChange?(inProgress)
