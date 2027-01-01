@@ -773,13 +773,25 @@ final class VoiceOverWalkUITests: XCTestCase {
         take("sharedRecording", name)
         XCTAssertTrue(app.buttons["transcribeCloseButton"].waitForExistence(timeout: 10), "\(name): no recording screen")
         Thread.sleep(forTimeInterval: 1)
+        let start = ContinuousClock.now
         take("alarm", name)
         let banner = app.buttons[Self.english.alarm].firstMatch
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: banner)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "\(name): the alarm must be visible and tappable")
-        XCTAssertTrue(banner.exists && banner.isHittable)
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
         let found = walk(app, name)
         XCTAssertEqual(found.filter { $0.label == Self.english.alarm }.count, 1, "\(name): the alarm is not read once")
+        // The sheet's navigation bar shares these coordinates. XCTest can
+        // report the banner as unhittable even when it receives the tap.
+        // Tap the visible Close end and verify which control responded.
+        let frame = banner.frame
+        XCTAssertTrue(app.frame.contains(frame))
+        XCTAssertGreaterThanOrEqual(frame.height, 44)
+        XCTAssertGreaterThanOrEqual(frame.width, 44)
+        let point = CGVector(dx: frame.maxX - app.frame.minX - 32, dy: frame.midY - app.frame.minY)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 2), "Tapping the alarm must dismiss it")
+        XCTAssertLessThan(start.duration(to: .now), .seconds(10), "Dismiss before the 24-second timeout")
+        let close = app.buttons["transcribeCloseButton"]
+        XCTAssertTrue(close.exists && close.isHittable, "The recording must stay open")
     }
 
     /// "Start captions" from the lock screen, Control Center or Siri, with

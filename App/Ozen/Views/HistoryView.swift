@@ -49,7 +49,7 @@ struct HistoryView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(openingRecording ? tr("ההקלטה נפתחת", "Opening the recording") : tr("המרת הקלטה לטקסט", "Transcribe a recording"))
-                        .font(.body.weight(.medium))
+                        .font(.body)
                     Text(tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."))
                         .font(.footnote)
                         .foregroundStyle(OzenPalette.secondary)
@@ -57,7 +57,6 @@ struct HistoryView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(OzenButtonStyle())
             .disabled(openingRecording)
             .accessibilityValue(openingRecording ? tr("ההקלטה נפתחת", "Opening the recording") : "")
             .accessibilityIdentifier("transcribeRecordingRow")
@@ -98,7 +97,6 @@ struct HistoryView: View {
             } label: {
                 Text(tr("מחיקת הכול", "Delete all")).fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(OzenButtonStyle())
             .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
         } footer: {
             Text(Self.savingFooter(saving: viewModel.saveHistory, size: ModelManagerView.format(bytes: totalSize), retention: viewModel.historyRetention))
@@ -144,6 +142,7 @@ struct HistoryView: View {
                         .pickerStyle(.inline)
                         .labelsHidden()
                 }
+                .ozenRows()
                 .navigationTitle(title)
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -152,6 +151,7 @@ struct HistoryView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
         } else {
             picker
@@ -220,6 +220,7 @@ struct HistoryView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
+            .ozenRowLabel()
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("starredLinesRow")
@@ -363,6 +364,7 @@ struct HistoryView: View {
                 isSearchResult: !search.query.isEmpty
             )
         }
+        .ozenRowLabel()
         .accessibilityIdentifier("conversationRow")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // No destructive role: that role animates the row away
@@ -426,6 +428,7 @@ struct HistoryView: View {
                 }
             }
         }
+        .ozenRows()
         .listSectionSpacing(.compact)
         .scrollDismissesKeyboard(.interactively)
     }

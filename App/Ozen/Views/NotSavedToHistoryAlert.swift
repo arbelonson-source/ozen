@@ -11,7 +11,7 @@ extension View {
     }
 
     func starNotChangedAlert(isPresented: Binding<Bool>) -> some View {
-        notSavedToHistoryAlert(tr("הסימון לא השתנה", "The star wasn’t changed"), isPresented: isPresented)
+        notSavedToHistoryAlert(tr("הסימון לא השתנה", "Couldn’t change whether this line is starred"), isPresented: isPresented)
     }
 
     func nameNotSavedAlert(isPresented: Binding<Bool>) -> some View {

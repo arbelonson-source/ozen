@@ -190,6 +190,7 @@ struct DiagnosticsView: View {
                 DiagnosticsRow(tr("ההתקנה תקפה עד", "Install valid until"), Self.installExpiryText)
             }
         }
+        .ozenRows()
         .alert(tr("המחיקה נכשלה", "Deletion failed"), isPresented: $deleteFailed) {
             Button(tr("סגירה", "Close"), role: .cancel) {}
         } message: {

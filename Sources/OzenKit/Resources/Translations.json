@@ -1,5 +1,9 @@
 {
  "amharic": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "“%1” ቀድሞውኑ በዝርዝሩ ውስጥ አለ፣ ግን ጠፍቷል። እንደገና ለማብራት “%2”ን ይንኩ።",
+  "Unstar line": "የመስመሩን ምልክት ያስወግዱ",
+  "Line unstarred": "የመስመሩ ምልክት ተወግዷል",
+  "Couldn’t change whether this line is starred": "የዚህን መስመር ምልክት መቀየር አልተቻለም",
   "Menu": "ምናሌ",
   "This phone": "ይህ ስልክ",
   "Hide": "ደብቁ",
@@ -1329,6 +1333,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "‏«%1» موجودة بالفعل في القائمة لكنها متوقفة. لإعادة تشغيلها، اضغطوا على «%2».",
+  "Unstar line": "إلغاء تمييز السطر",
+  "Line unstarred": "أُلغي تمييز السطر",
+  "Couldn’t change whether this line is starred": "تعذّر تغيير حالة تمييز هذا السطر",
   "Menu": "القائمة",
   "This phone": "هذا الهاتف",
   "Hide": "إخفاء",
@@ -2658,6 +2666,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "“%1”已在列表中，但已关闭。轻点“%2”即可重新开启。",
+  "Unstar line": "取消标记此行",
+  "Line unstarred": "已取消标记此行",
+  "Couldn’t change whether this line is starred": "无法更改此行的标记状态",
   "Menu": "菜单",
   "This phone": "本机",
   "Hide": "隐藏",
@@ -3987,6 +3999,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "« %1 » figure déjà dans la liste mais est désactivé. Touchez « %2 » pour le réactiver.",
+  "Unstar line": "Retirer la ligne des favoris",
+  "Line unstarred": "Ligne retirée des favoris",
+  "Couldn’t change whether this line is starred": "Impossible de modifier le statut de favori de cette ligne",
   "Menu": "Menu",
   "This phone": "Ce téléphone",
   "Hide": "Masquer",
@@ -5316,6 +5332,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "„%1“ steht bereits in der Liste, ist aber ausgeschaltet. Zum erneuten Einschalten auf „%2“ tippen.",
+  "Unstar line": "Markierung der Zeile entfernen",
+  "Line unstarred": "Markierung der Zeile entfernt",
+  "Couldn’t change whether this line is starred": "Die Markierung dieser Zeile konnte nicht geändert werden",
   "Menu": "Menü",
   "This phone": "Dieses Telefon",
   "Hide": "Ausblenden",
@@ -6645,6 +6665,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "“%1” पहले से सूची में है, लेकिन बंद है। फिर से चालू करने के लिए “%2” पर टैप करें।",
+  "Unstar line": "पंक्ति का निशान हटाएँ",
+  "Line unstarred": "पंक्ति का निशान हटा दिया गया",
+  "Couldn’t change whether this line is starred": "इस पंक्ति का निशान नहीं बदला जा सका",
   "Menu": "मेन्यू",
   "This phone": "यह फ़ोन",
   "Hide": "छिपाएँ",
@@ -7974,6 +7998,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "“%1” já está na lista, mas está desativado. Toque em “%2” para reativar.",
+  "Unstar line": "Desmarcar linha",
+  "Line unstarred": "Linha desmarcada",
+  "Couldn’t change whether this line is starred": "Não foi possível alterar a marcação desta linha",
   "Menu": "Menu",
   "This phone": "Este telefone",
   "Hide": "Ocultar",
@@ -9303,6 +9331,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "«%1» уже в списке, но отключено. Нажмите «%2», чтобы снова включить.",
+  "Unstar line": "Снять отметку со строки",
+  "Line unstarred": "Отметка со строки снята",
+  "Couldn’t change whether this line is starred": "Не удалось изменить отметку этой строки",
   "Menu": "Меню",
   "This phone": "Этот телефон",
   "Hide": "Скрыть",
@@ -10632,6 +10664,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "«%1» ya está en la lista, pero está desactivado. Toca «%2» para volver a activarlo.",
+  "Unstar line": "Desmarcar línea",
+  "Line unstarred": "Línea desmarcada",
+  "Couldn’t change whether this line is starred": "No se pudo cambiar la marca de esta línea",
   "Menu": "Menú",
   "This phone": "Este teléfono",
   "Hide": "Ocultar",
@@ -11961,6 +11997,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "“%1” is already in the list, turned off. Tap “%2” to turn it back on.": "«%1» уже в списку, але вимкнено. Натисніть «%2», щоб увімкнути знову.",
+  "Unstar line": "Зняти позначку з рядка",
+  "Line unstarred": "Позначку з рядка знято",
+  "Couldn’t change whether this line is starred": "Не вдалося змінити позначку цього рядка",
   "Menu": "Меню",
   "This phone": "Цей телефон",
   "Hide": "Сховати",

@@ -29,7 +29,6 @@ struct LockScreenTestButton: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(OzenButtonStyle())
         .onChange(of: scenePhase, initial: true) { _, phase in
             deadline = phase == .background ? nil : AlertNotifier.shared.lockScreenTestDeadline
         }

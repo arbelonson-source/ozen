@@ -225,7 +225,7 @@ struct TypeToSpeakView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
+            .buttonStyle(OzenButtonStyle(kind: .row))
             .foregroundStyle(canSay ? .primary : .secondary)
             .disabled(!canSay)
             .accessibilityLabel(phrase)

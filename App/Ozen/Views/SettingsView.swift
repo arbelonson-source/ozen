@@ -162,6 +162,7 @@ struct SettingsView: View {
                 maintenanceSection.id(SettingsSection.maintenance)
                 aboutSection.id(SettingsSection.about)
             }
+            .ozenRows()
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
@@ -437,6 +438,7 @@ struct SettingsView: View {
             } label: {
                 SettingsValueLabel(title: tr("מודל", "Model"), value: currentModelLabel)
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("modelManagerRow")
             if viewModel.settings.runsWeakerModel, let recommended = WhisperModelCatalog.option(for: viewModel.settings.recommendedWhisperVariant) {
@@ -540,10 +542,12 @@ struct SettingsView: View {
                         .pickerStyle(.inline)
                         .labelsHidden()
                 }
+                .ozenRows()
                 .navigationTitle(title)
             } label: {
                 SettingsValueLabel(title: title, value: value)
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
         } else {
             picker
@@ -666,6 +670,7 @@ struct SettingsView: View {
             } label: {
                 Text(tr("איך מכינים את המחשב בבית", "How to set up the home computer"))
             }
+            .ozenRowLabel()
             .accessibilityIdentifier("homeServerGuideRow")
             if viewModel.homeServerOutOfDate {
                 Group {
@@ -1205,9 +1210,11 @@ struct SettingsView: View {
             Button {
                 showingMicPicker = true
             } label: {
-                HStack {
+                HStack(spacing: 8) {
                     LabeledContent {
-                        Text(value).fixedSize(horizontal: false, vertical: true)
+                        Text(value)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     } label: {
                         Text(tr("מיקרופון", "Microphone"))
                             .lineLimit(1)
@@ -1221,7 +1228,6 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(OzenButtonStyle())
             .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
             .accessibilityValue(input?.portName ?? value)
             .accessibilityShowsLargeContentViewer()
@@ -1301,6 +1307,7 @@ struct SettingsView: View {
                     )
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("keywordAlertsRow")
             NavigationLink {
@@ -1313,6 +1320,7 @@ struct SettingsView: View {
                     )
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("soundAlertsRow")
             Toggle(isOn: Binding(
@@ -1481,6 +1489,7 @@ struct SettingsView: View {
             } label: {
                 Text(tr("שיחות קודמות", "Previous conversations"))
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("historyRow")
         } header: {
@@ -1504,6 +1513,7 @@ struct SettingsView: View {
                     )
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("vocabularyRow")
             .accessibilityAddTraits(.isHeader)
@@ -1587,7 +1597,6 @@ struct SettingsView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
             .foregroundStyle(.primary)
             .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
 
@@ -1633,7 +1642,6 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle(wide: true))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("addSpeakerButton")
             Button {
@@ -1647,7 +1655,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .buttonStyle(OzenButtonStyle(wide: true))
             .disabled(viewModel.importingRecordings || viewModel.recordingImport != nil)
             .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")
@@ -1777,6 +1784,7 @@ struct SettingsView: View {
             } label: {
                 Text(tr("אבחון", "Diagnostics"))
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("diagnosticsRow")
             Button {

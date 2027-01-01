@@ -29,6 +29,7 @@ struct NightAlertsRow: View {
                 }
             }
         }
+        .ozenRowLabel()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("nightAlertsRow")
         .task(id: scenePhase) {

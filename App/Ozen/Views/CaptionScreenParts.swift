@@ -193,6 +193,7 @@ struct NameSpeakerSheet: View {
             }
             .multilineTextAlignment(.leading)
         }
+        .buttonStyle(OzenButtonStyle(kind: .row))
         .accessibilityLabel(Text(verbatim: speaker.name))
         .accessibilityValue(Text(verbatim: speaker.isHidden ? hiddenStatus : ""))
     }

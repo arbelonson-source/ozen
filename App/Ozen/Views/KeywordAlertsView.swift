@@ -10,19 +10,25 @@ struct KeywordAlertsView: View {
     @State private var pendingDelete: KeywordAlert?
     @FocusState private var isEditing: Bool
 
+    static var turnOn: String { tr("הפעלה", "Turn on") }
+
+    static func disabledHint(for phrase: String) -> String {
+        tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על ״%2״ כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap “%2” to turn it back on.", args: ["\(phrase)", "\(turnOn)"])
+    }
+
     var body: some View {
         List {
             Section {
                 AlertPhraseEntry(
                     title: tr("מילה או שם, למשל: סבתא", "A word or name, e.g., grandma"), text: $newPhrase,
-                    actionTitle: listed?.isEnabled == false ? tr("הפעלה", "Turn on") : tr("הוספה", "Add"),
+                    actionTitle: listed?.isEnabled == false ? Self.turnOn : tr("הוספה", "Add"),
                     canAdd: AlertSuggestions.canBeFound(newPhrase) && !typedWordIsOn,
                     focus: $isEditing, add: add
                 )
                 .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(newPhrase, captionLanguage: viewModel.settings.languageCode))
                 .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
                 if let listed {
-                    Text(listed.isEnabled ? tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", args: ["\(shown(listed.phrase))"]) : tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על הפלוס כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap the plus to turn it back on.", args: ["\(shown(listed.phrase))"]))
+                    Text(listed.isEnabled ? tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", args: ["\(shown(listed.phrase))"]) : Self.disabledHint(for: shown(listed.phrase)))
                         .font(.subheadline)
                         .foregroundStyle(.readable(.secondary))
                 }
@@ -92,6 +98,7 @@ struct KeywordAlertsView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(OzenButtonStyle(kind: .row))
                         .accessibilityLabel(tr("הוספה: %1", "Add: %1", args: ["\(title)"]))
                     }
                 }

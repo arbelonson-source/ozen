@@ -23,15 +23,19 @@ struct TranscribeRecordingView: View {
             .interactiveDismissDisabled(model.state.keepsItsScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if model.isWorking {
-                        Button(tr("עצירה", "Stop")) { model.confirmingStop = true }
-                            .accessibilityIdentifier("transcribeStopButton")
-                    } else if model.state.leavingLosesText {
-                        Button(tr("סגירה", "Close")) { confirmingLeave = true }
-                            .accessibilityIdentifier("transcribeCloseButton")
-                    } else if let onClose {
-                        Button(tr("סגירה", "Close"), action: onClose)
+                    Group {
+                        if model.isWorking {
+                            Button(tr("עצירה", "Stop")) { model.confirmingStop = true }
+                                .accessibilityIdentifier("transcribeStopButton")
+                        } else if model.state.leavingLosesText {
+                            Button(tr("סגירה", "Close")) { confirmingLeave = true }
+                                .accessibilityIdentifier("transcribeCloseButton")
+                        } else if let onClose {
+                            Button(tr("סגירה", "Close"), action: onClose)
+                        }
                     }
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                    .fixedSize()
                 }
             }
             .task { await model.load() }
@@ -125,6 +129,7 @@ struct TranscribeRecordingView: View {
                 Text(tr("הקלטה ארוכה לוקחת זמן. כדאי להשאיר את אוזן פתוחה ואת הטלפון בטעינה.", "A long recording takes a while. Keep Ozen open, and the phone charging."))
             }
         }
+        .ozenRows()
     }
 
     @ViewBuilder
@@ -222,6 +227,7 @@ struct TranscribeRecordingView: View {
                 linesRows(done.lines, language: done.language)
             }
         }
+        .ozenRows()
         .accessibilityIdentifier("transcribeDone")
         .confirmationDialog(
             tr("לסגור בלי לשתף את הטקסט?", "Close without sharing the text?"),
@@ -269,6 +275,7 @@ struct TranscribeRecordingView: View {
                 }
             }
         }
+        .ozenRows()
     }
 
     private func linesRows(_ lines: [TranscribedLine], language: UILanguage) -> some View {

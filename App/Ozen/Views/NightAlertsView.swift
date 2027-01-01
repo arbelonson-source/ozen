@@ -98,6 +98,7 @@ struct NightAlertsView: View {
                     .accessibilityIdentifier("nightAlertsTest")
             }
         }
+        .ozenRows()
         .accessibilityIdentifier("nightAlertsScreen")
         .navigationTitle(tr("התראות במהלך הלילה", "Alerts through the night"))
         .navigationBarTitleDisplayMode(.inline)

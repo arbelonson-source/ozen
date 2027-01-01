@@ -39,7 +39,7 @@ extension EnvironmentValues {
 }
 
 struct OzenButtonStyle: ButtonStyle {
-    enum Kind { case word, bar, main, grey, primaryAction, toolbar, uncertainty }
+    enum Kind { case word, row, bar, main, grey, primaryAction, toolbar, uncertainty }
     var kind: Kind = .word
     var labelColor: Color?
     var wide = false
@@ -50,7 +50,8 @@ struct OzenButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let strong = preference.usesHighContrastButtons(system: contrast == .increased)
-        let word = kind == .word || kind == .toolbar || kind == .uncertainty
+        let row = kind == .row
+        let word = row || kind == .word || kind == .toolbar || kind == .uncertainty
         let filled = kind == .main || (kind == .primaryAction && strong)
         let ink = labelColor ?? (configuration.role == .destructive ? OzenPalette.danger : (kind == .uncertainty && !strong ? OzenPalette.secondary : OzenPalette.ink))
         let shape = RoundedRectangle(cornerRadius: 12)
@@ -69,12 +70,12 @@ struct OzenButtonStyle: ButtonStyle {
             .font(kind == .toolbar ? .subheadline : (word ? .body : .title3))
             .fontWeight(strong ? .bold : (word ? nil : .semibold))
             .foregroundStyle(filled ? OzenPalette.paper : ink)
-            .padding(.horizontal, strong ? 12 : (word ? 2 : 10))
-            .padding(.vertical, strong ? 8 : 0)
-            .frame(minWidth: 44, maxWidth: wide ? .infinity : nil, minHeight: height)
+            .padding(.horizontal, row ? 0 : strong ? 12 : (word ? 2 : 10))
+            .padding(.vertical, strong && !row ? 8 : 0)
+            .frame(minWidth: 44, maxWidth: wide || row ? .infinity : nil, minHeight: height, alignment: row ? .leading : .center)
             .background(filled ? ink : (word || strong ? Color.clear : OzenPalette.grey), in: shape)
             .overlay {
-                if strong && !filled && kind != .toolbar {
+                if strong && !row && !filled && kind != .toolbar {
                     shape.strokeBorder(ink, lineWidth: 2).allowsHitTesting(false)
                 }
             }
@@ -83,7 +84,25 @@ struct OzenButtonStyle: ButtonStyle {
     }
 }
 
+// List separators and accessories already show the row's bounds.
+private struct OzenRowLabel: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.ozenDisplay) private var display
+
+    func body(content: Content) -> some View {
+        content.fontWeight(display.usesHighContrastButtons(system: contrast == .increased) ? .bold : nil)
+    }
+}
+
 extension View {
+    func ozenRows() -> some View {
+        buttonStyle(OzenButtonStyle(kind: .row))
+    }
+
+    func ozenRowLabel() -> some View {
+        modifier(OzenRowLabel())
+    }
+
     func ozenGlassButton(prominent: Bool = false) -> some View {
         buttonStyle(OzenButtonStyle(kind: prominent ? .main : .grey, height: 56))
     }

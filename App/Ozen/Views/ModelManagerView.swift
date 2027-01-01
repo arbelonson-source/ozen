@@ -30,6 +30,7 @@ struct ModelManagerView: View {
             phoneSection
             modelSection
         }
+        .ozenRows()
         .accessibilityIdentifier("modelManagerScreen")
         .navigationTitle(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
         .navigationBarTitleDisplayMode(.inline)
@@ -104,7 +105,6 @@ struct ModelManagerView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
             .accessibilityIdentifier("modelManagerTestPhone")
             if let check = viewModel.settings.deviceModelCheck {
                 if let measured = check.measurement, measured.passes >= DeviceModelAdvisor.minimumMeasuredPasses {
@@ -157,7 +157,6 @@ struct ModelManagerView: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(OzenButtonStyle())
         .disabled(!offer.enabled)
         .accessibilityIdentifier("modelManagerSwitchToLighter")
     }
@@ -212,7 +211,6 @@ struct ModelManagerView: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
             .disabled(storage == .block || offLimits)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? .isSelected : [])

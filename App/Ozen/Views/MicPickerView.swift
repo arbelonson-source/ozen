@@ -91,11 +91,9 @@ struct MicPickerView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(OzenButtonStyle())
                         .accessibilityIdentifier("noMicrophonesRefresh")
                     } else {
                         Button(tr("רענון", "Refresh")) { viewModel.refreshInputs() }
-                            .buttonStyle(OzenButtonStyle(wide: true))
                     }
                     ForEach(viewModel.availableInputs) { input in
                         choice(input)
@@ -121,6 +119,7 @@ struct MicPickerView: View {
                 }
                 .font(.subheadline)
             }
+            .ozenRows()
             // Opened before captions ever set up the microphone, the list
             // would otherwise be empty until someone found the refresh button.
             .onAppear { viewModel.refreshInputs() }
@@ -159,7 +158,6 @@ struct MicPickerView: View {
             } label: {
                 InputRow(input: input, isSelected: isSelected)
             }
-            .buttonStyle(OzenButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -267,6 +265,7 @@ private struct InputRow: View {
         Text(input.portType == .builtInMic ? tr("הטלפון", "This phone") : input.portName)
             .accessibilityLabel(input.portType == .builtInMic ? spokenButton(tr("הטלפון", "This phone"), input.portName) : input.portName)
             .font(.body.weight(isSelected ? .semibold : .regular))
+            .ozenRowLabel()
     }
 
     private var type: some View {

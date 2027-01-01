@@ -107,7 +107,7 @@ struct SettingsThemePicker: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(OzenButtonStyle(height: 48))
+                .buttonStyle(OzenButtonStyle(kind: .row, height: 48))
                 .accessibilityLabel(name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("settingsTheme-\(theme.rawValue)")
@@ -117,6 +117,7 @@ struct SettingsThemePicker: View {
             .navigationBarTitleDisplayMode(.inline)
         } label: {
             LabeledContent(title, value: CaptionTheme.name(for: selection))
+                .ozenRowLabel()
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
         }

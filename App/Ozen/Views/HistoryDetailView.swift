@@ -276,7 +276,7 @@ struct HistoryDetailView: View {
             refreshAfterChange()
         } label: {
             if segment.isStarred {
-                Text(tr("הסרת הסימון", "Remove the star"))
+                Text(tr("הסרת הסימון", "Unstar line"))
             } else {
                 Text(tr("סימון כחשובה", "Mark as important"))
             }

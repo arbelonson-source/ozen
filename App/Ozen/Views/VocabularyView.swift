@@ -148,6 +148,7 @@ struct VocabularyView: View {
                     }
                 }
             }
+            .ozenRows()
         }
     }
 

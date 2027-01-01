@@ -65,6 +65,7 @@ struct SoundAlertsView: View {
                 soundGroup(importance, events: events)
             }
         }
+        .ozenRows()
         .headerProminence(.increased)
         .accessibilityIdentifier("soundAlertsScreen")
         .navigationTitle(tr("צלילים בבית", "Sounds at home"))

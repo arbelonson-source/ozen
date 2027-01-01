@@ -97,6 +97,7 @@ struct StarredLinesView: View {
                                 } label: {
                                     caption(line, slots: section.slots)
                                 }
+                                .ozenRowLabel()
                                 .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
                                 .contextMenu {
                                     copyButton(line.segment.text)
@@ -196,14 +197,14 @@ struct StarredLinesView: View {
                 content.remove(line)
             }
             if viewModel.toggleStarInHistory(sessionID: line.sessionID, segmentID: line.id, to: false) {
-                Announcement.post(tr("הסימון הוסר", "Star removed"))
+                Announcement.post(tr("הסימון הוסר", "Line unstarred"))
             } else {
                 starRefused = true
             }
             onHistoryChanged()
             Task { await load() }
         } label: {
-            Text(tr("הסרת הסימון", "Remove the star"))
+            Text(tr("הסרת הסימון", "Unstar line"))
         }
     }
 
