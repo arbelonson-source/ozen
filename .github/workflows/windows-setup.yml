@@ -233,14 +233,24 @@ jobs:
           $last = $text.IndexOf("Step 6 ", $first)
           $install = [scriptblock]::Create($text.Substring($first, $last - $first))
           function Tell($text, $icon) { Write-Host $text }
-          function CheckStart {
-              for ($i = 0; $i -lt 20 -and !(Test-Path "$Dir\started"); $i++) { Start-Sleep 1 }
+          function StopSample {
+              Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+              Get-CimInstance Win32_Process -Filter "name='python.exe'" |
+                  Where-Object { $_.CommandLine -like "*$Dir\ozen_server.py*" } |
+                  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              for ($i = 0; $i -lt 15 -and (Get-ScheduledTask -TaskName $TaskName).State -eq 'Running'; $i++) { Start-Sleep 1 }
+              if ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running') { throw 'Sample task did not stop' }
+          }
+          function CheckStart($stage) {
+              Write-Host "Checking $stage"
+              for ($i = 0; $i -lt 45 -and !(Test-Path "$Dir\started"); $i++) { Start-Sleep 1 }
               $task = Get-ScheduledTask -TaskName $TaskName
               if ($task.Principal.RunLevel -ne 'Limited' -or $task.State -ne 'Running') { throw 'Expected a running standard task' }
               if (!(Test-Path "$Dir\started")) {
                   Get-Content "$Dir\server.err" -Tail 20 -ErrorAction SilentlyContinue
                   throw 'The installed launcher did not complete the cache check'
               }
+              Write-Host "Read the linked file and made local copies during $stage"
               Remove-Item "$Dir\started"
           }
           @'
@@ -265,25 +275,24 @@ jobs:
                   assert not target.is_symlink() and target.read_bytes() == b"sample"
           assert current.read_bytes() == b"sample"
           (Path(__file__).parent / "started").touch()
-          sleep(90)
+          sleep(10)
           '@ | Set-Content -Encoding ascii "$Dir\ozen_server.py"
           try {
               & $install
-              CheckStart
-              Stop-ScheduledTask -TaskName $TaskName
-              Start-Sleep 3
+              CheckStart 'first launch'
+              StopSample
               Start-ScheduledTask -TaskName $TaskName
-              CheckStart
+              CheckStart 'restart'
               & $install
-              CheckStart
-              Stop-ScheduledTask -TaskName $TaskName
+              CheckStart 'update'
+              StopSample
               $old = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
               $idle = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument '/c exit'
               Register-ScheduledTask -TaskName $TaskName -Action $idle -Principal $old -Force | Out-Null
               & $install
-              CheckStart
+              CheckStart 'update from an older task'
           } finally {
-              Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+              StopSample
               Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
           }
       - name: Show every network before changing its category
