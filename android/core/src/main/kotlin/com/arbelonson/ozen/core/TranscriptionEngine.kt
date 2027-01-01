@@ -92,6 +92,8 @@ data class TranscriptToken(
      * the voice heard in its own audio.
      */
     val speechEndSample: Int? = null,
+    /** An empty pass carried the previous words forward to a later audio position. */
+    val reusesPreview: Boolean = false,
 )
 
 /**

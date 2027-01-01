@@ -3335,6 +3335,7 @@ class CaptionPipeline(
                 voicedChunks = incoming.voicedChunks,
                 speechStartSample = incoming.speechStartSample,
                 speechEndSample = incoming.speechEndSample,
+                reusesPreview = incoming.reusesPreview,
             )
         }
         statsData.lastTokenAt = now()

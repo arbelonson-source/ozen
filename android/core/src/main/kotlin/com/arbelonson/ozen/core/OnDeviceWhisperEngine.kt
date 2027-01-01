@@ -738,6 +738,7 @@ class OnDeviceWhisperEngine(
                         voicedChunks = if (text.isEmpty()) null else outcome.voicedChunks,
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
                         speechEndSample = gone + end,
+                        reusesPreview = text.isEmpty(),
                     ),
                 )
                 yielded += 1
