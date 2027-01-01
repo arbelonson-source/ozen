@@ -37,17 +37,30 @@ internal class HiddenVoiceReplay {
     fun covers(start: Long, end: Long): Boolean =
         end <= protectedThrough && (delivered.any { it.start <= start && it.end >= end } || skip(start) >= end)
 
-    /** Who talks first between two microphone positions, and for how long. */
-    fun talk(start: Long, end: Long, audio: RecentAudio, threshold: Float): Talk =
-        tally(loudBlocks(start, end, audio, threshold))
+    /**
+     * Who talks between two microphone positions, and for how long. The
+     * silence a recognizer adds to the end of a line can reach into the next
+     * one. That talk still goes on where this line ends.
+     */
+    fun talk(start: Long, end: Long, audio: RecentAudio, threshold: Float): Talk {
+        val talk = tally(loudBlocks(start, end, audio, threshold))
+        if (loudBlocks(end, minOf(end + STEP, audio.totalAppended), audio, threshold).isNotEmpty()) {
+            val whole = tally(loudBlocks(start, end - PAUSE, audio, threshold))
+            talk.other = whole.other
+            talk.reply = whole.reply
+        }
+        return talk
+    }
 
     private fun tally(blocks: List<AudioSpan>) = Talk().also { talk ->
+        var readerThrough: Long? = null
         for (block in blocks) {
             val known = readerSamples(block)
             val silenced = minOf(known, muted.sumOf { block.shared(it) })
             val size = block.end - block.start
             val unknown = minOf(size - known, unclear.maxOfOrNull { block.shared(it) } ?: 0L)
             talk.add(size, own = known - silenced, unheard = silenced + unknown)
+            if (known + unknown > 0 || block.start == readerThrough) readerThrough = block.end else talk.reply += size
         }
     }
 
@@ -93,7 +106,12 @@ internal class HiddenVoiceReplay {
         var reader = 0L
             private set
         var other = 0L
-            private set
+
+        /**
+         * What someone else says after a break, however short. Talk that runs
+         * on from the reader's can be their own sentence.
+         */
+        var reply = 0L
 
         /** Speech that is unclear, or that a backup never got. */
         var unheard = 0L

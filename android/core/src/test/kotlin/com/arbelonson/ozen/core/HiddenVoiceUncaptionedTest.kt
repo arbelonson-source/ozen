@@ -1,13 +1,22 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * A hidden reader's speech that has no caption yet. The recognizer still
@@ -300,6 +309,51 @@ class HiddenVoiceUncaptionedTest {
         failures.report()
     }
 
+    /**
+     * Tests/Fixtures/logic/hidden-voice-merged-lines.json says what each step
+     * means. The iPhone test reads the same cases.
+     */
+    @Test fun aGuestsWordsAreNeverLostWithTheReaders() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/hidden-voice-merged-lines.json")
+        val cases = Json.parseToJsonElement(file.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 20)
+        val failures = Failures()
+        for (edit in Edit.entries) for (item in cases) {
+            fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.content
+            fun JsonObject.number(key: String) = get(key)?.jsonPrimitive?.double
+            fun JsonObject.texts(key: String) = get(key)?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+            val timed = item.getValue("timed").jsonPrimitive.boolean
+            failures.check("$edit, timed $timed, ${item.text("note")}") {
+                room(timed, another = "another" in item) {
+                    val speech = mutableMapOf<String, IntRange>()
+                    val lines = mutableMapOf<String, UUID>()
+                    for (step in item.getValue("steps").jsonArray.map { it.jsonObject }) {
+                        val seconds = step.number("reader") ?: step.number("guest")
+                        when {
+                            seconds != null -> speech[step.text("as")!!] = talk(if ("guest" in step) -0.5f else 0.5f, seconds)
+                            "quiet" in step -> quiet((step.number("quiet")!! * 10).roundToInt())
+                            "edit" in step -> make(edit)
+                            "wait" in step -> waitOut()
+                            "clear" in step -> interrupt(Break.CLEAR)
+                            "call" in step -> interrupt(Break.CALL)
+                            else -> {
+                                val from = speech.getValue(step.text("from")!!)
+                                val to = speech.getValue(step.text("to") ?: step.text("from")!!)
+                                val id = step.text("line")?.let { lines.getOrPut(it, UUID::randomUUID) } ?: UUID.randomUUID()
+                                write(step.text("write")!!, from.first..to.last, id, final = "draft" !in step)
+                            }
+                        }
+                    }
+                    waitOut()
+                    val onScreen = pipeline.segments.map { it.text }
+                    val shown = item.texts("shown").let { if (onScreen.joinToString(" ") == it.joinToString(" ")) onScreen else it }
+                    finish(*shown.toTypedArray(), drafts = item.texts("drafts"), counted = "drafts" !in item)
+                }
+            }
+        }
+        failures.report()
+    }
+
     @Test fun nothingIsHeldBackWhenNobodyWasEverHidden() {
         for (timed in listOf(false, true)) for (edit in Edit.entries) for (boundary in listOf(null) + Break.entries) {
             room(timed, hidden = false) {
@@ -396,6 +450,15 @@ class HiddenVoiceUncaptionedTest {
             return start until position
         }
 
+        /** In windows as long as a voice check, and what is left over. */
+        fun talk(level: Float, seconds: Double): IntRange {
+            val count = (seconds * 16_000).roundToInt()
+            val start = position
+            repeat(count / 24_000) { talk(level, 24_000) }
+            if (count % 24_000 > 0) talk(level, count % 24_000)
+            return start until position
+        }
+
         /**
          * The noise has the odd louder sample every real microphone has. It is
          * below zero because the fake voice model takes the rest for the reader.
@@ -477,10 +540,12 @@ class HiddenVoiceUncaptionedTest {
         /** One alert for each time the name is on screen. */
         private fun mentions() = pipeline.segments.flatMap { line -> line.text.split(" ").filter { it == "Dana" }.map { line.id } }
 
-        fun finish(vararg texts: String, draft: String? = null, counted: Boolean = true) {
+        fun finish(
+            vararg texts: String, draft: String? = null, drafts: List<String> = listOfNotNull(draft), counted: Boolean = true,
+        ) {
             expect(*texts)
             pipeline.pause()
-            assertTrue(states.all { it == texts.take(it.size) || (draft != null && it.last() == draft) }, "$states")
+            assertTrue(states.all { it == texts.take(it.size) || it.last() in drafts }, "$states")
             assertEquals(mentions(), pipeline.keywordHits.map { it.segmentID })
             val record = TranscriptSessionRecord.make(
                 from = pipeline.segments, speakerName = { null }, id = UUID.randomUUID(),

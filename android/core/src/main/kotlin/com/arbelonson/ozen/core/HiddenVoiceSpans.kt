@@ -56,6 +56,9 @@ internal class HiddenVoiceSpans {
         return found.toList()
     }
 
+    fun guests(gate: HiddenVoiceGate): List<AudioSpan> =
+        recent.entries.filter { (_, measurement) -> measurement != null && gate.isGuest(measurement.embedding) }.map { it.key }
+
     fun starts(): List<Long> = recent.keys.map { it.start }
 
     fun consume(span: AudioSpan, receive: (FloatArray, Float?) -> Unit) {

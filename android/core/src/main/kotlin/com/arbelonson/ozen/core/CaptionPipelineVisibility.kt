@@ -31,6 +31,10 @@ internal class CaptionPipelineVisibility {
         var updated = true
         var matchedBeforeEdit = false
         var pooledBeforeEdit = false
+
+        // Without it, a match was only made because of an edit, out of less
+        // than a held line normally needs. A guest's answer ends that one.
+        var confirmed = false
         val earlierMatch: Boolean get() = matchedBeforeEdit || pooledBeforeEdit
         var matchedPrefix: AudioSpan? = null
         var cutOff = false
@@ -89,7 +93,10 @@ internal class CaptionPipelineVisibility {
         // final arrives. Never let it erase a match already made.
         fun matched(id: UUID): Boolean {
             val item = held.getValue(id)
-            if (gate.decision(id, item.line.isSettled, 0.0) == HiddenVoice.Line.HIDE) return true
+            if (gate.decision(id, item.line.isSettled, 0.0) == HiddenVoice.Line.HIDE) {
+                item.confirmed = true
+                return true
+            }
             // As on Pause, keep a reader's earlier words private if the edit
             // would cancel the next check on this very line.
             val checking = reading?.let { item.span?.holds(it) ?: (readerLine == id) } == true
@@ -102,6 +109,8 @@ internal class CaptionPipelineVisibility {
         val turns = held.keys.filter { it !in before && pooled(it) }.associateWith(gate::readers)
         val guests = held.keys.filterTo(mutableSetOf(), gate::heardGuest)
         val matches = if (enabled && held.isNotEmpty()) replay.readerMatches(gate, origin, goesOn) else emptyList()
+        // A guest can talk on after a pause, when no line takes their voice.
+        val otherVoices = if (matches.isEmpty()) emptyList() else replay.guests(gate) - matches.toSet()
         gate.setSpeakerProfiles(profiles, size, threshold, hiddenUntil)
         for (id in before) {
             if (!matched(id)) held[id]?.matchedBeforeEdit = true
@@ -119,7 +128,8 @@ internal class CaptionPipelineVisibility {
             for ((id, item) in held) {
                 val span = item.span ?: AudioSpan(item.from, maxOf(item.until, through))
                 val own = AudioSpan(origin + span.start, origin + span.end)
-                if (id !in guests && erased.sumOf(own::shared) >= HiddenVoiceReplay.LEAST_SPEECH) item.matchedBeforeEdit = true
+                if (id in guests || otherVoices.any(own::holds)) continue
+                if (erased.sumOf(own::shared) >= HiddenVoiceReplay.LEAST_SPEECH) item.matchedBeforeEdit = true
             }
         }
         if (!enabled) {
@@ -179,6 +189,20 @@ internal class CaptionPipelineVisibility {
         gate.forget(id)
         if (readerLine == id) readerLine = null
         withheld.add(id)
+    }
+
+    /** A guest talks in this line too. */
+    fun show(id: UUID) {
+        withheld.remove(id)
+    }
+
+    /** Someone else is still hidden, so this line waits for a voice check. */
+    fun yieldsToGuest(id: UUID): Boolean =
+        held[id]?.let { it.earlierMatch && !it.confirmed && it.matchedPrefix == null } == true
+
+    fun forgetMatch(id: UUID) {
+        held[id]?.matchedBeforeEdit = false
+        held[id]?.pooledBeforeEdit = false
     }
 
     fun beginWindow(id: UUID?, speech: AudioSpan) {

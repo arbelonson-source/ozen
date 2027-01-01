@@ -1,0 +1,204 @@
+{
+ "about": "Who appears when hiding is switched off, or the saved voice is deleted, while the recognizer still owes words. Read by OzenKitTests (HiddenVoiceUncaptionedTests, Swift) and core HiddenVoiceUncaptionedTest (Kotlin), through the whole caption pipeline and once for each kind of edit. A guest's words must never be lost to keep the reader's private: a line that holds both and can't be told apart by its times is shown whole. timed: whether the recognizer says where in the sound a line is. another: someone else is hidden too, and stays hidden. steps, in order: reader or guest talks for that many seconds, and as names that stretch; quiet is seconds of silence; edit switches hiding off; clear clears the captions; call is a phone call that comes and ends; wait lets every waiting time run out; write is a line from the start of the stretch from to the end of the stretch to (from alone when there is no to), a draft is unfinished, and lines with the same id are one line. shown: the words on screen at the end, in order; where the voice changes in an unfinished line, a phone may start a new line. drafts: other last lines that may be on screen on the way; a line that ended and went on can be counted again.",
+ "cases": [
+  {
+   "note": "captions cleared after the reader, then a guest's quick answer in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"clear": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "captions cleared after the reader, then a guest's sentence in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"clear": true}, {"quiet": 0.2}, {"guest": 3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a call after the reader, then a guest's quick answer in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"call": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a guest's open line, the reader, a call, then the guest again, all in one line", "timed": true,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is lunch today", "from": "ask", "line": "a", "draft": true}, {"wait": true},
+    {"reader": 3, "as": "read"}, {"call": true}, {"quiet": 0.2}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "When is lunch today We read this aloud Yes Dana", "from": "ask", "to": "answer", "line": "a"}],
+   "shown": ["When is lunch today We read this aloud Yes Dana"], "drafts": ["When is lunch today"]
+  },
+  {
+   "note": "no times, the reader joins a guest's open line, a draft first, then the guest goes on", "timed": false,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is lunch today", "from": "ask", "line": "a", "draft": true}, {"wait": true},
+    {"reader": 3, "as": "read"}, {"edit": true}, {"write": "When is lunch today We read", "from": "ask", "to": "read", "line": "a", "draft": true},
+    {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "When is lunch today We read this aloud Yes", "from": "ask", "to": "answer", "line": "a", "draft": true},
+    {"write": "When is lunch today We read this aloud Yes Dana", "from": "ask", "to": "answer", "line": "a"}],
+   "shown": ["When is lunch today We read this aloud Yes Dana"], "drafts": ["When is lunch today", "When is lunch today We read this aloud Yes"]
+  },
+  {
+   "note": "no times, a guest says more before the reader, and the open line is behind", "timed": false,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is", "from": "ask", "line": "a", "draft": true}, {"wait": true}, {"guest": 1.5, "as": "more"},
+    {"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "When is Dana coming", "from": "ask", "to": "more", "line": "a"}],
+   "shown": ["When is Dana coming"], "drafts": ["When is", "When is Dana coming"]
+  },
+  {
+   "note": "no times, a guest's second sentence is still on its way when the reader starts", "timed": false,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is Dana coming", "from": "ask", "line": "a", "draft": true}, {"wait": true},
+    {"quiet": 0.8}, {"guest": 1.5, "as": "more"}, {"quiet": 0.8}, {"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "When is Dana coming", "from": "ask", "line": "a"}, {"write": "Tell Dana that lunch is ready", "from": "more"}],
+   "shown": ["When is Dana coming", "Tell Dana that lunch is ready"], "drafts": ["When is Dana coming"]
+  },
+  {
+   "note": "reader, hiding off, then a guest's quick answer in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "reader, a guest's quick answer, then hiding off: one line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "reader, hiding off, then a guest's whole sentence in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.5}, {"guest": 3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Tell Dana that lunch is ready", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Tell Dana that lunch is ready"]
+  },
+  {
+   "note": "reader and guest with hiding off in between, a line each", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "Dana is coming tomorrow", "from": "read"}, {"write": "Yes Dana", "from": "answer"}],
+   "shown": ["Yes Dana"]
+  },
+  {
+   "note": "no gap at all between the reader and the guest", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"guest": 0.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a tenth of a second of sound after the reader is not an answer", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.1, "as": "answer"}, {"quiet": 0.8},
+    {"write": "Dana is coming tomorrow", "from": "read", "to": "answer"}],
+   "shown": []
+  },
+  {
+   "note": "a waiting draft of the reader's, then a quick answer in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true}, {"edit": true},
+    {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a waiting draft of the reader's, then a guest's sentence in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true}, {"edit": true},
+    {"quiet": 0.2}, {"guest": 3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a waiting draft of the reader's, a guest's quick answer, then hiding off", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true},
+    {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a waiting draft of the reader's, a guest's sentence, then hiding off", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true},
+    {"quiet": 0.2}, {"guest": 3, "as": "answer"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a short waiting draft of one voice check, then a guest's sentence", "timed": true,
+   "steps": [{"reader": 1.5, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true}, {"reader": 0.5, "as": "more"}, {"edit": true},
+    {"quiet": 0.2}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "the reader's first draft after hiding was switched off, then a guest in the same line", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"write": "We read", "from": "read", "line": "a", "draft": true},
+    {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a guest's open line, the reader, hiding off, then the guest again, all in one line", "timed": true,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is lunch today", "from": "ask", "line": "a", "draft": true}, {"wait": true},
+    {"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "When is lunch today We read this aloud Yes Dana", "from": "ask", "to": "answer", "line": "a"}],
+   "shown": ["When is lunch today We read this aloud Yes Dana"], "drafts": ["When is lunch today"]
+  },
+  {
+   "note": "a guest's open line that is a second behind, then the reader joins it", "timed": true,
+   "steps": [{"guest": 1.5, "as": "ask"}, {"write": "When is", "from": "ask", "line": "a", "draft": true}, {"wait": true}, {"guest": 1.5, "as": "more"},
+    {"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.8},
+    {"write": "When is lunch today We read this aloud", "from": "ask", "to": "read", "line": "a"}],
+   "shown": ["When is lunch today We read this aloud"], "drafts": ["When is", "When is lunch today We read this aloud"]
+  },
+  {
+   "note": "the reader joins a guest's open line, a draft first, then the guest goes on", "timed": true,
+   "steps": [{"guest": 3, "as": "ask"}, {"write": "When is lunch today", "from": "ask", "line": "a", "draft": true}, {"wait": true},
+    {"reader": 3, "as": "read"}, {"edit": true}, {"write": "When is lunch today We read", "from": "ask", "to": "read", "line": "a", "draft": true},
+    {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "When is lunch today We read this aloud Yes Dana", "from": "ask", "to": "answer", "line": "a"}],
+   "shown": ["When is lunch today We read this aloud Yes Dana"], "drafts": ["When is lunch today"]
+  },
+  {
+   "note": "no times, the reader's speech gives no text, a guest talks after hiding is off", "timed": false,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.8}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "Yes Dana", "from": "answer"}],
+   "shown": ["Yes Dana"]
+  },
+  {
+   "note": "no times, the reader's speech gives no text, a guest talks before hiding is off", "timed": false,
+   "steps": [{"reader": 3, "as": "read"}, {"quiet": 0.8}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8}, {"edit": true}, {"quiet": 0.8},
+    {"write": "Yes Dana", "from": "answer"}],
+   "shown": ["Yes Dana"]
+  },
+  {
+   "note": "no times, the reader's line comes back before anyone else talks", "timed": false,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.8}, {"write": "Dana is coming tomorrow", "from": "read"},
+    {"guest": 1.5, "as": "answer"}, {"quiet": 0.8}, {"write": "Yes Dana", "from": "answer"}],
+   "shown": ["Yes Dana"]
+  },
+  {
+   "note": "no times, reader and guest in one line", "timed": false,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "a waiting draft of the reader's who goes on with no pause when hiding is switched off", "timed": true,
+   "steps": [{"reader": 3, "as": "read"}, {"write": "Dana is", "from": "read", "line": "a", "draft": true}, {"edit": true},
+    {"reader": 0.5, "as": "more"}, {"quiet": 0.8},
+    {"write": "Dana is coming tomorrow", "from": "read", "to": "more", "line": "a"}],
+   "shown": []
+  },
+  {
+   "note": "another person stays hidden: a short waiting draft of one voice check, then a guest's sentence", "timed": true, "another": true,
+   "steps": [{"reader": 1.5, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true}, {"reader": 0.5, "as": "more"},
+    {"edit": true}, {"quiet": 0.2}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "another person stays hidden: a draft that is behind the reader, then a guest's sentence in the same line", "timed": true, "another": true,
+   "steps": [{"reader": 1.5, "as": "read"}, {"write": "We read", "from": "read", "line": "a", "draft": true}, {"reader": 1.5, "as": "more"},
+    {"edit": true}, {"quiet": 0.2}, {"guest": 1.5, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer", "line": "a"}],
+   "shown": ["We read this aloud Yes Dana"]
+  },
+  {
+   "note": "another person stays hidden: no draft, then a guest's quick answer in the same line", "timed": true, "another": true,
+   "steps": [{"reader": 3, "as": "read"}, {"edit": true}, {"quiet": 0.2}, {"guest": 0.3, "as": "answer"}, {"quiet": 0.8},
+    {"write": "We read this aloud Yes Dana", "from": "read", "to": "answer"}],
+   "shown": ["We read this aloud Yes Dana"]
+  }
+ ]
+}

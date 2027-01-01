@@ -260,6 +260,64 @@ struct HiddenVoiceUncaptionedTests {
         }
     }
 
+    /// `Tests/Fixtures/logic/hidden-voice-merged-lines.json` says what each
+    /// step means. The Android test reads the same cases.
+    private struct Merged: Decodable {
+        struct Case: Decodable {
+            struct Step: Decodable {
+                let reader, guest, quiet: Double?
+                let `as`, write, from, to, line: String?
+                let edit, wait, draft, clear, call: Bool?
+            }
+            let note: String
+            let timed: Bool
+            let another: Bool?
+            let steps: [Step]
+            let shown: [String]
+            let drafts: [String]?
+        }
+        let cases: [Case]
+    }
+
+    @Test("A guest's words are never lost with the reader's", arguments: Edit.allCases)
+    func mergedLines(edit: Edit) async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/hidden-voice-merged-lines.json")
+        let cases = try JSONDecoder().decode(Merged.self, from: Data(contentsOf: file)).cases
+        #expect(cases.count >= 20)
+        for item in cases {
+            let room = Room("\(edit), timed \(item.timed): \(item.note)", timed: item.timed, another: item.another == true)
+            defer { room.pipeline.stop() }
+            await room.start()
+            var speech: [String: Range<Int>] = [:], lines: [String: UUID] = [:]
+            for step in item.steps {
+                if let seconds = step.reader ?? step.guest {
+                    let name = try #require(step.as)
+                    speech[name] = try await room.talk(step.guest == nil ? 0.5 : -0.5, seconds: seconds)
+                } else if let seconds = step.quiet {
+                    try await room.quiet(Int((seconds * 10).rounded()))
+                } else if let text = step.write {
+                    let from = try #require(speech[step.from ?? ""])
+                    let to = try #require(speech[step.to ?? step.from ?? ""])
+                    let id = step.line.flatMap { lines[$0] } ?? UUID()
+                    if let name = step.line { lines[name] = id }
+                    try await room.write(text, from.lowerBound..<to.upperBound, id: id, final: step.draft != true)
+                } else if step.edit == true {
+                    room.make(edit)
+                } else if step.clear == true || step.call == true {
+                    room.interrupt(step.call == true ? .call : .clear)
+                } else {
+                    try #require(step.wait == true)
+                    room.wait()
+                }
+            }
+            room.wait()
+            let onScreen = room.pipeline.segments.map(\.text)
+            let shown = onScreen.joined(separator: " ") == item.shown.joined(separator: " ") ? onScreen : item.shown
+            room.finish(shown, drafts: item.drafts ?? [], counted: item.drafts == nil)
+        }
+    }
+
     @Test("Nothing is held back when nobody was ever hidden", arguments: [true, false], Edit.allCases)
     func neverHidden(timed: Bool, edit: Edit) async throws {
         for boundary in [nil] + Break.allCases.map(Optional.some) {
@@ -337,6 +395,15 @@ private final class Room {
         return start..<position
     }
 
+    /// In windows as long as a voice check, and what is left over.
+    func talk(_ level: Float, seconds: Double) async throws -> Range<Int> {
+        let count = Int((seconds * 16_000).rounded())
+        let start = position
+        if count >= 24_000 { _ = try await talk(level, 24_000, times: count / 24_000) }
+        if count % 24_000 > 0 { _ = try await talk(level, count % 24_000) }
+        return start..<position
+    }
+
     /// The noise has the odd louder sample every real microphone has. It is
     /// below zero because the fake voice model takes the rest for the reader.
     func quiet(_ chunks: Int, noisy: Bool = false) async throws {
@@ -388,7 +455,8 @@ private final class Room {
             speechStartSample: timed ? speech.lowerBound - origin : nil,
             speechEndSample: timed ? min(speech.upperBound + 4_800, position) - origin : nil
         ))
-        try #require(await eventually { self.pipeline.stats.tokensReceived == before + 1 }, scenario)
+        // A line with a second voice in it is read twice.
+        try #require(await eventually { self.pipeline.stats.tokensReceived > before }, scenario)
     }
 
     /// One line over everything the backup was given. It has none to write
