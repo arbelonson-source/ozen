@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -174,11 +169,10 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
         )
     }
     SettingsGroup(dividerInset = 16.dp) {
-        item { SettingRow(tr("הוספת דובר", "Add speaker"), icon = Icons.Rounded.PersonAdd, onClick = onAdd) }
+        item { SettingRow(tr("הוספת דובר", "Add speaker"), onClick = onAdd) }
         item {
             SettingRow(
                 tr("הוספה מהקלטות קיימות", "Add from existing recordings"),
-                icon = Icons.Rounded.UploadFile,
                 onClick = { pick.launch(arrayOf("audio/*")) },
                 enabled = !importing,
                 trailing = if (importing && !ReducedMotion.isOn()) {
@@ -422,7 +416,7 @@ internal fun BehaviourSection(buzzWhenTalkResumes: Boolean, onBuzz: (Boolean) ->
     val usual = AppSettings.default.speakerSimilarityThreshold
     SettingsGroup(dividerInset = 16.dp) {
         item {
-            SettingSwitchRow(tr("רטט כשמישהו מתחיל לדבר אחרי שקט", "Vibrate when someone starts talking after silence"), buzzWhenTalkResumes, onBuzz, icon = Icons.Rounded.Vibration)
+            SettingSwitchRow(tr("רטט כשמישהו מתחיל לדבר אחרי שקט", "Vibrate when someone starts talking after silence"), buzzWhenTalkResumes, onBuzz)
         }
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

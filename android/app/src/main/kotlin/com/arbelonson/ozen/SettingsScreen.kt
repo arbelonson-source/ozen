@@ -40,47 +40,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PrivacyTip
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Spellcheck
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.ui.graphics.vector.ImageVector
 import com.arbelonson.ozen.core.HomeServerUpdateNotice
 import com.arbelonson.ozen.core.NumberText
 import com.arbelonson.ozen.core.PhoneModelLanguage
@@ -752,10 +712,10 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             )
         }
         item {
-            SettingSwitchRow(tr("טקסט מודגש", "Bold text"), display.boldText, { on -> settings.change { it.display = it.display.copy(boldText = on) } }, icon = Icons.Rounded.FormatBold)
+            SettingSwitchRow(tr("טקסט מודגש", "Bold text"), display.boldText, { on -> settings.change { it.display = it.display.copy(boldText = on) } })
         }
         item {
-            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
+            SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } })
         }
     }
     var colorsOpen by remember { mutableStateOf(false) }
@@ -785,7 +745,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     SectionHeader(tr("בזמן ההאזנה", "While listening"))
     SettingsGroup(dividerInset = 16.dp) {
         item {
-            SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } }, icon = Icons.Rounded.RecordVoiceOver)
+            SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } })
         }
         item {
             SettingSwitchRow(
@@ -794,24 +754,23 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             )
         }
         item {
-            SettingSwitchRow(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), display.keepScreenAwake, { on -> settings.change { it.display = it.display.copy(keepScreenAwake = on) } }, icon = Icons.Rounded.LightMode)
+            SettingSwitchRow(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), display.keepScreenAwake, { on -> settings.change { it.display = it.display.copy(keepScreenAwake = on) } })
         }
         item {
-            SettingSwitchRow(tr("הסתרת הכפתורים בזמן ההאזנה", "Hide the buttons while captions are running"), display.autoHideControls, { on -> settings.change { it.display = it.display.copy(autoHideControls = on) } }, icon = Icons.Rounded.VisibilityOff)
+            SettingSwitchRow(tr("הסתרת הכפתורים בזמן ההאזנה", "Hide the buttons while captions are running"), display.autoHideControls, { on -> settings.change { it.display = it.display.copy(autoHideControls = on) } })
         }
         item {
             SettingSwitchRow(
                 tr("״לא ברור״ ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "“Unclear” next to lines the engine isn’t sure about, and dots under the doubtful words"),
                 display.markUncertainLines,
                 { on -> settings.change { it.display = it.display.copy(markUncertainLines = on) } },
-                icon = Icons.Rounded.HelpOutline,
             )
         }
         item {
-            SettingSwitchRow(tr("TalkBack מקריא שורות חדשות", "TalkBack reads new lines aloud"), display.announceNewLines, { on -> settings.change { it.display = it.display.copy(announceNewLines = on) } }, icon = Icons.AutoMirrored.Rounded.VolumeUp)
+            SettingSwitchRow(tr("TalkBack מקריא שורות חדשות", "TalkBack reads new lines aloud"), display.announceNewLines, { on -> settings.change { it.display = it.display.copy(announceNewLines = on) } })
         }
         item {
-            SettingSwitchRow(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), display.lockScreenCaptions, { on -> settings.change { it.display = it.display.copy(lockScreenCaptions = on) } }, icon = Icons.Rounded.Lock)
+            SettingSwitchRow(tr("כתוביות גם במסך הנעילה", "Captions on the lock screen too"), display.lockScreenCaptions, { on -> settings.change { it.display = it.display.copy(lockScreenCaptions = on) } })
         }
         if (display.lockScreenCaptions && lockScreenBlocked) item { LockScreenBlockedNotice(lockScreenBlockedText) }
     }
@@ -854,7 +813,6 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
                     tr("להוריד מודלים גם בחבילת הגלישה", "Download models on cellular data too"),
                     current.allowCellularModelDownload,
                     onCellularDownloads,
-                    icon = Icons.Rounded.Download,
                 )
             }
         }
@@ -1184,7 +1142,7 @@ private fun HomeComputerSection(
     // As on the iPhone, the steps for setting the computer up come first.
     SettingsGroup(dividerInset = 16.dp) {
         item {
-            SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), icon = Icons.Rounded.Computer, onClick = onGuide, trailing = { Chevron() })
+            SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), onClick = onGuide, trailing = { Chevron() })
         }
     }
     val captions = CaptionState.screen.collectAsStateWithLifecycle()
@@ -1259,7 +1217,6 @@ private fun HomeComputerSection(
                         PrimaryButton(
                             tr("בדיקת חיבור", "Test connection"),
                             onClick = { testConnection() },
-                            icon = Icons.Rounded.Wifi,
                             enabled = !checking,
                             modifier = Modifier.fillMaxWidth().semantics { if (checking) stateDescription = checkingText },
                         )
@@ -1382,7 +1339,6 @@ private fun BackupDownloadButton(megabytes: Int?, onDownload: () -> Unit) {
     TonalButton(
         if (megabytes != null) tr("הורדת גיבוי לטלפון (%1)", "Download a backup to the phone (%1)", listOf(PhasePresentation.sizeText(megabytes))) else tr("הורדת גיבוי לטלפון", "Download a backup to the phone"),
         onClick = onDownload,
-        icon = Icons.Rounded.Download,
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -1494,11 +1450,10 @@ private fun cloudServiceFooter(service: CloudProvider): String = when (service) 
 }
 
 @Composable
-internal fun ChoiceRow(title: String, summary: String?, selected: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onSelect: () -> Unit) {
+internal fun ChoiceRow(title: String, summary: String?, selected: Boolean, enabled: Boolean = true, onSelect: () -> Unit) {
     SettingRow(
         title,
         modifier = Modifier.selectable(selected = selected, enabled = enabled, onClick = onSelect, role = Role.RadioButton),
-        icon = icon,
         subtitle = summary,
         enabled = enabled,
         trailing = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
@@ -1555,7 +1510,6 @@ private fun AlertsSection(
         item {
             SettingRow(
                 tr("מילים חשובות", "Important words"),
-                icon = Icons.Rounded.NotificationsActive,
                 onClick = onOpen,
                 trailing = { TrailingValue(if (listed) "$enabled" else tr("אין", "None")) },
             )
@@ -1563,7 +1517,6 @@ private fun AlertsSection(
         item {
             SettingRow(
                 tr("צלילים בבית", "Sounds at home"),
-                icon = Icons.Rounded.Hearing,
                 onClick = onSounds,
                 trailing = { TrailingValue(if (sounds.isEnabled) soundFloorName(sounds.minimumImportance) else tr("כבוי", "Off")) },
             )
@@ -1577,7 +1530,6 @@ private fun AlertsSection(
                     val granted = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                     if (switching && !granted) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
-                icon = Icons.Rounded.PhoneAndroid,
             )
         }
         if (notifyInBackground) {
@@ -1598,7 +1550,6 @@ private fun AlertsSection(
             item {
                 SettingRow(
                     tr("התראות במהלך הלילה", "Alerts through the night"),
-                    icon = Icons.Rounded.NightsStay,
                     onClick = onNight,
                     trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
                 )
@@ -1608,7 +1559,6 @@ private fun AlertsSection(
                     tr("שעות שקט", "Quiet hours"),
                     quietHours.isEnabled,
                     { on -> onQuietHours(QuietHours(on, quietHours.startHour, quietHours.endHour)) },
-                    icon = Icons.Rounded.Bedtime,
                 )
             }
             if (quietHours.isEnabled) {
@@ -1741,7 +1691,6 @@ private fun WordsSection(count: Int, onOpen: () -> Unit) {
         item {
             SettingRow(
                 title,
-                icon = Icons.Rounded.Spellcheck,
                 onClick = onOpen,
                 trailing = { TrailingValue(if (count == 0) tr("הרשימה ריקה", "Empty") else "$count") },
             )
@@ -1784,7 +1733,7 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
                 SliderEndpoints(tr("איטי", "Slow"), tr("מהיר", "Fast"))
             }
         }
-        item { SettingRow(tr("השמעת דוגמה", "Play a sample"), icon = Icons.Rounded.PlayArrow, onClick = { onSpeak(sample) }, enabled = canSay(sample)) }
+        item { SettingRow(tr("השמעת דוגמה", "Play a sample"), onClick = { onSpeak(sample) }, enabled = canSay(sample)) }
     }
     VoiceNotices(listOfNotNull(voiceNotice))
     GroupFootnote(tr("הכתוביות מושהות בזמן שהטלפון מדבר, וממשיכות לבד אחר כך.", "Captions pause while the phone is speaking, and resume on their own."))
@@ -1816,7 +1765,6 @@ private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit
                     languageName(chosen),
                     // The row shows only the choice; heard alone it doesn't say what it sets.
                     modifier = Modifier.semantics { contentDescription = "${tr("שפת האפליקציה", "App language")}, ${languageName(chosen)}" },
-                    icon = Icons.Rounded.Translate,
                     onClick = { open = true },
                     trailing = { MenuArrow() },
                 )
@@ -1849,7 +1797,6 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
                 SettingRow(
                     chosen.spokenName,
                     modifier = Modifier.semantics { contentDescription = "${tr("שפת הדיבור", "Spoken language")}, ${chosen.spokenName}" },
-                    icon = Icons.Rounded.RecordVoiceOver,
                     onClick = { open = true },
                     trailing = { MenuArrow() },
                 )
@@ -1885,13 +1832,12 @@ private fun AboutSection(onSupport: () -> Unit) {
     val openExternal = rememberOpenExternal()
     SectionHeader(tr("אודות", "About"))
     SettingsGroup(dividerInset = 16.dp) {
-        item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel", Icons.Rounded.Person) }
-        item { AboutRow(tr("גרסה", "Version"), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "", Icons.Rounded.Info) }
-        item { SettingRow(tr("תמיכה באוזן (רק אם תרצו)", "Support Ozen (only if you want to)"), icon = Icons.Rounded.Favorite, onClick = onSupport, trailing = { Chevron() }) }
+        item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel") }
+        item { AboutRow(tr("גרסה", "Version"), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "") }
+        item { SettingRow(tr("תמיכה באוזן (רק אם תרצו)", "Support Ozen (only if you want to)"), onClick = onSupport, trailing = { Chevron() }) }
         item {
             SettingRow(
                 tr("מדיניות הפרטיות", "Privacy policy"),
-                icon = Icons.Rounded.PrivacyTip,
                 onClick = { openExternal(privacyPolicyUrl(Localization.language)) },
                 trailing = { OpensOutside() },
             )
@@ -1899,7 +1845,6 @@ private fun AboutSection(onSupport: () -> Unit) {
         item {
             SettingRow(
                 tr("קוד המקור ב־GitHub", "Source code on GitHub"),
-                icon = Icons.Rounded.Code,
                 onClick = { openExternal(SOURCE_CODE) },
                 trailing = { OpensOutside() },
             )
@@ -1907,7 +1852,6 @@ private fun AboutSection(onSupport: () -> Unit) {
         item {
             SettingRow(
                 tr("whisper.cpp (MIT) — מנוע Whisper", "whisper.cpp (MIT) — Whisper engine"),
-                icon = Icons.Rounded.Memory,
                 onClick = { openExternal(WHISPER_ENGINE) },
                 trailing = { OpensOutside() },
             )
@@ -1927,11 +1871,10 @@ private fun OpensOutside() {
 }
 
 @Composable
-private fun AboutRow(label: String, value: String, icon: ImageVector) {
+private fun AboutRow(label: String, value: String) {
     SettingRow(
         label,
         modifier = Modifier.semantics(mergeDescendants = true) {},
-        icon = icon,
         trailing = { Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
     )
 }
@@ -1949,7 +1892,7 @@ private const val WHISPER_ENGINE = "https://github.com/ggml-org/whisper.cpp"
 private fun MaintenanceSection(onDiagnostics: () -> Unit, onWalkthrough: () -> Unit, saving: Boolean, saveFailing: () -> Boolean, onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean) {
     SectionHeader(tr("תחזוקה", "Maintenance"))
     SettingsGroup(dividerInset = 16.dp) {
-        item { SettingRow(tr("אבחון", "Diagnostics"), icon = Icons.Rounded.BugReport, onClick = onDiagnostics, trailing = { Chevron() }) }
+        item { SettingRow(tr("אבחון", "Diagnostics"), onClick = onDiagnostics, trailing = { Chevron() }) }
         item { WalkthroughAgainRow(onWalkthrough) }
         item { ClearCaptionsRow(saving, saveFailing, onClear) }
     }
@@ -1958,7 +1901,7 @@ private fun MaintenanceSection(onDiagnostics: () -> Unit, onWalkthrough: () -> U
 @Composable
 private fun WalkthroughAgainRow(onShow: () -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
-    SettingRow(tr("להציג שוב את ההסבר הראשוני", "Show the initial walkthrough again"), icon = Icons.Rounded.Replay, onClick = { asking = true })
+    SettingRow(tr("להציג שוב את ההסבר הראשוני", "Show the initial walkthrough again"), onClick = { asking = true })
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
@@ -2104,10 +2047,10 @@ internal fun LabelAndValue(label: @Composable () -> Unit, value: @Composable () 
 
 @Composable
 private fun KeyCheckLine(check: CloudKeyCheck) {
-    val (icon, color) = when (check) {
-        CloudKeyCheck.Accepted -> Icons.Rounded.Check to savedGreen()
-        CloudKeyCheck.Rejected -> Icons.Rounded.Error to MaterialTheme.colorScheme.error
-        CloudKeyCheck.NoCredit, CloudKeyCheck.Unreachable -> Icons.Rounded.Warning to cautionOrange()
+    val color = when (check) {
+        CloudKeyCheck.Accepted -> savedGreen()
+        CloudKeyCheck.Rejected -> MaterialTheme.colorScheme.error
+        CloudKeyCheck.NoCredit, CloudKeyCheck.Unreachable -> cautionOrange()
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

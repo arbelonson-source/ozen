@@ -22,12 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FactCheck
-import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -160,7 +154,7 @@ private fun PhoneTest(check: PhoneCheckState, tested: Boolean, captionsBusy: Boo
     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
         val running = check as? PhoneCheckState.Running
         val label = if (tested) tr("בדיקה חוזרת של הטלפון", "Test this phone again") else tr("בדיקת הטלפון הזה", "Test this phone")
-        TonalButton(label, onTest, Modifier.fillMaxWidth().testTag("phone-test"), icon = Icons.Rounded.Speed, enabled = running == null && !captionsBusy)
+        TonalButton(label, onTest, Modifier.fillMaxWidth().testTag("phone-test"), enabled = running == null && !captionsBusy)
         if (running != null) {
             val percent = TranscriptionProgress.percent(running.fraction)
             val text = tr("בודקים את הטלפון… %1%", "Testing this phone… %1%", listOf("$percent"))
@@ -326,23 +320,16 @@ private fun ModelFileStatus(
 ) {
     val colors = MaterialTheme.colorScheme
     val fraction = progress?.fraction?.toFloat()
-    val (place, icon, tint) = when {
-        progress?.checking == true -> Triple(tr("בודקים את הקובץ…", "Checking the file…"), Icons.Rounded.FactCheck, colors.primary)
-        fraction != null -> {
-            val percent = TranscriptionProgress.percent(fraction)
-            Triple(tr("מורידים… %1%", "Downloading… %1%", listOf("$percent")), Icons.Rounded.Download, colors.primary)
-        }
-        onPhone -> Triple(tr("כבר בטלפון", "Already on the phone"), Icons.Rounded.CheckCircle, if (choosable) savedGreen() else colors.onSurfaceVariant)
-        leftoverBytes != null -> Triple(
-            tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes))),
-            Icons.Rounded.PauseCircle,
-            OzenColors.statusWarn(dark = !onLightScreen()),
-        )
-        else -> Triple(tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes))), Icons.Rounded.Download, colors.onSurfaceVariant)
+    val place = when {
+        progress?.checking == true -> tr("בודקים את הקובץ…", "Checking the file…")
+        fraction != null -> tr("מורידים… %1%", "Downloading… %1%", listOf("${TranscriptionProgress.percent(fraction)}"))
+        onPhone -> tr("כבר בטלפון", "Already on the phone")
+        leftoverBytes != null -> tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", listOf(ByteSize.text(leftoverBytes)))
+        else -> tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes)))
     }
     val hebrewOnly = if (model.isHebrewOnly && choosable) " · " + tr("עברית בלבד", "Hebrew only") else ""
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-        Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = if (progress != null) colors.primary else colors.onSurface)
+        Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = if (progress == null && !onPhone && leftoverBytes != null) OzenColors.statusWarn(dark = !onLightScreen()) else colors.onSurface)
     }
     if (fraction != null) key(model.file) { ModelProgress(fraction, checking = progress?.checking == true) }
 }

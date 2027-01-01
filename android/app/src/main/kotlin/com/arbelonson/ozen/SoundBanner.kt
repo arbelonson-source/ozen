@@ -14,37 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Celebration
-import androidx.compose.material.icons.rounded.ChildCare
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.Emergency
-import androidx.compose.material.icons.rounded.Plumbing
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.LocalPolice
-import androidx.compose.material.icons.rounded.Masks
-import androidx.compose.material.icons.rounded.MedicalServices
-import androidx.compose.material.icons.rounded.Microwave
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.SentimentSatisfied
-import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.Wc
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -306,37 +276,3 @@ internal fun alertFlash(heard: SoundAlert?): Pair<Color, Float> {
 }
 
 internal fun soundTint(importance: SoundEvent.Importance): Color = CaptionColours.flashTint(importance).colour()
-
-internal fun soundIcon(systemImage: String): ImageVector = when {
-    systemImage == "drop.triangle.fill" -> Icons.Rounded.Whatshot
-    else -> when (systemImage.substringBefore('.')) {
-        "light" -> Icons.Rounded.Emergency
-        "flame" -> Icons.Rounded.LocalFireDepartment
-        "carbon" -> Icons.Rounded.Cloud
-        "cross" -> Icons.Rounded.MedicalServices
-        "shield" -> Icons.Rounded.LocalPolice
-        "exclamationmark" -> Icons.Rounded.Warning
-        "person" -> Icons.Rounded.RecordVoiceOver
-        "car" -> Icons.Rounded.DirectionsCar
-        "figure" -> Icons.Rounded.ChildCare
-        "drop" -> Icons.Rounded.WaterDrop
-        "hand" -> Icons.Rounded.PanTool
-        "hands" -> Icons.Rounded.Celebration
-        "phone" -> Icons.Rounded.Call
-        "alarm" -> Icons.Rounded.Alarm
-        "dog", "cat" -> Icons.Rounded.Pets
-        "cloud" -> Icons.Rounded.Thunderstorm
-        "sparkles" -> Icons.Rounded.AutoAwesome
-        "door" -> Icons.Rounded.DoorFront
-        "waveform" -> Icons.Rounded.GraphicEq
-        "microwave" -> Icons.Rounded.Microwave
-        "sink" -> Icons.Rounded.Plumbing
-        "toilet" -> Icons.Rounded.Wc
-        "fan" -> Icons.Rounded.CleaningServices
-        "lungs" -> Icons.Rounded.Masks
-        "wind" -> Icons.Rounded.Air
-        "face" -> Icons.Rounded.SentimentSatisfied
-        "music" -> Icons.Rounded.MusicNote
-        else -> Icons.Rounded.NotificationsActive
-    }
-}

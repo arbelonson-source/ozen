@@ -2,7 +2,6 @@ package com.arbelonson.ozen
 
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import com.arbelonson.ozen.core.ByteSize
 import com.arbelonson.ozen.core.CloudKeyCheck

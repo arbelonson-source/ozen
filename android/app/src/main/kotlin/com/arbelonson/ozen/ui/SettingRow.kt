@@ -21,20 +21,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 /**
- * One row inside a SettingsGroup: optional leading [icon] (24 dp, primary tint), [title],
+ * One row inside a SettingsGroup: [title],
  * optional [subtitle], and a [trailing] slot (Switch, value text, Chevron()). With [onClick]
- * the whole row is a 48 dp+ touch target. Rows with icons want SettingsGroup(dividerInset = 16.dp).
+ * the whole row is a 48 dp+ touch target.
  */
 @Composable
 fun SettingRow(
     title: String,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
@@ -54,7 +52,6 @@ fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
     subtitle: String? = null,
     enabled: Boolean = true,
 ) {

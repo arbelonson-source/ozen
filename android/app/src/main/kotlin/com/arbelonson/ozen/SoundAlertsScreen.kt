@@ -7,22 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.DoorFront
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +17,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -90,14 +73,13 @@ internal fun SoundAlertsScreen(
     SettingsPageFrame(tr("צלילים בבית", "Sounds at home"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         SettingsGroup(dividerInset = 16.dp) {
             item {
-                SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) }, icon = Icons.Rounded.NotificationsActive)
+                SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) })
             }
             if (preferences.isEnabled) {
                 item {
                     SettingRow(
                         tr("התראות על צלילים בלבד, בלי כתוביות", "Sound alerts only, without captions"),
                         modifier = Modifier.testTag("soundsOnlyButton"),
-                        icon = Icons.Rounded.Hearing,
                         onClick = onSoundsOnly,
                         trailing = { Chevron() },
                     )
@@ -122,7 +104,7 @@ internal fun SoundAlertsScreen(
                 }
             }
         }
-        SoundNotice(Icons.Rounded.Warning, SoundAlertsText.safetyNote(Localization.language))
+        SoundNotice(SoundAlertsText.safetyNote(Localization.language))
         Footnote(
             tr(
                 "הזיהוי נעשה בטלפון בלבד, על אותו קול שמשמש לכתוביות. אותו צליל לא יופיע שוב במשך 20 שניות.",
@@ -141,21 +123,21 @@ internal fun SoundAlertsScreen(
         )
         // Play each sample at its real importance, including an emergency on a silenced phone.
         val sounds = listOf(
-            Triple(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), Icons.Rounded.LocalFireDepartment, SoundEvent.Importance.Critical),
-            Triple(tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying"), Icons.Rounded.DoorFront, SoundEvent.Importance.High),
-            Triple(tr("צליל אחר בבית", "Other sound at home"), Icons.Rounded.Home, SoundEvent.Importance.Medium),
+            Pair(tr("חירום: אזעקה, גלאי עשן", "Emergency: alarm, smoke detector"), SoundEvent.Importance.Critical),
+            Pair(tr("חשוב: צלצול בדלת, דפיקה בדלת, בכי של תינוק", "Important: doorbell, knock at the door, baby crying"), SoundEvent.Importance.High),
+            Pair(tr("צליל אחר בבית", "Other sound at home"), SoundEvent.Importance.Medium),
         )
         val others = listOf(
-            Triple(tr("מילה מהרשימה, כמו השם שלכם", "A word from the list, like your name"), Icons.Rounded.NotificationsActive, AlertVibration.keyword),
-            Triple(tr("מישהו מתחיל לדבר אחרי שקט", "Someone starts speaking after silence"), Icons.Rounded.RecordVoiceOver, AlertVibration.speechResumed),
+            Pair(tr("מילה מהרשימה, כמו השם שלכם", "A word from the list, like your name"), AlertVibration.keyword),
+            Pair(tr("מישהו מתחיל לדבר אחרי שקט", "Someone starts speaking after silence"), AlertVibration.speechResumed),
         )
         val feelLabel = tr("הרגשת הרטט", "Feel the vibration")
         SettingsGroup(dividerInset = 16.dp) {
-            for ((title, icon, importance) in sounds) {
-                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(AlertVibration.pattern(importance), importance) }) }
+            for ((title, importance) in sounds) {
+                item { SettingRow(title, onClickLabel = feelLabel, onClick = { onFeel(AlertVibration.pattern(importance), importance) }) }
             }
-            for ((title, icon, vibration) in others) {
-                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(vibration, null) }) }
+            for ((title, vibration) in others) {
+                item { SettingRow(title, onClickLabel = feelLabel, onClick = { onFeel(vibration, null) }) }
             }
         }
 
@@ -166,7 +148,6 @@ internal fun SoundAlertsScreen(
             val enabled = preferences.isEnabled && importance >= preferences.minimumImportance
             if (!enabled) {
                 SoundNotice(
-                    Icons.Rounded.NotificationsOff,
                     SoundAlertsText.silencedGroupNote(preferences.isEnabled, soundFloorName(preferences.minimumImportance)),
                 )
             }
@@ -178,7 +159,7 @@ internal fun SoundAlertsScreen(
 }
 
 @Composable
-private fun SoundNotice(icon: ImageVector, message: String) {
+private fun SoundNotice(message: String) {
     Row(
         modifier = Modifier.padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
@@ -203,7 +184,7 @@ private fun LetAlarmsThroughDoNotDisturb() {
     }
     if (through) return
     SettingsGroup(dividerInset = 16.dp) {
-        item { SettingRow(tr("התראות חירום גם ב״נא לא להפריע״", "Emergency alerts in Do Not Disturb"), icon = Icons.Rounded.DoNotDisturbOn, onClick = { AlertNotifier.openAlarmSettings(context) }, trailing = { com.arbelonson.ozen.ui.Chevron() }) }
+        item { SettingRow(tr("התראות חירום גם ב״נא לא להפריע״", "Emergency alerts in Do Not Disturb"), onClick = { AlertNotifier.openAlarmSettings(context) }, trailing = { com.arbelonson.ozen.ui.Chevron() }) }
     }
     Footnote(
         tr(
@@ -230,7 +211,7 @@ private fun CameraLightRows(soundsOn: Boolean, on: Boolean, onChange: (Boolean) 
     var inUse by remember { mutableStateOf(false) }
     SettingsGroup(dividerInset = 16.dp) {
         if (!available) {
-            item { SettingRow(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), icon = Icons.Rounded.FlashlightOff) }
+            item { SettingRow(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light")) }
             return@SettingsGroup
         }
         item {
@@ -241,14 +222,13 @@ private fun CameraLightRows(soundsOn: Boolean, on: Boolean, onChange: (Boolean) 
                     inUse = false
                     onChange(checked)
                 },
-                icon = Icons.Rounded.FlashlightOn,
                 enabled = soundsOn,
             )
         }
         if (on) {
             item {
                 val tryLabel = tr("לנסות", "Try it")
-                SettingRow(tryLabel, modifier = Modifier.semantics { contentDescription = "$tryLabel, ${tr("הבהוב בפנס המצלמה", "Flash the camera light")}" }, icon = Icons.Rounded.FlashOn, enabled = soundsOn, onClick = {
+                SettingRow(tryLabel, modifier = Modifier.semantics { contentDescription = "$tryLabel, ${tr("הבהוב בפנס המצלמה", "Flash the camera light")}" }, enabled = soundsOn, onClick = {
                     inUse = false
                     if (ScreenReader.isOn(context)) ScreenReader.announce(context, tr("פנס המצלמה מהבהב", "Flashing the camera light"))
                     onTry { inUse = true }
@@ -296,7 +276,7 @@ private fun SettingsGroupScope.soundRows(
     val sensitive = preferences.isSensitive(event.identifier)
     val offered = on && (nearMiss != null || sensitive)
     item {
-        SettingSwitchRow(event.name, on, { onChange(preferences.withMuted(event.identifier, !it)) }, icon = soundIcon(event.systemImage), enabled = enabled)
+        SettingSwitchRow(event.name, on, { onChange(preferences.withMuted(event.identifier, !it)) }, enabled = enabled)
         if (offered) {
             val label = tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too")
             val reason = if (nearMiss != null) {
@@ -310,7 +290,6 @@ private fun SettingsGroupScope.soundRows(
                 { onChange(preferences.withSensitive(event.identifier, it)) },
                 modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .semantics { contentDescription = "${event.name}, $label. $reason" },
-                icon = Icons.Rounded.GraphicEq,
                 subtitle = reason,
                 enabled = enabled,
             )

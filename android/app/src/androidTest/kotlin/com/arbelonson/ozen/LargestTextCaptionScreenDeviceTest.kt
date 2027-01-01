@@ -156,6 +156,26 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun sidewaysFaultWordsAreWholeAtDoubleSize() {
+        for (language in listOf(AppLanguage.German, AppLanguage.Hebrew, AppLanguage.English)) {
+            atTheLargestText("720x1280", sideways = true, language = language)
+            val fault = com.arbelonson.ozen.core.PipelineFailure
+                .Kind.MicrophonePermissionDenied
+            val phase = PipelinePhase.Failed(com.arbelonson.ozen.core.PipelineFailure(fault, "test"))
+            compose.runOnUiThread {
+                CaptionState.clear()
+                CaptionState.show(phase, TranscriptionEngineKind.WhisperKit, false, null, emptyList())
+            }
+            compose.waitForIdle()
+            val status = PhasePresentation(phase, TranscriptionEngineKind.WhisperKit, false, null)
+            for (word in listOfNotNull(status.title, status.detail)) {
+                val node = compose.onNode(hasText(word), useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue("$language $word clipped: ${node.boundsInRoot}", wholly(node))
+            }
+        }
+    }
+
+    @Test
     fun longCallExplanationsKeepContinueVisibleAtDoubleTextSize() {
         for (language in listOf(AppLanguage.Russian, AppLanguage.English, AppLanguage.German, AppLanguage.French)) {
             atTheLargestText("720x1080", language = language)

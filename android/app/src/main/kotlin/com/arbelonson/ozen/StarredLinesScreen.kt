@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -35,12 +34,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -88,7 +84,6 @@ import kotlinx.coroutines.launch
 internal fun StarredLinesRow(count: Int, onOpen: () -> Unit) {
     SettingRow(
         tr("שורות מסומנות", "Starred lines"),
-        icon = Icons.Rounded.Star,
         onClick = onOpen,
         trailing = { StarredCount(count) },
     )
@@ -205,14 +200,13 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
         },
     ) {
         when {
-            shown == null -> LoadingNote(Icons.Rounded.Star)
+            shown == null -> LoadingNote()
             shown.isEmpty() -> EmptyState(
                 modifier = Modifier.graphicsLayer {
                     val amount = emptyReveal?.value ?: 1f
                     alpha = amount
                     translationY = (1f - amount) * 10.dp.toPx()
                 }.verticalScroll(rememberScrollState()),
-                icon = Icons.Rounded.Star,
                 title = tr("אין שורות מסומנות", "No starred lines"),
                 body = tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important."),
             )

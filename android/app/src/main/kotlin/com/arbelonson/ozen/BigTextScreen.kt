@@ -22,15 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +40,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -188,22 +179,20 @@ internal fun BigTextScreen(
             // Clear is disabled once the text is gone, so Restore takes its
             // place, as on the iPhone: one more button would squeeze the rest.
             if (previous != null) {
-                add(BigAction(Icons.AutoMirrored.Rounded.Undo, restoreTitle, null, { onText(previous); cleared = null }, clearTitle, primary = true))
+                add(BigAction(restoreTitle, null, { onText(previous); cleared = null }, clearTitle))
             } else {
-                add(BigAction(Icons.Rounded.Delete, clearTitle, null, clear.takeUnless { empty }, restoreTitle))
+                add(BigAction(clearTitle, null, clear.takeUnless { empty }, restoreTitle))
             }
             add(
                 BigAction(
-                    if (flipped) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.SwapVert,
                     if (flipped) backTitle else flipTitle,
                     flipHint.takeUnless { flipped },
                     { flipped = !flipped }.takeUnless { empty },
                     if (flipped) flipTitle else backTitle,
-                    primary = true,
                 ),
             )
-            if (showSpeak) add(BigAction(Icons.AutoMirrored.Rounded.VolumeUp, tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
-            add(BigAction(Icons.Rounded.Close, tr("סגירה", "Close"), null, onClose))
+            if (showSpeak) add(BigAction(tr("השמעה", "Speak"), null, onSpeak.takeUnless { empty }))
+            add(BigAction(tr("סגירה", "Close"), null, onClose))
         }
         if (notSpoken || showSpeak) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -319,12 +308,10 @@ private fun BigTextButton(button: BigAction, look: CaptionTheme, labelStyle: Tex
 }
 
 private class BigAction(
-    val icon: ImageVector,
     val title: String,
     val hint: String?,
     val action: (() -> Unit)?,
     val alternateTitle: String? = null,
-    val primary: Boolean = false,
 )
 
 private const val FONT_SIZE = 52.0

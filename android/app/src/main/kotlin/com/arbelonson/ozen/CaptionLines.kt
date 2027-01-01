@@ -34,13 +34,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +56,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -237,13 +229,13 @@ private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
 @Composable
 internal fun JumpToLatest(title: String, look: CaptionTheme, modifier: Modifier, onTap: () -> Unit) {
     CaptionJump(
-        title, Icons.Rounded.ArrowDownward, look, modifier.padding(bottom = 8.dp),
+        title, look, modifier.padding(bottom = 8.dp),
         onClickLabel = tr("מעבר לשורה האחרונה", "Jump to the last line"), onTap = onTap,
     )
 }
 
 @Composable
-private fun CaptionJump(title: String, icon: ImageVector, look: CaptionTheme, modifier: Modifier, onClickLabel: String? = null, onTap: () -> Unit) {
+private fun CaptionJump(title: String, look: CaptionTheme, modifier: Modifier, onClickLabel: String? = null, onTap: () -> Unit) {
     val shape = MaterialTheme.shapes.medium
     Row(
         modifier = modifier
@@ -333,7 +325,7 @@ private fun QuietGapDivider(gap: QuietGap, captionSize: Double, look: CaptionThe
 internal fun AwayJump(count: Int, look: CaptionTheme, onTap: () -> Unit) {
     CaptionJump(
         tr("מה שנאמר בינתיים · %1", "What was said meanwhile · %1", listOf(ConversationStats.linesText(count))),
-        Icons.Rounded.ArrowUpward, look, Modifier, onTap = onTap,
+        look, Modifier, onTap = onTap,
     )
 }
 

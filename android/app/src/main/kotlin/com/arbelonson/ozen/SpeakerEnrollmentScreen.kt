@@ -23,11 +23,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -226,7 +221,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
                 tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", listOf(NumberText.numeral(RECORDING_SECONDS))),
                 record,
                 Modifier.fillMaxWidth().padding(vertical = OzenSpacing.Unit),
-                icon = if (largeText) null else Icons.Rounded.Mic,
                 enabled = name.isNotBlank() && !askingMicrophone,
             )
         }
@@ -292,7 +286,6 @@ private fun RecordingControls(fraction: Double, speakers: SpeakerBook, stop: () 
                 tr("עצירה בלי לשמור", "Stop without saving"),
                 stop,
                 Modifier.fillMaxWidth().padding(top = OzenSpacing.Unit),
-                icon = if (LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE) null else Icons.Rounded.Stop,
             )
         }
     }

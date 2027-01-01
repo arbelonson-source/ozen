@@ -13,10 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -135,7 +131,6 @@ private fun DonationRow(donation: DonationAddress) {
                         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(donation.coin, donation.address))
                         copied = true
                     },
-                    icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

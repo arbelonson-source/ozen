@@ -24,11 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -120,7 +115,6 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
                     PrimaryButton(
                         tr("שליחה למי שעוזר לכם", "Send to whoever helps you"),
                         onClick = { send() },
-                        icon = Icons.Rounded.Share,
                         enabled = !building,
                         modifier = Modifier.fillMaxWidth().semantics { onClick(label = hint) { send(); true } },
                     )
@@ -174,7 +168,6 @@ internal fun HelperMessageButton(message: String) {
         // A phone with no messages app: the words on the status line still say what to do.
         onClick = { runCatching { uris.openUri(message) } },
         modifier = Modifier.fillMaxWidth().testTag("helper-message"),
-        icon = Icons.Rounded.Sms,
     )
 }
 

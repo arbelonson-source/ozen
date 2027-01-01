@@ -48,37 +48,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -106,12 +87,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -138,12 +115,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,7 +127,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import com.arbelonson.ozen.core.ByteSize
-import com.arbelonson.ozen.core.CaptionColours
 import com.arbelonson.ozen.core.CaptionConfidence
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.ConversationStats
@@ -189,7 +162,6 @@ import com.arbelonson.ozen.ui.SettingSwitchRow
 import com.arbelonson.ozen.ui.SettingsGroup
 import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.TrailingValue
-import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -470,7 +442,6 @@ fun HistoryScreen(
                     val message = HistoryTexts.emptyMessage(search.query, saving, chosen)
                     if (search.showsAll) {
                         EmptyState(
-                            icon = Icons.Rounded.History,
                             title = tr("שיחות", "Conversations"),
                             body = message,
                             modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -505,7 +476,6 @@ fun HistoryScreen(
                         if (onTranscribe != null) item {
                             SettingRow(
                                 tr("המרת הקלטה לטקסט", "Transcribe a recording"),
-                                icon = Icons.Rounded.UploadFile,
                                 subtitle = if (compactList) null else tr("הודעה קולית, הרצאה או סרטון. ההקלטה נשארת בטלפון.", "A voice note, lecture or video. The recording stays on this phone."),
                                 onClick = { pickRecording.launch(arrayOf("audio/*", "video/*")) },
                                 modifier = Modifier.testTag("history-transcribe"),
@@ -1187,7 +1157,7 @@ internal fun ConversationScreen(
     val shareAtTop = LocalDensity.current.fontScale >= 1.3f && loaded?.starred?.isNotEmpty() == true
     val shareActions: @Composable (Boolean) -> Unit = { compact ->
         val record = checkNotNull(loaded?.record)
-        ActionChip(Icons.Rounded.Share, tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, record, marksUncertain, languageCode) } } })
+        ActionChip(tr("שיתוף", "Share"), onClick = { scope.launch { shareOrSayFull(context) { shareSheet(context, record, marksUncertain, languageCode) } } })
         ConversationActions(
             compact = compact,
             onSubtitles = { scope.launch { shareOrSayFull(context) { subtitlesShareSheet(context, record, languageCode) } } },
@@ -1200,11 +1170,10 @@ internal fun ConversationScreen(
         val shown = loaded
         when {
             shown == null && cantRead -> EmptyState(
-                Icons.Rounded.History,
                 tr("אי אפשר לקרוא את השיחה כרגע", "The conversation can’t be read just now"),
                 tr("השיחה עדיין שמורה בטלפון. מנסים שוב בעוד כמה שניות.", "It’s still saved on the phone. Trying again in a few seconds."),
             ) {
-                TonalButton(tr("נסו שוב", "Try again"), onClick = { readTries++ }, icon = Icons.Rounded.Refresh)
+                TonalButton(tr("נסו שוב", "Try again"), onClick = { readTries++ })
             }
             shown == null -> LoadingNote()
             shown.record == null -> Text(tr("השיחה לא נמצאה", "Conversation not found"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
@@ -1232,7 +1201,6 @@ internal fun ConversationScreen(
                             if (shown.matches.size > 1) {
                                 val current = shown.matches.indexOf(selectedLine).takeIf { it >= 0 }
                                 ConversationJumps(
-                                    Icons.Rounded.KeyboardArrowDown,
                                     SearchMatches.nextTitle(current ?: 0, shown.matches.size),
                                     tr("התוצאה הקודמת", "Previous match"),
                                 ) { backwards ->
@@ -1246,7 +1214,6 @@ internal fun ConversationScreen(
                                 val starAt = shown.starred.indexOf(selectedLine).takeIf { it >= 0 }
                                 val title = SearchMatches.starredTitle(starAt ?: 0, shown.starred.size, starAt != null)
                                 ConversationJumps(
-                                    Icons.Rounded.Star,
                                     title,
                                     if (shown.starred.size > 1) tr("השורה המסומנת הקודמת", "Previous starred line") else null,
                                 ) { backwards ->
@@ -1437,14 +1404,14 @@ internal fun DeletionFailed(onClose: () -> Unit) {
 }
 
 @Composable
-private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, step: (Boolean) -> Unit) {
+private fun ConversationJumps(next: String, previous: String?, step: (Boolean) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (previous != null) {
             TextButton(onClick = { step(true) }, modifier = Modifier.semantics { contentDescription = previous }) {
                 Text(previous)
             }
         }
-        ActionChip(icon, next, prominent = true, onClick = { step(false) })
+        ActionChip(next, prominent = true, onClick = { step(false) })
     }
 }
 
@@ -1455,14 +1422,14 @@ internal fun ConversationActions(compact: Boolean, onSubtitles: () -> Unit, onNa
     val delete = tr("מחיקה", "Delete")
     val error = MaterialTheme.colorScheme.error
     if (!compact) {
-        ActionChip(Icons.Rounded.Subtitles, subtitles, onClick = onSubtitles)
-        ActionChip(Icons.Rounded.Edit, name, onClick = onName)
-        ActionChip(Icons.Rounded.Delete, delete, onClick = onDelete, colour = error)
+        ActionChip(subtitles, onClick = onSubtitles)
+        ActionChip(name, onClick = onName)
+        ActionChip(delete, onClick = onDelete, colour = error)
         return
     }
     var expanded by remember { mutableStateOf(false) }
     Box {
-        ActionChip(Icons.Rounded.MoreHoriz, tr("עוד", "More"), onClick = { expanded = true })
+        ActionChip(tr("עוד", "More"), onClick = { expanded = true })
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(subtitles) },
@@ -1482,7 +1449,6 @@ internal fun ConversationActions(compact: Boolean, onSubtitles: () -> Unit, onNa
 
 @Composable
 private fun ActionChip(
-    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     prominent: Boolean = false,
@@ -1497,8 +1463,8 @@ private fun ActionChip(
 }
 
 @Composable
-internal fun LoadingNote(icon: ImageVector = Icons.Rounded.History) {
-    ProgressState(icon, tr("רק רגע", "Just a moment"), Modifier.padding(top = 48.dp))
+internal fun LoadingNote() {
+    ProgressState(tr("רק רגע", "Just a moment"), Modifier.padding(top = 48.dp))
 }
 
 @Composable

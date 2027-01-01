@@ -13,13 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -130,7 +123,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
     val stats = now.stats
     SettingsPageFrame(tr("אבחון", "Diagnostics"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         Spacer(Modifier.height(OzenSpacing.Unit))
-        PrimaryButton(tr("שליחת הדוח", "Send report"), onClick = { scope.launch { context.startActivity(reportSheet(report())) } }, icon = Icons.Rounded.Share, modifier = Modifier.fillMaxWidth())
+        PrimaryButton(tr("שליחת הדוח", "Send report"), onClick = { scope.launch { context.startActivity(reportSheet(report())) } }, modifier = Modifier.fillMaxWidth())
         TonalButton(
             if (copied) tr("הועתק", "Copied") else tr("העתקת הדוח", "Copy report"),
             onClick = {
@@ -139,7 +132,6 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                     copied = true
                 }
             },
-            icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
             modifier = Modifier.fillMaxWidth(),
         )
         if (HomeServer.url(now.settings.homeServerAddress) != null && now.homeServerCodeSaved) {
@@ -159,7 +151,6 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                         }
                     }
                 },
-                icon = Icons.Rounded.Computer,
                 enabled = !sendingHome,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -255,7 +246,6 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                     reread += 1
                 }
             },
-            icon = Icons.Rounded.Flag,
             modifier = Modifier.align(Alignment.Start),
         )
         marked?.let { keptSound -> ProblemMarkedDialog(keptSound, markedWithCaptions, onDismiss = { marked = null }) }
@@ -400,7 +390,6 @@ private fun ClipRow(title: String, onSend: () -> Unit, onDelete: () -> Unit) {
                     onLongClick(label = delete) { menu = true; true }
                     customActions = listOf(CustomAccessibilityAction(delete) { onDelete(); true })
                 },
-            icon = Icons.Rounded.AudioFile,
             onClick = onSend,
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
