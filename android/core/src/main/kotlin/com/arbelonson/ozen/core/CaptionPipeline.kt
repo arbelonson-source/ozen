@@ -3615,8 +3615,13 @@ class CaptionPipeline(
             if (!previously.isSettled && !incoming.isCutOff && span != null && hasReplyAfterReader(span)) {
                 val draft = comparableWords(previously.text)
                 val words = comparableWords(token.text)
+                // A revised private prefix needs two unchanged words at its
+                // end. A change at the boundary could belong to either voice.
+                val revised = draft.size >= 3 && words.size > draft.size &&
+                    (draft.size - 2 until draft.size).all { draft[it].isNotEmpty() && draft[it].equals(words[it], ignoreCase = true) } &&
+                    draft.indices.count { !draft[it].equals(words[it], ignoreCase = true) } == 1
                 if (draft.isNotEmpty() && words.size > draft.size &&
-                    draft.indices.all { draft[it].equals(words[it], ignoreCase = true) }
+                    (revised || draft.indices.all { draft[it].equals(words[it], ignoreCase = true) })
                 ) {
                     val reply = splitWords(token.text).drop(draft.size).joinToString(" ")
                     enriched = enriched.copy(text = reply, uncertainWords = enriched.uncertainWords.filter { reply.contains(it) })

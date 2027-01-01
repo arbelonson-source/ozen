@@ -3896,7 +3896,13 @@ public final class CaptionPipeline {
             if !previously.isSettled, !cutOff, let span, hasReplyAfterReader(span) {
                 let draft = Self.comparableWords(previously.text).map { $0.lowercased() }
                 let words = Self.comparableWords(token.text).map { $0.lowercased() }
-                if !draft.isEmpty, words.count > draft.count, words.starts(with: draft) {
+                // A revised private prefix needs two unchanged words at its
+                // end. A change at the boundary could belong to either voice.
+                let revised = draft.count >= 3 && words.count > draft.count &&
+                    draft.suffix(2).allSatisfy { !$0.isEmpty } &&
+                    words.prefix(draft.count).suffix(2).elementsEqual(draft.suffix(2)) &&
+                    draft.indices.filter { draft[$0] != words[$0] }.count == 1
+                if !draft.isEmpty, words.count > draft.count, words.starts(with: draft) || revised {
                     enriched.text = token.text.split(whereSeparator: \.isWhitespace).dropFirst(draft.count).joined(separator: " ")
                     enriched.uncertainWords = enriched.uncertainWords.filter { enriched.text.contains($0) }
                     withheldLines.remove(token.utteranceID)
