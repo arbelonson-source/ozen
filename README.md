@@ -50,7 +50,7 @@ You can still find and delete earlier conversations there.
 > Confirm names, amounts and times with the speaker. Even confident-looking
 > captions can contain mistakes.
 
-**In development.** Tap the question mark beside a doubtful caption to
+From 0.4.3, tap the question mark beside a doubtful caption to
 ask for a repeat aloud when a voice is available. If you’re setting up
 Ozen for someone else, you can also [leave a number for help](docs/getting-started.md#the-caption-screen).
 
@@ -137,7 +137,7 @@ covers conversations, voice profiles, backups and notifications.
 
 ## Installing on Android
 
-**Android build 129 can close at startup.** [Build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+**Android build 129 can close at startup.** [Build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
 includes the fix. If you installed Ozen from GitHub, download
 `Ozen.apk` under **Assets** and [install it over your existing copy](docs/install.md#android).
 If you installed from a store, update through that store. Keep the app
@@ -153,10 +153,11 @@ A copy signed with a free Apple ID usually needs weekly renewal.
 ## Status
 
 [Ozen 0.4.1](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
-The latest GitHub release, [build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131),
-includes Ozen 0.4.2 for iPhone and iPad and 0.4.131 for Android.
+The latest GitHub release, [build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132),
+includes Ozen 0.4.3 for iPhone and iPad and 0.4.132 for Android.
+Ozen 0.4.3 is also on TestFlight.
 
-[What changed in 0.4.2](docs/release-notes/0.4.2.md) ·
+[What changed in 0.4.3](docs/release-notes/0.4.3.md) ·
 [Latest release](https://github.com/arbelonson-source/ozen/releases/latest) ·
 [What we’ve tested](docs/status.md)
 
