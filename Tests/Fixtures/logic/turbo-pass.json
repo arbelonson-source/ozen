@@ -1,0 +1,12 @@
+[
+    {"seconds": 0.5, "keep": true},
+    {"seconds": 0.8, "keep": true},
+    {"seconds": 1.0, "keep": true},
+    {"seconds": 1.4, "keep": true},
+    {"seconds": 1.5, "keep": true},
+    {"seconds": 1.6, "keep": false},
+    {"seconds": 2.0, "keep": false},
+    {"seconds": 2.4, "keep": false},
+    {"seconds": 3.0, "keep": false},
+    {"seconds": 5.0, "keep": false}
+]

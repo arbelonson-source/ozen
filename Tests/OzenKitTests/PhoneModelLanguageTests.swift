@@ -183,7 +183,7 @@ struct PhoneModelLanguageTests {
     @Test("a Turbo that is only a little behind is recommended for Hindi over a Small that can't write it")
     func turboOverSmallInHindi() {
         let turbo = "large-v3-v20240930_626MB"
-        let measurement = LivePassMeasurement(variant: turbo, averageSeconds: InferenceCadence.baseSeconds * 1.5, passes: 30, fitEligible: true)
+        let measurement = LivePassMeasurement(variant: turbo, averageSeconds: 1.6, passes: 30, fitEligible: true)
         let check = DeviceModelCheck(deviceName: "test", supported: everySize, measurement: measurement, checkedAt: 1)
         #expect(DeviceModelAdvisor.recommendedVariant(for: .hindi, on: check) == turbo)
         #expect(DeviceModelAdvisor.recommendedVariant(for: .english, on: check) == "small")

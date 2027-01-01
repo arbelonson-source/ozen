@@ -1,6 +1,12 @@
 {
  "about": "Cases for how a caption is split into display lines and directed, read by both OzenKitTests (CaptionLayoutSharedCasesTests, Swift) and core CaptionLayoutSharedCasesTest (Kotlin). They cover right-to-left Hebrew and Arabic, numbers and Latin words inside them, very long words, punctuation at line ends and emoji; the kinds are those of caption-text.json: readableText, copiedText, and displayText, directed and readsRightToLeft per language code (languages that give the same answer share a key, \"he,ar\"). Invisible direction marks are written as \\u escapes. The expected answers were written from the Swift side and checked by the Kotlin one. A case may carry android and androidWhy: the Android phone's whole answer where it differs from expected, and why.",
  "cases": [
+  {"kind": "copiedText", "input": "קוד 12 34 56 עבור Zoom", "expected": "קוד \u206612 34 56\u2069 עבור Zoom"},
+  {"kind": "displayText", "input": "קוד 12 34 56 עבור Zoom", "expected": {"he": "\u200fקוד \u206612\u00a034\u00a056\u2069 עבור Zoom"}},
+  {"kind": "copiedText", "input": "הקוד: 01 23 45", "expected": "הקוד: \u206601 23 45\u2069"},
+  {"kind": "copiedText", "input": "رمز 12 34 56", "expected": "رمز \u206612 34 56\u2069"},
+  {"kind": "copiedText", "input": "כמויות 12 34 56", "expected": "כמויות 12 34 56"},
+  {"kind": "copiedText", "input": "קוד 12 34 567", "expected": "קוד 12 34 567"},
   {"kind": "readableText", "input": "שלום עולם", "expected": "שלום עולם"},
   {"kind": "copiedText", "input": "שלום עולם", "expected": "שלום עולם"},
   {"kind": "displayText", "input": "שלום עולם", "expected": {"he,ar": "\u200fשלום עולם", "en": "שלום עולם"}},
