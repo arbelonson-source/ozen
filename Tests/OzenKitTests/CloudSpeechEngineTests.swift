@@ -250,7 +250,7 @@ struct CloudSpeechEngineTests {
             try await Task.sleep(for: .seconds(1))
             await gate.open()
             #expect(finished == 0)
-            #expect(await eventually(within: .seconds(2)) { finished == 1 })
+            #expect(await eventually { finished == 1 })
             #expect(pipeline.segments.map(\.text) == ["Private number", "Private name"])
             #expect(pipeline.historyExcludedIDs == Set(pipeline.segments.map(\.id)))
             return

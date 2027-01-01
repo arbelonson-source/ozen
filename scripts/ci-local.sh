@@ -36,7 +36,9 @@ step run-on-emulator bash scripts/test-run-on-emulator.sh
 step release-scripts python3 -m unittest discover -s scripts/model-release -p "test_*.py"
 step cloud-trial python3 -m unittest discover -s scripts/cloud-trial -p "test_*.py"
 step sound-alerts python3 -m unittest discover -s scripts/sound-alerts -p "test_*.py"
-step swift-test swift test
+long_tests=$(sed -n "s/^ *LONG_TESTS: '\(.*\)'$/\1/p" .github/workflows/ci.yml)
+step swift-test-long swift test --filter "$long_tests"
+step swift-test swift test --skip "$long_tests"
 step server-tests bash -c "cd server && python3 -m unittest -q test_ozen_server test_protocol_shared_cases test_pairing test_try_server test_lan_tls && python3 -m unittest -q test_wait_ready"
 step android bash -c "python3 scripts/third-party-notices.py && cd android && ./gradlew -q :core:test :app:testDebugUnitTest :app:assembleDebug && bash check-apk.sh"
 rm -f /tmp/ozen-ci-local.$$

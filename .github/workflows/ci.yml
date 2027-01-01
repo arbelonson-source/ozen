@@ -42,6 +42,8 @@ jobs:
     # A hung test would otherwise hold the runner for GitHub's six-hour
     # default; the whole job normally takes about a minute.
     timeout-minutes: 15
+    env:
+      LONG_TESTS: '\.(LongLineReadingTests|DangerDeliveryTests|SmokeAlarmPatternTests|SmokeAlarmSharedCasesTests|CarbonMonoxideAlarmPatternTests)/'
     steps:
       - uses: actions/checkout@v7
       - name: Check translations
@@ -95,7 +97,13 @@ jobs:
           echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
       - run: swift --version
       - run: swift build
-      - run: swift test
+      # These compare thousands of readings on the main actor. In one process
+      # with the others they held it for over a minute, and tests that only
+      # wait for a caption ran into their time limits.
+      - name: Swift tests, the long comparisons
+        run: swift test --filter "$LONG_TESTS"
+      - name: Swift tests, all others
+        run: swift test --skip "$LONG_TESTS"
       # The home server's own checks: faster-whisper and the GPU are stood
       # in for; the rest of its requirements are installed within the same
       # bounds a home computer gets (numpy, qrcode for pairing, cryptography

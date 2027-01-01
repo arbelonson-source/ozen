@@ -2841,18 +2841,18 @@ struct PauseAnswerTests {
             #expect(pipeline.segments.map(\.text) == [CaptionStabilizer.cutOffMark])
             return
         }
-        #expect(await eventually(within: .seconds(2)) { pipeline.segments.map(\.text) == [words[0]] })
+        #expect(await eventually { pipeline.segments.map(\.text) == [words[0]] })
         #expect(pipeline.historyExcludedIDs == [id])
         if mode == "live" || mode == "older first" {
             #expect(finished == 0)
             engine.emit(TranscriptToken(utteranceID: UUID(), text: words[1], isFinal: true, timestamp: 1_001))
             if mode == "older first" { engine.endStream() }
-            #expect(await eventually(within: .seconds(2)) {
+            #expect(await eventually {
                 pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }.map(\.text) == [words[1]]
             })
         }
         if mode != "live" {
-            #expect(await eventually(within: .seconds(1)) { finished == 1 })
+            #expect(await eventually { finished == 1 })
         }
     }
 
