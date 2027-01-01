@@ -69,7 +69,7 @@ class CaptionPipelineFallbackSilentMicrophoneTest {
     }
 
     @Test
-    fun `a delivered generic notice is revised quietly when the reason becomes a silent microphone`() {
+    fun `a delivered generic notice alerts again when the reason becomes a silent microphone`() {
         val notice = StoppedCaptionsNotice()
         val generic = StoppedCaptionsNotice.Cause.SoundAlertsNotWorking
         val silent = StoppedCaptionsNotice.Cause.SoundAlertsMicrophoneSilent
