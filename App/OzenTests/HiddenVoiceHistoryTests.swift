@@ -146,7 +146,7 @@ extension HomeHistoryStreamTests {
             try #require(await eventually { model.segments.count == 1 })
             model.persistHistory(ended: false)
             let id = try #require(model.savedConversationID(holdingLineAt: 0))
-            try model.deleteConversation(id: id)
+            try await model.deleteConversation(id: id)
         } else {
             try model.deleteAllConversations()
         }

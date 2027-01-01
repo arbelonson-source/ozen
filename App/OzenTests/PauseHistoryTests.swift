@@ -26,7 +26,7 @@ struct PauseHistoryTests {
         try #require(await eventually { model.segments.count == 1 && !engine.samplesSeen.isEmpty })
         await model.togglePause()
         let id = try #require(model.savedConversationID(holdingLineAt: 0))
-        if delete { try model.deleteConversation(id: id) }
+        if delete { try await model.deleteConversation(id: id) }
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "No, Tuesday.", isFinal: true, timestamp: now))
         engine.endStream()
         if delete {
