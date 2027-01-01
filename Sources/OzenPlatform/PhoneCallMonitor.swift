@@ -3,11 +3,8 @@ import Foundation
 import CallKit
 #endif
 
-/// Whether a phone call is going on: a regular call, or one from an app
-/// that shows its calls like calls (WhatsApp and most others do). iOS may
-/// never say that the audio interruption a call caused is over; the end of
-/// the call itself is announced reliably, so this is how the app finds out
-/// it can take the microphone back.
+/// A call may end without an audio interruption notification. Ask the
+/// phone again even if the observer missed its own callback.
 @MainActor
 public final class PhoneCallMonitor {
     public private(set) var isCallInProgress = false
@@ -29,18 +26,42 @@ public final class PhoneCallMonitor {
         #endif
     }
 
+    public func refreshCalls() {
+        #if os(iOS)
+        report(Self.anyCallInProgress(CXCallObserver()))
+        #endif
+    }
+
+    /// The same off the main thread: a new observer waits for the phone's
+    /// answer, and during a call this is asked again and again.
+    public func refreshCallsInBackground() async {
+        #if os(iOS)
+        let asked = answers
+        let inProgress = await Task.detached { Self.anyCallInProgress(CXCallObserver()) }.value
+        // The phone reported something newer meanwhile.
+        guard asked == answers else { return }
+        report(inProgress)
+        #endif
+    }
+
     #if os(iOS)
     /// Reads the calls again rather than trusting the callback's order: a
     /// call that starts and ends quickly reports twice, and the two hops
     /// here may not arrive in that order.
     private func refresh() {
-        let inProgress = Self.anyCallInProgress(observer)
+        report(Self.anyCallInProgress(observer))
+    }
+
+    private var answers = 0
+
+    private func report(_ inProgress: Bool) {
+        answers += 1
         guard inProgress != isCallInProgress else { return }
         isCallInProgress = inProgress
         onChange?(inProgress)
     }
 
-    private static func anyCallInProgress(_ observer: CXCallObserver) -> Bool {
+    private nonisolated static func anyCallInProgress(_ observer: CXCallObserver) -> Bool {
         observer.calls.contains { !$0.hasEnded }
     }
     #endif
