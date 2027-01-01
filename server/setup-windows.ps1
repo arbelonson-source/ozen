@@ -272,8 +272,30 @@ if (-not $Quiet) {
 }
 
 New-Item -Force -ItemType Directory $Dir | Out-Null
-icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
+$userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trusted = @($userSid, 'S-1-5-18', 'S-1-5-32-544')
+function CheckOwner($item) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Choose a folder without links: $item" }
+    $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $trusted) { throw "The folder or a file in it has a different owner. Choose another folder for Ozen." }
+}
+CheckOwner (Get-Item -LiteralPath $Dir -Force)
+$children = @(Get-ChildItem -LiteralPath $Dir -Force)
+if ($children.Count -and !($children.Name -match '^(run\.cmd|\.ozen-install|ozen_server\.py|python-installer\.exe|python|pairing-code)$')) {
+    throw "Please choose an empty folder or an existing Ozen installation."
+}
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($sid in $trusted) {
+    $identity = [Security.Principal.SecurityIdentifier]::new($sid)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+}
+Set-Acl -LiteralPath $Dir -AclObject $acl
+if ($children.Count) {
+    Get-ChildItem -LiteralPath $Dir -Recurse -Force | ForEach-Object { CheckOwner $_ }
+    icacls "$Dir\*" /reset /T /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set permissions in $Dir." }
+}
 # SHA-256 of python-3.12.10-amd64.exe, as published by python.org (listed in the file's .spdx.json beside it).
 $pythonInstallerSha256 = '67B5635E80EA51072B87941312D00EC8927C4DB9BA18938F7AD2D27B328B95FB'
 $python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }

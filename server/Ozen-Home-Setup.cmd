@@ -25,17 +25,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12;" ^
   "$ProgressPreference='SilentlyContinue';" ^
   "$log=if ($env:OZEN_SETUP_LOG) { $env:OZEN_SETUP_LOG } else { Join-Path $env:USERPROFILE 'Ozen\setup.log' }; New-Item -Force -ItemType Directory (Split-Path -Parent $log) | Out-Null;" ^
-  "$d=Join-Path $env:TEMP 'ozen-setup';" ^
+  "$d=Join-Path $env:ProgramFiles ('Ozen-Setup-' + [guid]::NewGuid());" ^
   "try {" ^
-  "Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory $d | Out-Null;" ^
+  "New-Item -ItemType Directory $d | Out-Null;" ^
   "$z=Join-Path $d 'server.zip';" ^
   "$tag=$env:OZEN_RELEASE_TAG; $want=$env:OZEN_ZIP_SHA256;" ^
   "$url='https://github.com/arbelonson-source/ozen/releases/latest/download/ozen-home-server.zip'; if ($tag) { $url='https://github.com/arbelonson-source/ozen/releases/download/' + $tag + '/ozen-home-server.zip' };" ^
   "if ($env:GITHUB_ACTIONS -eq 'true' -and $env:OZEN_TEST_ZIP) { Copy-Item $env:OZEN_TEST_ZIP $z } else { Invoke-WebRequest -UseBasicParsing $url -OutFile $z };" ^
   "if ($want -and (Get-FileHash -Algorithm SHA256 $z).Hash -ne $want) { Remove-Item -Force $z; throw 'The setup files that were downloaded are not the ones published for this version, so they were not used. Please run this file again. If it keeps happening, tell whoever gave you Ozen.' };" ^
   "Expand-Archive $z $d;" ^
-  "} catch { Add-Content $log ('Could not download the setup files: ' + $_.Exception.Message); throw };" ^
-  "& (Join-Path $d 'setup-windows.ps1')"
+  "} catch { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; Add-Content $log ('Could not download the setup files: ' + $_.Exception.Message); throw };" ^
+  "try { & (Join-Path $d 'setup-windows.ps1'); exit $LASTEXITCODE } finally { Remove-Item -LiteralPath $d -Recurse -Force }"
 if errorlevel 1 (
     echo.
     echo Setting up did not finish. Please send the file "%OZEN_LOG%"

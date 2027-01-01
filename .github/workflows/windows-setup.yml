@@ -84,6 +84,14 @@ jobs:
           $env:OZEN_STUB_NO_CARD = '0'
           $env:OZEN_STUB_NAME = 'NVIDIA GeForce RTX 2080 Ti'; $env:OZEN_STUB_MIB = '11264'; $env:OZEN_STUB_CAP = '7.5'
           $big = 'C:\ozen-ci-big'
+          $other = 'C:\ozen-ci-owner'
+          New-Item -ItemType Directory $other | Out-Null
+          icacls $other /setowner '*S-1-5-32-545' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare ownership check' }
+          $r = Run 'Check installation owner' $other
+          Expect ($r.Code -ne 0 -and $r.Out -match 'different owner') 'setup checks ownership first'
+          Expect (!(Test-Path "$other\venv")) 'the other folder stays untouched'
+
           $r = Run 'RTX 2080 Ti, 11 GB' $big
           $r0 = $r
           Expect ($r.Code -eq 0) 'big card: setup exits 0'
@@ -114,7 +122,11 @@ jobs:
           Expect ($log.Contains('DRY RUN: the server is not started and not waited for')) 'big card: setup.log has the wait step'
           Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
 
+          icacls "$big\VERSION" /grant '*S-1-5-32-545:M' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare permissions check' }
           $r = Run 'Second run keeps the pairing code' $big
+          $rules = (Get-Acl "$big\VERSION").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+          Expect (!($rules.IdentityReference.Value -contains 'S-1-5-32-545')) 'updates restore private file permissions'
           Expect ($r.Code -eq 0) 'second run: exits 0'
           Expect ((Get-Content -Raw (Join-Path $big 'pairing-code')) -eq $code1) 'second run: pairing code unchanged'
 
