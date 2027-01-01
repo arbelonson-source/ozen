@@ -201,7 +201,7 @@ class ModelFitWatchTest {
 
     @Test
     fun `a model chosen by hand against the warning is not offered a swap, on this phone only`() {
-        val chosen = listOf(ModelFitWatch.dismissalKey(turbo.variant, phone))
+        val chosen = listOf(ModelFitWatch.choiceKey(turbo.variant, phone))
         assertNull(offer(measured(turbo, 2.0), turbo, UILanguage.English, dismissed = chosen))
         assertEquals(small.file, offer(measured(turbo, 2.0), turbo, UILanguage.English, dismissed = chosen, device = "Galaxy S10")?.file)
     }

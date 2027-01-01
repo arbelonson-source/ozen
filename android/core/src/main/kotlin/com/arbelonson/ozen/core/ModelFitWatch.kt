@@ -15,8 +15,6 @@ object ModelFitWatch {
             heat.rawValue < DeviceHeat.Serious.rawValue &&
             lowPowerMode
 
-    // A timing taken in battery saver only stands in when no normal timing of
-    // this model on this phone is saved: it must never overwrite one.
     fun keeps(saved: LiveMeasurement?, new: LiveMeasurement): Boolean =
         !new.lowPower || saved == null || saved.lowPower || saved.device != new.device || saved.file != new.file
 
@@ -32,6 +30,8 @@ object ModelFitWatch {
 
     fun dismissalKey(variant: String, device: String): String = "$variant|$device"
 
+    fun choiceKey(variant: String, device: String): String = "chosen|${dismissalKey(variant, device)}"
+
     fun offer(
         measurement: LiveMeasurement?,
         current: PhoneModel,
@@ -42,7 +42,7 @@ object ModelFitWatch {
     ): PhoneModel? {
         if (measurement == null || measurement.file != current.file) return null
         if (!measurement.fitEligible || !shouldSave(measurement.passes)) return null
-        if (dismissalKey(current.variant, device) in dismissed) return null
+        if (choiceKey(current.variant, device) in dismissed) return null
         if (PhoneModelEstimate.fit(current, measurement.gflops, totalMemoryBytes) == PhoneModelFit.KeepsUp) return null
         val lighter = PhoneModelEstimate.recommend(language, measurement.gflops, totalMemoryBytes)
         if (lighter.file == current.file || lighter.passGflop >= current.passGflop) return null
