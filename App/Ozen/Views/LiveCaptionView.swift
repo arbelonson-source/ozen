@@ -20,6 +20,7 @@ struct LiveCaptionView: View {
     /// them for its download, so it waits for a yes.
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
+    @State private var currentAlarmBottom: CGFloat = 0
     @State private var firstPastSoundBottom: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
     @State private var bannerIndicatorFlash = false
@@ -260,7 +261,8 @@ struct LiveCaptionView: View {
         let bar = foldSplit != nil ? 16 : controlBarHeight + 16
         return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar,
                                   fontSize: liveDisplay.fontSize,
-                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil)
+                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil,
+                                  currentAlarmBottom: currentSound?.event.importance == .critical ? currentAlarmBottom : nil)
     }
 
     private var currentSound: SoundAlert? {
@@ -465,11 +467,16 @@ struct LiveCaptionView: View {
             // rather than as heard just now. An older banner, kept up by
             // VoiceOver, stays beside it.
             if let alert = currentSound {
-                SoundAlertBanner(alert: alert) {
+                SoundAlertBanner(alert: alert, stackedWithDanger: alert.event.importance == .critical && !viewModel.awaySoundsShown.isEmpty) {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
-                .dynamicTypeSize(...(viewModel.awaySoundsShown.isEmpty ? DynamicTypeSize.accessibility5 : .large))
+                .dynamicTypeSize(...(viewModel.awaySoundsShown.isEmpty || alert.event.importance == .critical ? DynamicTypeSize.accessibility5 : .large))
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("bannerStack")).maxY
+                } action: { bottom in
+                    currentAlarmBottom = bottom
+                }
                 .padding(.horizontal, alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -485,7 +492,7 @@ struct LiveCaptionView: View {
             // the most important first, so a baby crying isn't lost behind
             // the doorbell that came after it.
             ForEach(viewModel.awaySoundsShown, id: \.alert.id) { away in
-                AwaySoundBanner(heard: away) {
+                AwaySoundBanner(heard: away, belowDanger: currentSound?.event.importance == .critical) {
                     withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
                         // behind it, came back without the time.

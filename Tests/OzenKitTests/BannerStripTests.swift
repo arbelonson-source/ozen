@@ -75,3 +75,14 @@ extension BannerStripTests {
         }
     }
 }
+
+extension BannerStripTests {
+    @Test("A current danger alarm takes priority over past sounds but leaves one caption")
+    func currentAlarm() {
+        let shown = BannerStrip.height(banners: 500, screen: 375, controlBar: 106, fontSize: 64,
+                                       firstPastSoundBottom: 400, currentAlarmBottom: 110)
+        #expect(shown == 138)
+        let capped = BannerStrip.height(banners: 500, screen: 375, controlBar: 106, fontSize: 64, currentAlarmBottom: 300)
+        #expect(abs(375 - capped - 106 - (24 + 64 * 1.6)) < 0.001)
+    }
+}

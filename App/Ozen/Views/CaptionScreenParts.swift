@@ -379,6 +379,7 @@ struct SoundAlertBanner: View {
     /// The time a sound heard while the app was away was heard: said
     /// instead of "Heard just now", and it doesn't hop.
     var heardAt: String? = nil
+    var stackedWithDanger = false
     let onDismiss: () -> Void
     private var heardWhileAway: String? {
         heardAt.map(Self.heardWhileAway(at:))
@@ -391,6 +392,24 @@ struct SoundAlertBanner: View {
     /// The banner and the announcement VoiceOver makes as it arrives.
     static func spoken(_ alert: SoundAlert) -> String {
         SoundAlertSpeech.spoken(alert.event)
+    }
+
+    @ViewBuilder var stackedName: some View {
+        let name = Text(alert.event.name).bold()
+        if heardAt == nil {
+            name.font(.title2)
+                .fixedSize(horizontal: false, vertical: true)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        } else if stackedWithDanger {
+            ViewThatFits(in: .horizontal) {
+                name.font(.title2).fixedSize()
+                name.font(.headline).fixedSize()
+                name.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        } else {
+            name.font(.title2).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var soundAndTime: some View {
@@ -420,14 +439,25 @@ struct SoundAlertBanner: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             close.fixedSize()
                         }
-                        Text(alert.event.name)
-                            .font(.title2.bold())
-                            .fixedSize(horizontal: false, vertical: true)
+                        stackedName
                     }
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                } else if stackedWithDanger {
+                    VStack(alignment: .leading, spacing: 2) {
+                        stackedName
+                        HStack {
+                            Text(tr("שימו לב!", "Attention!")).font(.subheadline)
+                            Spacer()
+                            Text(tr("סגירה", "Close")).font(.headline.bold())
+                        }
+                        .dynamicTypeSize(...DynamicTypeSize.large)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 5)
                 } else {
                     BannerFrame { soundAndTime } close: { close }
                 }
@@ -447,6 +477,7 @@ struct SoundAlertBanner: View {
 /// with no hop, buzz or flash.
 struct AwaySoundBanner: View {
     let heard: AwaySound.Heard
+    var belowDanger = false
     let onDismiss: () -> Void
 
     private var time: String {
@@ -454,7 +485,7 @@ struct AwaySoundBanner: View {
     }
 
     var body: some View {
-        SoundAlertBanner(alert: heard.alert, heardAt: time, onDismiss: onDismiss)
+        SoundAlertBanner(alert: heard.alert, heardAt: time, stackedWithDanger: belowDanger, onDismiss: onDismiss)
             .accessibilityIdentifier("awaySoundBanner")
             .announcing("\(heard.alert.event.name). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
     }

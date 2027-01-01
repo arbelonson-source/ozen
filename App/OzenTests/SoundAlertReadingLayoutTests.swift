@@ -54,7 +54,7 @@ struct SoundAlertReadingLayoutTests {
 }
 
 extension SoundAlertReadingLayoutTests {
-    @Test("The first sound or warning stays whole above a full caption on the smallest phone", arguments: [UILanguage.hebrew, .german, .english])
+    @Test("The first sound or warning stays whole above a full caption on the smallest phone", arguments: UILanguage.allCases)
     func stackedSounds(_ language: UILanguage) throws {
         try Localization.$override.withValue(language) {
             let smoke = try #require(SoundEventCatalog.event(for: "smoke_detector"))
@@ -74,18 +74,30 @@ extension SoundAlertReadingLayoutTests {
                             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
                         return UIHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: .infinity)).height
                     }
-                    @MainActor func check<V: View>(_ first: V, pastFirst: Bool) {
+                    @MainActor func check<V: View>(_ first: V, pastFirst: Bool, danger: Bool = false) {
                         let bottom = height(first) + 8
                         let total = height(VStack(spacing: 8) { first; second }.padding(.top, 8).padding(.bottom, 4))
                         let shown = BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font,
-                                                       firstPastSoundBottom: pastFirst ? bottom : nil)
+                                                       firstPastSoundBottom: pastFirst ? bottom : nil,
+                                                       currentAlarmBottom: danger ? bottom : nil)
                         #expect(bottom <= shown + 0.5, "\(language) \(type) \(width) first \(bottom), strip \(shown)")
                         #expect(screen - shown - bar >= 24 + font * 1.6 - 0.01)
-                        if !pastFirst {
+                        if !pastFirst && !danger {
                             #expect(shown == BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font))
                         }
                     }
-                    check(SoundAlertBanner(alert: current, onDismiss: {}).dynamicTypeSize(...DynamicTypeSize.large), pastFirst: false)
+                    let live = SoundAlertBanner(alert: current, stackedWithDanger: true, onDismiss: {})
+                    let liveHeight = height(live.stackedName.padding(.horizontal, 16))
+                    let below = SoundAlertBanner(alert: past, heardAt: "11:59 PM", stackedWithDanger: true, onDismiss: {})
+                    let pastHeight = height(below.stackedName.padding(.horizontal, 16))
+                    #expect(liveHeight >= pastHeight, "\(language) \(type) live \(liveHeight), past \(pastHeight)")
+                    if largest {
+                        #expect(liveHeight > pastHeight)
+                        let minimum = height(Text(smoke.name).font(.title2.bold()).dynamicTypeSize(.accessibility2).padding(.horizontal, 16))
+                        #expect(liveHeight >= minimum)
+                    }
+                    check(live, pastFirst: false, danger: true)
+                    check(SoundAlertBanner(alert: past, stackedWithDanger: true, onDismiss: {}), pastFirst: false, danger: true)
                     check(SoundAlertsNotWorkingBanner(compact: true, microphoneSilent: false, claim: { false })
                         .padding(.horizontal, 16), pastFirst: false)
                     check(SoundAlertBanner(alert: current, heardAt: "11:58 PM", onDismiss: {}), pastFirst: true)
