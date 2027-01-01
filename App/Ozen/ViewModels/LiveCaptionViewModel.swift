@@ -323,7 +323,7 @@ public final class LiveCaptionViewModel {
     /// The phone answers no request for the microphone any more.
     private var microphoneAnswersNothing = false
     var microphoneIsStuck: Bool {
-        microphoneAnswersNothing && (isInterruptedBySystem || pipeline.phase.failure != nil)
+        microphoneAnswersNothing && (isInterruptedBySystem || pipeline.phase.failure?.kind == .audioSessionFailed)
     }
     private var interruptionWatch: Task<Void, Never>?
     private var recoveryTicket = UUID()
