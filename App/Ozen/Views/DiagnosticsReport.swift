@@ -19,6 +19,16 @@ struct DiagnosticsReport {
     var builtInRecognition: String? = nil
     var crashLines: [String] = MetricKitDiagnostics.reportLines()
 
+    var liveTiming: LivePassMeasurement? = nil
+
+    private var passTiming: String {
+        let saved = viewModel.settings.deviceModelCheck(on: DeviceModelTable.currentDeviceName)?.measurement
+        guard let timing = liveTiming ?? saved else { return "-" }
+        let source = liveTiming == nil ? "saved" : "current"
+        let seconds = String(format: "%.2f", timing.averageSeconds)
+        return "\(seconds) (\(timing.passes) passes, \(timing.variant), \(source))"
+    }
+
     /// The report as the caption screen sends it: "Ozen on this phone: a
     /// captions problem was marked at 14:02." above the report itself.
     func forHelper(markedAt: TimeInterval) -> String {
@@ -45,6 +55,7 @@ struct DiagnosticsReport {
         lock screen: setting \(viewModel.display.lockScreenCaptions) allowed by iOS: \(viewModel.lockScreenCaptionsAllowedBySystem) showing: \(viewModel.lockScreenCaptionsShowing) last refused: \(viewModel.lockScreenCaptionsLastStartFailure ?? "-")
         settings save error: \(viewModel.settingsSaveError ?? "-") history save error: \(viewModel.historySaveFailure ?? "-") notifications allowed: \(notificationReach?.report ?? "not asked") notification error: \(AlertNotifier.shared.lastFailure ?? "-") haptics: \(AlertHapticPlayer.shared.supportsHaptics ? (AlertHapticPlayer.shared.lastFailure ?? "ok") : "unsupported") network: \(Self.describe(viewModel.pipeline.networkConditions)) cellular downloads: \(viewModel.allowCellularModelDownload)
         model state: \(String(describing: modelState)) tokenizer cached: \(tokenizerCached) vocabulary: \(viewModel.vocabulary.count)
+        live seconds per pass: \(passTiming)
         thermal: \(ProcessInfo.processInfo.thermalState.rawValue) low power: \(ProcessInfo.processInfo.isLowPowerModeEnabled) battery: \(Self.batteryText) free space: \(Self.freeSpaceText)
         memory: used \(DeviceMemory.footprintBytes().map(Self.format(bytes:)) ?? "-") left \(DeviceMemory.availableBytes().map(Self.format(bytes:)) ?? "-") phone \(Self.format(bytes: Int64(clamping: ProcessInfo.processInfo.physicalMemory)))
         built-in recognition: \(builtInRecognition ?? "-")
