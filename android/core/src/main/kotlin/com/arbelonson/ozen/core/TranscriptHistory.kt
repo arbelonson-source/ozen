@@ -203,6 +203,7 @@ data class TranscriptSessionRecord(
      * none and keep reading by that offset.
      */
     val timeZoneId: String? = null,
+    val wordsFrozen: Boolean = false,
 ) {
     /** The offset to read a time of this conversation by: its own, or the phone's at that moment. */
     fun utcOffsetSeconds(orPhone: (Double) -> Int, at: Double): Int = utcOffsetSeconds(at) ?: orPhone(at)
@@ -275,6 +276,7 @@ data class TranscriptSessionRecord(
         if (titleIsAutomatic) put("titleIsAutomatic", true)
         languageCode?.let { put("languageCode", it) }
         if (cutShort) put("cutShort", true)
+        if (wordsFrozen) put("wordsFrozen", true)
         if (fromRecording) put("fromRecording", true)
         utcOffsetSeconds?.let { put("utcOffsetSeconds", it) }
         timeZoneId?.let { put("timeZoneId", it) }
@@ -371,6 +373,7 @@ data class TranscriptSessionRecord(
                 titleIsAutomatic = lenientHistory { container.optional("titleIsAutomatic")?.asHistoryBoolean() } ?: false,
                 // A value the reader cannot make sense of reads as none.
                 languageCode = lenientHistory { container.optional("languageCode")?.asHistoryString() }?.let(::plausibleLanguageCode),
+                wordsFrozen = lenientHistory { container.optional("wordsFrozen")?.asHistoryBoolean() } ?: false,
                 cutShort = lenientHistory { container.optional("cutShort")?.asHistoryBoolean() } ?: false,
                 fromRecording = lenientHistory { container.optional("fromRecording")?.asHistoryBoolean() } ?: false,
                 utcOffsetSeconds = lenientHistory { container.optional("utcOffsetSeconds")?.asHistoryInt() }?.let(::plausibleUtcOffset),
@@ -1423,6 +1426,7 @@ class TranscriptHistoryStore(
     fun fixText(segmentID: UUID, inSession: UUID, change: (String) -> String): Boolean {
         val file = fileFor(inSession)
         return patchRecordFile(file, writeSearchText = true, throwIfUnreadable = true) { object_ ->
+            if (object_["wordsFrozen"] == JsonPrimitive(true)) return@patchRecordFile null
             val lines = object_["segments"] as? JsonArray ?: return@patchRecordFile null
             val index = lines.indexOfFirst { rawSegmentID(it) == segmentID }
             if (index < 0) return@patchRecordFile null

@@ -207,8 +207,8 @@ class ConversationSaver(
     fun saveBeforeReading() = saveInBackground()
 
     /** [save] handed to the writer now, its record made there in turn with the other saves; the function returned waits for it. */
-    private fun writeInTurn(ended: Boolean, endedAt: Double?, made: (TranscriptSessionRecord) -> Unit = {}): Pair<Recording, () -> Boolean>? {
-        val recording = recording(ended, endedAt, speakerNames()) ?: return null
+    private fun writeInTurn(ended: Boolean, endedAt: Double?, made: (TranscriptSessionRecord) -> Unit = {}, freeze: Boolean = false): Pair<Recording, () -> Boolean>? {
+        val recording = recording(ended, endedAt, speakerNames(), freeze) ?: return null
         val written = writer.saveInTurn { recording.make().also(made) }
         deleteExpiredIfDue()
         return recording to written
@@ -232,7 +232,7 @@ class ConversationSaver(
      * the record is made when the function returned is called, on any
      * thread, from nothing that can change meanwhile.
      */
-    private fun recording(ended: Boolean, endedAt: Double?, names: (TranscriptSegment) -> String?): Recording? {
+    private fun recording(ended: Boolean, endedAt: Double?, names: (TranscriptSegment) -> String?, freeze: Boolean = false): Recording? {
         if (!settings().saveHistory) return null
         val shown = shownSince(lines().let { if (it is ChunkedList<TranscriptSegment>) it else it.toList() })
         val startedAt = ConversationBreak.start(listeningSince = this.startedAt, firstLineAt = shown.firstOrNull()?.startTimestamp) ?: return null
@@ -241,6 +241,7 @@ class ConversationSaver(
         val using = transcribing()
         return Recording(
             shown = shown,
+            frozen = freeze,
             names = names,
             id = id,
             startedAt = startedAt,
@@ -258,6 +259,7 @@ class ConversationSaver(
     /** What a save of a conversation is made of, read on the main thread: [make] builds the record on any thread, from nothing that can change meanwhile. */
     private class Recording(
         val shown: List<TranscriptSegment>,
+        val frozen: Boolean,
         val names: (TranscriptSegment) -> String?,
         val id: UUID,
         val startedAt: Double,
@@ -283,7 +285,7 @@ class ConversationSaver(
             languageCode = languageCode,
             utcOffsetSeconds = utcOffsetSeconds,
             timeZoneId = timeZoneId,
-        )
+        ).copy(wordsFrozen = frozen)
 
         fun sameAs(saved: Recording): Boolean =
             id == saved.id && startedAt == saved.startedAt && endedAt == saved.endedAt && engine == saved.engine &&
@@ -312,7 +314,13 @@ class ConversationSaver(
         return TranscriptSessionRecord.make(
             // Keep the public snapshot of a withdrawn or private line.
             from = record.shown.map { line ->
-                if (line.id in privateLineIDs) line else all[line.id] ?: line
+                val live = all[line.id]
+                when {
+                    live == null -> line
+                    record.frozen -> line.copy(speakerClusterID = live.speakerClusterID)
+                    line.id in privateLineIDs -> line
+                    else -> live
+                }
             },
             speakerName = speakerName,
             id = record.id,
@@ -325,7 +333,7 @@ class ConversationSaver(
             languageCode = record.languageCode,
             utcOffsetSeconds = record.utcOffsetSeconds,
             timeZoneId = record.timeZoneId,
-        )
+        ).copy(wordsFrozen = record.frozen)
     }
 
     /** A saved person's name changed: every saved conversation follows, not only those on screen. */
@@ -361,7 +369,7 @@ class ConversationSaver(
      */
     fun switchSaving(on: Boolean): () -> Unit {
         if (on == settings().saveHistory) return {}
-        val closing = closeInTurn(endedAt = currentLines.maxOfOrNull { it.lastUpdateTimestamp })
+        val closing = closeInTurn(endedAt = currentLines.maxOfOrNull { it.lastUpdateTimestamp }, freeze = !on)
         // Freeze the public prefix before a later final adds private words to the same line.
         if (!on) {
             for (line in lines()) if (!line.isSettled) privateLineIDs.add(line.id)
@@ -413,10 +421,10 @@ class ConversationSaver(
      * with its save handed to the writer now; the function returned waits
      * for that save, null when there was nothing to save.
      */
-    private fun closeInTurn(endedAt: Double?): (() -> Boolean)? {
+    private fun closeInTurn(endedAt: Double?, freeze: Boolean = false): (() -> Boolean)? {
         var written: (() -> Boolean)? = null
         if (settings().saveHistory) {
-            val saving = writeInTurn(ended = true, endedAt = endedAt)
+            val saving = writeInTurn(ended = true, endedAt = endedAt, freeze = freeze)
             closed[id] = Closed(saving?.first)
             closedLines = null
             written = saving?.second
@@ -727,8 +735,18 @@ class ConversationSaver(
             asked = true
             onScreen(line, change)
         }
-        if (result == WordFixResult.Saved && !asked) onMainThread { onScreen(segmentID, fix) }
+        if (result == WordFixResult.Saved && !asked) onMainThread {
+            if (closed[sessionID]?.record?.frozen == false) onScreen(segmentID, fix)
+        }
         return result
+    }
+
+    /** Null lets the live line take the edit. Frozen words belong only to the file. */
+    fun fixFrozenLine(segmentID: UUID, fix: WordFix): Boolean? {
+        val owner = closed.values.lastOrNull {
+            it.record?.frozen == true && it.record.shown.any { line -> line.id == segmentID }
+        }?.record ?: return null
+        return writer.fixTextNow(owner.id, segmentID) { WordFixes.apply(listOf(fix), it) } == WordFixResult.Saved
     }
 
     /**

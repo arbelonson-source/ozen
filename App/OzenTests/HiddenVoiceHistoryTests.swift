@@ -6,6 +6,107 @@ import Testing
 @Suite("History while a caption waits for voice identification")
 @MainActor
 struct HiddenVoiceHistoryTests {
+    @Test func frozenWords() async throws {
+        var changed = 0, leaked = 0, seed = 1453
+        func draw(_ n: Int) -> Int {
+            seed = seed * 48271 % 2147483647
+            return seed % n
+        }
+        for turn in 0..<2000 {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+            let dir = root.appendingPathComponent("history", isDirectory: true)
+            let history = TranscriptHistoryStore(directoryURL: dir)
+            let replay = draw(10) == 0
+            var settings = AppSettings.default
+            settings.engine = replay ? .cloud : .whisperKit
+            try store.save(settings)
+            let cloud = FakeEngine(kind: .cloud), phone = FakeEngine(kind: .whisperKit)
+            let now = Date().timeIntervalSince1970
+            let (pipeline, audio, _) = makePipeline(engines: [.cloud: cloud, .whisperKit: phone], now: { now })
+            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+            await model.start()
+            defer { pipeline.stop() }
+            let id = UUID()
+            func say(_ key: UUID, _ text: String, _ final: Bool = false) {
+                pipeline.handle(token: token(key, text, final: final, at: now))
+            }
+            func hear(_ value: Float) async throws {
+                let before = pipeline.stats.audioChunksReceived
+                audio.push(Array(repeating: value, count: 24_000))
+                try #require(await eventually { pipeline.stats.audioChunksReceived > before && !pipeline.isReadingVoice })
+            }
+            let finished = UUID()
+            say(finished, "settled", true)
+            if turn % 20 == 0 { say(UUID(), "also settled", true) }
+            if replay {
+                try await hear(0.2)
+                say(id, "first")
+                say(UUID(), "second")
+            } else {
+                say(id, "the PIN is")
+                try await hear(0.5)
+                say(id, "the PIN is okay")
+                try await hear(-0.5)
+                try await hear(-0.5)
+            }
+            let owner = try #require(model.savedConversationID(holdingLineAt: 0))
+            var expected = model.segments.map(\.text)
+            model.saveHistory = false
+            if turn % 2 == 0 { _ = pipeline.replaceText(ofSegment: finished, with: "private replacement") }
+            if replay {
+                cloud.endStream(throwing: EngineUnavailability(kind: .noInternet, detail: "gone"))
+                try #require(await eventually { pipeline.isCoveringForCloud && pipeline.phase.isListening })
+                try await hear(0.5)
+                phone.emit(token(UUID(), "private replay", final: true, at: now + 2))
+                try #require(await eventually { pipeline.segments.last?.text == "private replay" })
+            } else {
+                say(id, draw(2) == 0 ? "the PIN was private" : "the PIN was private okay", true)
+            }
+            try await hear(0.25)
+            say(UUID(), "private speech", true)
+            model.saveHistory = true
+            if turn % 3 != 2 {
+                let shown = model.segments.map(\.text)
+                _ = model.applyWordFix(WordFix(heard: "settled", written: "fixed"), always: true, lineID: finished, sessionID: turn % 3 == 0 ? owner : nil)
+                expected[0] = "fixed"
+                #expect(model.segments.map(\.text) == shown)
+                if turn % 20 == 0 && !replay {
+                    try await hear(0.3)
+                    say(UUID(), "now settled", true)
+                    #expect(model.segments.last?.text == "now fixed")
+                }
+                #expect(model.applyWordFix(WordFix(heard: "private", written: "unsafe"), always: false, lineID: finished, sessionID: owner) == .lineChanged)
+            }
+            if draw(2) == 0 { model.toggleStar(try #require(model.segments.first)) }
+            _ = model.nameSpeaker(of: try #require(model.segments.last), name: "Sam", onlyThisLine: true)
+            model.waitForHistorySaves()
+            if draw(2) == 0 { model.clearTranscript() }
+            model.waitForHistorySaves()
+            let reopened = TranscriptHistoryStore(directoryURL: dir)
+            if turn % 5 == 0 {
+                try reopened.replaceText(segmentID: finished, inSession: owner, with: "private after reopening")
+            }
+            if turn % 3 == 2 {
+                _ = TranscriptHistoryWriter(store: reopened).fixTextNow(sessionID: owner, segmentID: finished, with: WordFix(heard: "settled", written: "fixed"))
+                expected[0] = "fixed"
+            }
+            let record = try #require(reopened.load(id: owner))
+            if record.segments.map(\.text) != expected { changed += 1 }
+            if turn % 20 == 0 {
+                let exported = try #require(TranscriptHistoryStore.exportAllText([record], utcOffsetAt: { _ in 0 }, marksUncertain: false))
+                #expect(exported.contains("fixed") && !exported.contains("private"))
+            }
+            if reopened.listSummaries().contains(where: { file in
+                reopened.load(id: file.id)?.segments.contains { $0.text.contains("private") } == true
+            }) { leaked += 1 }
+        }
+        #expect(changed == 0)
+        #expect(leaked == 0)
+    }
+
     @Test("Turning History on before a guest is identified saves only the next line, even after reopening")
     func heldPrivateLineStaysOutOfHistory() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

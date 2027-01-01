@@ -60,7 +60,28 @@ public final class TranscriptHistoryWriter: Sendable {
     /// can't change meanwhile.
     public func saveInBackground(making make: @escaping @Sendable () -> TranscriptSessionRecord, onlyIfPresent: Bool = false, finished: (@Sendable () -> Void)? = nil) {
         queue.async { [store, failure, lastWritten, pendingRenames, pendingSaves] in
-            let record = make()
+            var record = make()
+            // A star or rename can arrive after a hand correction. The
+            // original screen snapshot no longer owns the words.
+            if record.wordsFrozen {
+                let current: TranscriptSessionRecord?
+                do {
+                    current = try pendingSaves.records[record.id] ?? store.loadThrowing(id: record.id)
+                } catch {
+                    _ = failure.capture { throw error }
+                    finished?()
+                    return
+                }
+                guard let current else { finished?(); return }
+                let labels = Dictionary(record.segments.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                record = current
+                for index in record.segments.indices {
+                    guard let update = labels[record.segments[index].id] else { continue }
+                    record.segments[index].speakerName = update.speakerName
+                    record.segments[index].speakerClusterID = update.speakerClusterID
+                    record.segments[index].isStarred = update.isStarred
+                }
+            }
             var saved = true
             if lastWritten.record != record {
                 let saving = pendingSaves.keepingManualTitle(in: record)
@@ -192,18 +213,25 @@ public final class TranscriptHistoryWriter: Sendable {
                 return .lineChanged
             }
             let waiting = pendingRenames.texts.last { $0.sessionID == sessionID && $0.segmentID == segmentID }?.text
-                ?? pendingSaves.records[sessionID]?.segments.first { $0.id == segmentID }?.text
-            let read: String?
+            let stored: TranscriptSessionRecord?
             do {
-                read = try waiting ?? store.loadThrowing(id: sessionID)?.segments.first { $0.id == segmentID }?.text
+                stored = try pendingSaves.records[sessionID] ?? (waiting == nil ? store.loadThrowing(id: sessionID) : nil)
             } catch {
                 return .unreadable
             }
-            guard let now = read else { return .lineChanged }
+            guard let now = waiting ?? stored?.segments.first(where: { $0.id == segmentID })?.text else { return .lineChanged }
             let text = WordFixes.apply([fix], to: now)
             guard text != now else { return .lineChanged }
             lastWritten.record = nil
-            Self.write(text, sessionID: sessionID, segmentID: segmentID, store: store, failure: failure, renames: pendingRenames, saves: pendingSaves)
+            if var record = stored, record.wordsFrozen {
+                guard let index = record.segments.firstIndex(where: { $0.id == segmentID }) else { return .lineChanged }
+                record.segments[index].text = text
+                let saved = failure.capture { try store.save(record) }
+                pendingSaves.records[sessionID] = saved ? nil : record
+                pendingRenames.dropTexts(of: record)
+            } else {
+                Self.write(text, sessionID: sessionID, segmentID: segmentID, store: store, failure: failure, renames: pendingRenames, saves: pendingSaves)
+            }
             return .saved
         }
     }
@@ -219,6 +247,7 @@ public final class TranscriptHistoryWriter: Sendable {
     /// a line its saved conversation doesn't have took away the warning of a
     /// write that had really been refused, while the phone was still full.
     private static func write(_ text: String, sessionID: UUID, segmentID: UUID, store: TranscriptHistoryStore, failure: FailureBox, renames: PendingRenames, saves: PendingSaves) {
+        if saves.records[sessionID]?.wordsFrozen == true { return }
         var tried = false
         let patched = failure.capture(counts: { _ in tried }) {
             try store.replaceText(segmentID: segmentID, inSession: sessionID, with: text) { tried = true }

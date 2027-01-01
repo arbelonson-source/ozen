@@ -414,7 +414,6 @@ public final class CaptionPipeline {
     /// lock screen), which SwiftUI's observation doesn't reach while the
     /// app is in the background.
     public var onCaptionsChanged: (() -> Void)?
-    public var onSplitLineRemoved: ((Int, UUID) -> Void)?
 
     public var inputLevel: Float { audio.inputLevel }
     /// The connection as last reported, for diagnostics; nil when unknown.
@@ -567,11 +566,6 @@ public final class CaptionPipeline {
     private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String], cuts: [Int])
     private var splitRoutes: [UUID: SplitRoute] = [:]
 
-    public var pendingSplitIDs: Set<UUID> {
-        var ids = Set(splitRoutes.keys)
-        for route in splitRoutes.values { ids.formUnion(route.parts) }
-        return ids
-    }
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -3677,14 +3671,19 @@ public final class CaptionPipeline {
                     j += 1
                 }
             }
-            // A complete question keeps its boundary. New words such as
-            // “No” before “sorry” start the answer.
-            if j > 0, let last = raw[j - 1].last, ".!?؟。！？".contains(last) { return j }
-            if cut == cuts.first, j == cut, draft.prefix(cut).elementsEqual(final.prefix(j)) { return j }
-            while i == cut, j < n, draft[i] != final[j], cost[i][j] == 1 + cost[i][j + 1],
-                  cost[i][j] != 1 + cost[i + 1][j + 1] {
-                j += 1
-            }
+            // Keep the aligned division unless the insertion completes
+            // a phrase on the left. A period may end a title or list marker.
+            guard j > 0, j < n, i == cut, draft[i] != final[j],
+                  cost[i][j] == 1 + cost[i][j + 1], cost[i][j] != 1 + cost[i + 1][j + 1] else { return j }
+            let left = final[j - 1], added = final[j]
+            let period = raw[j - 1].last == "."
+            let title = period && ["mr", "mrs", "ms", "dr", "prof"].contains(left)
+            let marker = period && !left.isEmpty && left.allSatisfy(\.isNumber)
+            let number = left.contains(where: { $0.isNumber }) || NumberWordProfile.isCountingWordInAnyLanguage(left)
+            let unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
+            let courtesy = ["yes", "no", "כן", "לא"].contains(left) && ["please", "thanks", "בבקשה", "תודה"].contains(added)
+            let ended = raw[j - 1].last.map { ".!?؟。！？".contains($0) } ?? false
+            if title || marker || (!ended && (unit || courtesy)) { j += 1 }
             return j
         }
     }
@@ -3708,7 +3707,6 @@ public final class CaptionPipeline {
                     if keywordLine == line { keywordLine = previous }
                     if cutBeforeKeywordLine == line { cutBeforeKeywordLine = previous }
                 }
-                onSplitLineRemoved?(index, line)
                 keywordHitSegmentIDs.remove(line)
                 incomingText[line] = nil
                 stats.hasOpenLine = stabilizer.hasOpenLine
