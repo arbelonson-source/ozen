@@ -342,7 +342,6 @@ private fun ModelFileStatus(
     }
     val hebrewOnly = if (model.isHebrewOnly && choosable) " · " + tr("עברית בלבד", "Hebrew only") else ""
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
         Text(place + hebrewOnly, style = MaterialTheme.typography.labelLarge, color = if (progress != null) colors.primary else colors.onSurface)
     }
     if (fraction != null) key(model.file) { ModelProgress(fraction, checking = progress?.checking == true) }

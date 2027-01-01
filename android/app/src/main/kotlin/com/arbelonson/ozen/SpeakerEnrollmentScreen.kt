@@ -241,7 +241,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
     if (noMicrophone) {
         AlertDialog(
             onDismissRequest = { noMicrophone = false },
-            icon = { Icon(Icons.Rounded.MicOff, contentDescription = null) },
             title = { Text(tr("אין גישה למיקרופון", "No microphone access")) },
             text = { DialogText(tr("כדי להקליט קול צריך גישה למיקרופון. אפשר לאשר אותה בהגדרות הטלפון.", "Recording a voice needs microphone access. You can allow it in the phone’s Settings.")) },
             confirmButton = {
@@ -256,7 +255,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
     if (mine?.saved == false) {
         AlertDialog(
             onDismissRequest = { SpeakerRecordings.outcome.value = null },
-            icon = { Icon(Icons.Rounded.Warning, contentDescription = null) },
             title = { Text(tr("ההקלטה קצרה או שקטה מדי", "The recording is too short or too quiet")) },
             text = { DialogText(tr("לא הצלחנו להפיק טביעת קול. ודאו שהמיקרופון הנכון נבחר ושהאדם מדבר לאורך כל ההקלטה.", "A voiceprint couldn’t be made. Make sure the right microphone is selected and the person speaks throughout the recording.")) },
             confirmButton = { TextButton(onClick = { SpeakerRecordings.outcome.value = null }) { Text(tr("אישור", "OK")) } },

@@ -37,7 +37,6 @@ fun ProgressState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit * 2, Alignment.CenterVertically),
     ) {
-        IconBadge(icon, size = 64.dp)
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
         if (percent != null) {
             val shown = percent.coerceIn(0, 100)

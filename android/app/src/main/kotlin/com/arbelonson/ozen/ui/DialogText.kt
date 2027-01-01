@@ -16,22 +16,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun DialogText(text: String, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
-    val background = AlertDialogDefaults.containerColor
     Text(
         text,
         modifier
-            .drawWithContent {
-                drawContent()
-                if (scroll.canScrollForward) {
-                    val fade = 32.dp.toPx().coerceAtMost(size.height / 2)
-                    val top = size.height - fade
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color.Transparent, background), startY = top, endY = size.height),
-                        topLeft = Offset(0f, top),
-                        size = Size(size.width, fade),
-                    )
-                }
-            }
             .verticalScroll(scroll),
     )
 }

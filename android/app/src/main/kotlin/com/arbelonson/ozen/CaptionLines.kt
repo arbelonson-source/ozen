@@ -524,8 +524,17 @@ private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: Capt
 
 @Composable
 internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
-    star?.invoke(Modifier)
-    DoubtLabel(colour, null)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (star != null) {
+            star(Modifier)
+        } else {
+            Text(
+                "· " + tr("מסומן", "Starred"), color = Color.Transparent, fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp, lineHeight = 1.35.em, modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
+        DoubtLabel(colour, null)
+    }
 }
 
 @Composable

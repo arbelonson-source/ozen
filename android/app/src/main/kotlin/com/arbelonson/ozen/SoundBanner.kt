@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,7 +45,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Whatshot
-import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -103,7 +104,7 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
             .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
         promoteDetail = critical,
-    ) { Icon(Icons.Rounded.Close, contentDescription = null) }
+    ) { Text(tr("סגירה", "Close"), fontWeight = FontWeight.Bold) }
 }
 
 internal fun missedSoundNote(at: String) =
@@ -119,7 +120,7 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss),
-    ) { Icon(Icons.Rounded.Close, contentDescription = null) }
+    ) { Text(tr("סגירה", "Close"), fontWeight = FontWeight.Bold) }
 }
 
 internal const val MISSED_SOUND = "missedSound"
@@ -153,8 +154,8 @@ internal fun NoticeBanner(
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
     val (container, content) = when (tone) {
-        NoticeTone.Emergency -> colors.errorContainer to colors.onErrorContainer
-        NoticeTone.Warning -> OzenColors.warningContainer(dark) to OzenColors.onWarningContainer(dark)
+        NoticeTone.Emergency -> colors.surfaceContainer to colors.error
+        NoticeTone.Warning -> colors.surfaceContainer to OzenColors.statusWarn(dark)
         NoticeTone.Info -> colors.secondaryContainer to colors.onSecondaryContainer
         NoticeTone.Quiet -> colors.surfaceContainerHigh to colors.onSurface
     }
@@ -174,18 +175,13 @@ internal fun NoticeBanner(
             }
         }
         Layout(content = {
-            if (tone == NoticeTone.Emergency) {
-                IconBadge(icon, size = 40.dp, container = colors.error, content = colors.onError)
-            } else {
-                IconBadge(icon, size = 40.dp, container = content.copy(alpha = 0.12f), content = content)
-            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
                 if (!promoteDetail && detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             }
             if (promoteDetail) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
             if (trailing != null) {
-                Box(Modifier.size(OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
+                Box(Modifier.heightIn(min = OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
                     CompositionLocalProvider(LocalContentColor provides content) { trailing() }
                 }
             }
@@ -193,12 +189,11 @@ internal fun NoticeBanner(
             val width = constraints.maxWidth
             val page = OzenSpacing.Page.roundToPx()
             val inset = 4.dp.roundToPx()
-            val top = OzenSpacing.Unit.roundToPx()
-            val badge = children[0].measure(Constraints(maxWidth = width))
-            val words = children[1]
-            val prompt = if (promoteDetail) children[2] else null
+            val top = if (promoteDetail) 2.dp.roundToPx() else OzenSpacing.Unit.roundToPx()
+            val words = children[0]
+            val prompt = if (promoteDetail) children[1] else null
             val action = if (trailing != null) children.last().measure(Constraints(maxWidth = width)) else null
-            val textStart = page + badge.width + 12.dp.roundToPx()
+            val textStart = page
             val textEnd = if (action == null) page else action.width + 2 * inset
             val inlineWidth = width - textStart - textEnd
             // Reflow before WholeWordsText has to shrink the longest word. At
@@ -212,25 +207,24 @@ internal fun NoticeBanner(
             val stacked = maxOf(required, promptWidth) > inlineWidth
             val room = (if (stacked) width - 2 * page else inlineWidth).coerceAtLeast(0)
             val text = words.measure(Constraints(maxWidth = room))
-            // On a tall alarm, use the empty space beside the icon for
+            // On a tall alarm, use the empty space beside Close for
             // “Attention!” to keep it away from the scroll fade.
-            val besideIcon = stacked && prompt != null && promptWidth <= inlineWidth
-            val cue = prompt?.measure(Constraints(maxWidth = if (besideIcon) inlineWidth else room))
-            val controlsHeight = maxOf(badge.height, action?.height ?: 0, cue?.takeIf { besideIcon }?.height ?: 0)
+            val besideAction = stacked && prompt != null && promptWidth <= inlineWidth
+            val cue = prompt?.measure(Constraints(maxWidth = if (besideAction) inlineWidth else room))
+            val controlsHeight = maxOf(action?.height ?: 0, cue?.takeIf { besideAction }?.height ?: 0)
             val gap = 2.dp.roundToPx()
-            val wordsHeight = text.height + if (cue != null && !besideIcon) gap + cue.height else 0
+            val wordsHeight = text.height + if (cue != null && !besideAction) gap + cue.height else 0
             val height = if (stacked) {
                 top + controlsHeight + inset + wordsHeight + 12.dp.roundToPx()
             } else {
                 2 * top + maxOf(controlsHeight, wordsHeight)
             }
             layout(width, constraints.constrainHeight(height)) {
-                badge.placeRelative(page, top + (controlsHeight - badge.height) / 2)
                 action?.let { it.placeRelative(width - inset - it.width, top + (controlsHeight - it.height) / 2) }
                 val x = if (stacked) page else textStart
                 val y = if (stacked) top + controlsHeight + inset else top + ((controlsHeight - wordsHeight) / 2).coerceAtLeast(0)
                 text.placeRelative(x, y)
-                if (cue != null && besideIcon) {
+                if (cue != null && besideAction) {
                     cue.placeRelative(textStart, top + (controlsHeight - cue.height) / 2)
                 } else {
                     cue?.placeRelative(x, y + text.height + gap)
@@ -245,11 +239,8 @@ private const val LARGE_TEXT_FONT_SCALE = 1.3f
 /** A 48 dp close button for the end of a banner, named for TalkBack by [label]. */
 @Composable
 internal fun BannerClose(label: String, tint: Color, onClick: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(OzenSpacing.MinTouch).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-    ) {
-        Icon(Icons.Rounded.Close, contentDescription = null, tint = tint)
+    TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+        Text(label, color = tint)
     }
 }
 

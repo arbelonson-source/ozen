@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,7 +109,7 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
         }
         note?.let { WordEntryNote(it) }
         if (VocabularyHints.normalized(words + speakerNames) != words) {
-            SettingsGroup(dividerInset = 56.dp) {
+            SettingsGroup(dividerInset = 16.dp) {
                 item { SettingRow(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), icon = Icons.Rounded.PersonAdd, onClick = { onChange { it + speakerNames } }) }
             }
         }
@@ -254,14 +256,13 @@ private fun WordRow(word: String, modifier: Modifier, onMoveUp: (() -> Unit)?, o
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .onHold { menu = true }
-                .clickable(onClickLabel = tr("הזזה או מחיקה", "Move or delete"), role = Role.Button) { menu = true }
+                .wordFrame().clickable(onClickLabel = tr("הזזה או מחיקה", "Move or delete"), role = Role.Button) { menu = true }
                 .semantics { customActions = choices.map { (label, act) -> CustomAccessibilityAction(label) { act(); true } } }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(word, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Icon(Icons.Rounded.MoreHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             for ((label, act) in choices) {

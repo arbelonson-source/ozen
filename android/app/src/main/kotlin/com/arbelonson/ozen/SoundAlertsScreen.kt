@@ -88,7 +88,7 @@ internal fun SoundAlertsScreen(
         }
     }
     SettingsPageFrame(tr("צלילים בבית", "Sounds at home"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
-        SettingsGroup(dividerInset = 56.dp) {
+        SettingsGroup(dividerInset = 16.dp) {
             item {
                 SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) }, icon = Icons.Rounded.NotificationsActive)
             }
@@ -149,14 +149,13 @@ internal fun SoundAlertsScreen(
             Triple(tr("מילה מהרשימה, כמו השם שלכם", "A word from the list, like your name"), Icons.Rounded.NotificationsActive, AlertVibration.keyword),
             Triple(tr("מישהו מתחיל לדבר אחרי שקט", "Someone starts speaking after silence"), Icons.Rounded.RecordVoiceOver, AlertVibration.speechResumed),
         )
-        val feelIcon: @Composable () -> Unit = { Icon(Icons.Rounded.Vibration, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         val feelLabel = tr("הרגשת הרטט", "Feel the vibration")
-        SettingsGroup(dividerInset = 56.dp) {
+        SettingsGroup(dividerInset = 16.dp) {
             for ((title, icon, importance) in sounds) {
-                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(AlertVibration.pattern(importance), importance) }, trailing = feelIcon) }
+                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(AlertVibration.pattern(importance), importance) }) }
             }
             for ((title, icon, vibration) in others) {
-                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(vibration, null) }, trailing = feelIcon) }
+                item { SettingRow(title, onClickLabel = feelLabel, icon = icon, onClick = { onFeel(vibration, null) }) }
             }
         }
 
@@ -171,7 +170,7 @@ internal fun SoundAlertsScreen(
                     SoundAlertsText.silencedGroupNote(preferences.isEnabled, soundFloorName(preferences.minimumImportance)),
                 )
             }
-            SettingsGroup(dividerInset = 56.dp) {
+            SettingsGroup(dividerInset = 16.dp) {
                 for (event in events) soundRows(event, preferences, enabled, misses[event], onChange)
             }
         }
@@ -184,7 +183,6 @@ private fun SoundNotice(icon: ImageVector, message: String) {
         modifier = Modifier.padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
-        Icon(icon, contentDescription = null, tint = cautionOrange(), modifier = Modifier.size(20.dp))
         Text(message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -204,8 +202,8 @@ private fun LetAlarmsThroughDoNotDisturb() {
         onPauseOrDispose { }
     }
     if (through) return
-    SettingsGroup(dividerInset = 56.dp) {
-        item { SettingRow(tr("התראות חירום גם ב״נא לא להפריע״", "Emergency alerts in Do Not Disturb"), icon = Icons.Rounded.DoNotDisturbOn, onClick = { AlertNotifier.openAlarmSettings(context) }, trailing = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }) }
+    SettingsGroup(dividerInset = 16.dp) {
+        item { SettingRow(tr("התראות חירום גם ב״נא לא להפריע״", "Emergency alerts in Do Not Disturb"), icon = Icons.Rounded.DoNotDisturbOn, onClick = { AlertNotifier.openAlarmSettings(context) }, trailing = { com.arbelonson.ozen.ui.Chevron() }) }
     }
     Footnote(
         tr(
@@ -230,7 +228,7 @@ private fun CameraLightRows(soundsOn: Boolean, on: Boolean, onChange: (Boolean) 
         onPauseOrDispose { }
     }
     var inUse by remember { mutableStateOf(false) }
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         if (!available) {
             item { SettingRow(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), icon = Icons.Rounded.FlashlightOff) }
             return@SettingsGroup

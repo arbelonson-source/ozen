@@ -119,15 +119,8 @@ internal fun MicPickerScreen(
         closeLabel = tr("סגירה", "Close"),
         actions = {
             val refresh = tr("רענון", "Refresh")
-            if (largeText) {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = refresh, tint = MaterialTheme.colorScheme.primary)
-                }
-            } else {
-                TextButton(onClick = onRefresh, modifier = Modifier.heightIn(min = OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                    Text(refresh)
-                }
+            TextButton(onClick = onRefresh, modifier = Modifier.semantics { contentDescription = refresh }) {
+                Text(refresh)
             }
         },
     ) {
@@ -216,7 +209,6 @@ private fun MicNotices(notices: List<String>, modifier: Modifier = Modifier) {
     if (notices.isEmpty()) return
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (LocalDensity.current.fontScale <= LARGEST_ORDINARY_FONT_SCALE) {
-            Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (notice in notices) {
@@ -239,7 +231,6 @@ private fun Tip(icon: ImageVector, text: String) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (LocalDensity.current.fontScale <= LARGEST_ORDINARY_FONT_SCALE) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
     }
@@ -292,13 +283,7 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
     }
     val label = tr("עוצמת קליטה", "Input level")
     val percent = tr("%1 אחוז", "%1 percent", listOf(NumberText.numeral((said * 100).roundToInt())))
-    val teal = if (onLightScreen()) Color(0xFF00687B) else Color(0xFF57D7E8)
-    val signal = savedGreen()
-    // The peak is a signal color. High-contrast warning text can be nearly white.
-    val hot = OzenColors.statusWarn(dark = !onLightScreen())
-    val tones = remember(teal, signal, hot) {
-        Brush.horizontalGradient(0f to teal, 0.52f to signal, 0.80f to signal, 0.86f to hot, 1f to hot)
-    }
+    val tones = MaterialTheme.colorScheme.onSurface
     val track = MaterialTheme.colorScheme.outline
     val marker = MaterialTheme.colorScheme.onSurface
     Column(

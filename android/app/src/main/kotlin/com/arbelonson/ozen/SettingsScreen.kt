@@ -654,6 +654,7 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
     val compact = density.fontScale > 1.2f
     val preview = @Composable {
         var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val scrollSample = sample?.let { it.didOverflowHeight || it.multiParagraph.height > with(density) { 136.dp.toPx() } } == true
         Text(
             captionText(
                 tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
@@ -671,7 +672,8 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
             modifier = Modifier
                 .fillMaxWidth()
                 .background(look.background)
-                .then(if (compact) Modifier else Modifier.height(144.dp).verticalScroll(rememberScrollState()))
+                .then(if (compact) Modifier else Modifier.height(144.dp))
+                .then(if (!compact && scrollSample) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = OzenSpacing.Unit, vertical = 4.dp)
                 .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
         )

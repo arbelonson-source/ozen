@@ -277,7 +277,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
 
         if (now.problemClips.isNotEmpty()) {
             SectionHeader(tr("הקלטות של בעיות שסומנו", "Sound from marked problems"))
-            SettingsGroup(dividerInset = 56.dp) {
+            SettingsGroup(dividerInset = 16.dp) {
                 for (clip in now.problemClips) {
                     item {
                         ClipRow(
@@ -402,7 +402,6 @@ private fun ClipRow(title: String, onSend: () -> Unit, onDelete: () -> Unit) {
                 },
             icon = Icons.Rounded.AudioFile,
             onClick = onSend,
-            trailing = { Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(delete) }, onClick = { menu = false; onDelete() })

@@ -390,8 +390,8 @@ class HistoryScreenDeviceTest {
             compose.onNodeWithText("History").performClick()
             waitFor("Landing test opening line")
             compose.onNodeWithText("Landing test opening line", substring = true).performClick()
-            waitFor("Numbers mentioned")
-            compose.onNode(hasText("at 10:30 on Sunday", substring = true) and hasClickAction()).performClick()
+            openSection("Numbers mentioned")
+            compose.onNode(hasText("at 10:30 on Sunday", substring = true) and hasClickAction()).assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { shownLine("Landing test the dentist at 10:30") }
             compose.waitUntil(5_000) { spoken("Landing test the dentist at 10:30") in announced }
             compose.waitUntil(5_000) { highlighted("Landing test the dentist at 10:30") }
@@ -2998,11 +2998,15 @@ class HistoryScreenDeviceTest {
         compose.onNodeWithText("Next starred (1 of 3)").assertExists()
     }
 
-    // Beside the words, where only the line's background shows: the star is yellow too.
+    // Check the ring against the adjacent fill, away from the words.
     private fun highlighted(text: String): Boolean {
         val image = lineNode(text).captureToImage().toPixelMap()
-        val edge = image[image.width - 6, image.height / 2]
-        return minOf(edge.red, edge.green) - edge.blue > 0.15f
+        val inset = with(compose.density) { 1.dp.roundToPx() }
+        val middle = image.height / 2
+        val edge = image[image.width - inset, middle]
+        val fill = image[image.width - with(compose.density) { 5.dp.roundToPx() }, middle]
+        return edge.red == edge.green && edge.green == edge.blue &&
+            (edge.red == 0f || edge.red == 1f) && kotlin.math.abs(edge.red - fill.red) > 0.6f
     }
 
     @Test

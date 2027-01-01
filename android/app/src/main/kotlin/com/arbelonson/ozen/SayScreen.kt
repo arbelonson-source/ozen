@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -439,7 +440,8 @@ private fun ReplyButtons(content: @Composable () -> Unit) {
 private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
     TonalButton(
         tr("עצירה", "Stop"), onStop, enabled = speaking,
-        modifier = Modifier.semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
+        modifier = Modifier.then(if (speaking) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.medium) else Modifier)
+            .semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
     )
 }
 

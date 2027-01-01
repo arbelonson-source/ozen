@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -307,7 +309,6 @@ private fun ReadyPage(transcriber: FileTranscriber, ready: FileTranscription.Rea
 @Composable
 private fun RecordingPrivacy() {
     Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-        Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Text(
             PRIVACY_LINE,
             style = MaterialTheme.typography.bodyMedium,
@@ -319,7 +320,7 @@ private fun RecordingPrivacy() {
 
 @Composable
 private fun ChoiceRow(label: String, value: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val action = if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {}
+    val action = if (enabled) Modifier.wordFrame().clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {}
     val color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     LabelAndValue(
         label = { Text(label, style = MaterialTheme.typography.bodyLarge) },
@@ -483,14 +484,9 @@ private fun RecordingDetails(done: FileTranscription.Done, justFinished: Boolean
     val still = ReducedMotion.isOn()
     val angle = if (expanded) 180f else 0f
     val turn = if (still) null else animateFloatAsState(angle, tween(160), label = "Recording details")
-    val check = if (justFinished && !warning && !still) {
-        val size = remember(done.name) { Animatable(0.78f) }
-        LaunchedEffect(size) { size.animateTo(1f, tween(210, easing = LinearOutSlowInEasing)) }
-        size
-    } else null
     Row(
         modifier = Modifier.fillMaxWidth().testTag("transcribe-name")
-            .clickable(role = Role.Button) { expanded = !expanded }
+            .wordFrame().clickable(role = Role.Button) { expanded = !expanded }
             .semantics {
                 heading()
                 if (expanded) collapse { expanded = false; true } else expand { expanded = true; true }
@@ -499,20 +495,10 @@ private fun RecordingDetails(done: FileTranscription.Done, justFinished: Boolean
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
-        // Even when the notice needs to scroll, keep the warning visible
-        // beside the name. The chevron stays in place as the name expands.
         val symbol = Modifier.align(Alignment.Top).padding(top = 12.dp).size(24.dp)
-        Icon(
-            if (warning) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
-            contentDescription = null,
-            tint = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            modifier = symbol.graphicsLayer {
-                scaleX = check?.value ?: 1f
-                scaleY = scaleX
-            },
-        )
         Text(
             done.name,
+            color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
             maxLines = if (expanded) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
@@ -537,24 +523,14 @@ private fun ShareRecordingText(done: FileTranscription.Done) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     FlowRow(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AssistChip(
+        TextButton(
             onClick = { scope.launch { shareOrSayFull(context) { transcriptShareSheet(context, done.name, done.lines, done.language.languageCode, done.endMissing) } } },
-            label = { Text(tr("שיתוף כטקסט", "Share as text")) },
-            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
-            colors = AssistChipDefaults.assistChipColors(
-                containerColor = colors.primaryContainer,
-                labelColor = colors.onPrimaryContainer,
-                leadingIconContentColor = colors.onPrimaryContainer,
-            ),
-            border = null,
             modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(TRANSCRIBE_SHARE),
-        )
-        AssistChip(
+        ) { Text(tr("שיתוף כטקסט", "Share as text")) }
+        TextButton(
             onClick = { scope.launch { shareOrSayFull(context) { subtitleShareSheet(context, done.name, done.lines, done.language.languageCode, SubtitleFormat.Srt) } } },
-            label = { Text(tr("כתוביות (SRT)", "Subtitles (SRT)")) },
-            leadingIcon = { Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
             modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).testTag(TRANSCRIBE_SUBTITLES),
-        )
+        ) { Text(tr("כתוביות (SRT)", "Subtitles (SRT)")) }
     }
 }
 

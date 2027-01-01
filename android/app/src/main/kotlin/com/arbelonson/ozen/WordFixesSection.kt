@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDirection
@@ -91,13 +92,10 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
                     val spoken = tr("נשמע %1, ייכתב %2", "Heard %1, written %2", listOf(fix.heard, fix.written))
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         WordFixPair(fix, Modifier.weight(1f).padding(vertical = 12.dp).clearAndSetSemantics { contentDescription = spoken })
-                        IconButton(onClick = { onChange { it - fix } }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken)),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        TextButton(
+                            onClick = { onChange { it - fix } },
+                            modifier = Modifier.semantics { contentDescription = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken)) },
+                        ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -118,12 +116,6 @@ private fun WordFixPair(fix: WordFix, modifier: Modifier) {
             ) {
                 Text(fix.heard, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(width = 20.dp, height = firstLine),
-                    )
                     Text(fix.written, style = body, fontWeight = FontWeight.SemiBold)
                 }
             }

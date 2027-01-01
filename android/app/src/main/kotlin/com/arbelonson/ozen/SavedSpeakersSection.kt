@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -171,7 +173,7 @@ internal fun SavedSpeakersSection(profiles: List<SpeakerProfile>, speakers: Spea
             ),
         )
     }
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item { SettingRow(tr("הוספת דובר", "Add speaker"), icon = Icons.Rounded.PersonAdd, onClick = onAdd) }
         item {
             SettingRow(
@@ -318,10 +320,9 @@ private fun SavedSpeakerControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!largeText) Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Column(
                 modifier = Modifier.weight(1f)
-                    .clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button, onClick = onRename)
+                    .wordFrame().clickable(onClickLabel = tr("שינוי שם", "Rename"), role = Role.Button, onClick = onRename)
                     .heightIn(min = 48.dp)
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.Center,
@@ -419,7 +420,7 @@ internal fun BehaviourSection(buzzWhenTalkResumes: Boolean, onBuzz: (Boolean) ->
     val label = tr("רגישות הפרדת דוברים", "Speaker separation sensitivity")
     val value = NumberText.decimal(shown.toDouble(), 2)
     val usual = AppSettings.default.speakerSimilarityThreshold
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             SettingSwitchRow(tr("רטט כשמישהו מתחיל לדבר אחרי שקט", "Vibrate when someone starts talking after silence"), buzzWhenTalkResumes, onBuzz, icon = Icons.Rounded.Vibration)
         }

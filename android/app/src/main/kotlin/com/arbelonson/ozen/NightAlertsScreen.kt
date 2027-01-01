@@ -188,7 +188,6 @@ private fun Step(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                Icon(icon, contentDescription = null, tint = tint)
                 Text(
                     title,
                     modifier = Modifier.semantics {
@@ -208,12 +207,11 @@ private fun Step(
             )
         }
         if (button != null) {
-            OutlinedButton(
+            TextButton(
                 onClick = onButton,
                 modifier = Modifier.fillMaxWidth().heightIn(min = OzenSpacing.MinTouch).semantics {
                     if (sharesButtonLabel) contentDescription = "$button, $title"
                 },
-                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Text(button, style = type.labelLarge.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)

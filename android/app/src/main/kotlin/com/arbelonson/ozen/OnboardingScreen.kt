@@ -282,10 +282,11 @@ internal fun OnboardingScreen(
                                 style = MaterialTheme.typography.titleLarge.copy(lineBreak = LineBreak.Heading),
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
+                                textAlign = TextAlign.Start,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            CaptionSizeControl(settings.display, onFontSize)
+                            val compact = LocalDensity.current.fontScale > 1.2f
+                            if (compact) CaptionSizeControl(settings.display, onFontSize)
                             Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                                 Body(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
                                 if (settings.engine == TranscriptionEngineKind.HomeServer) {
@@ -294,9 +295,10 @@ internal fun OnboardingScreen(
                                     Body(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."))
                                 }
                             }
+                            if (!compact) CaptionSizeControl(settings.display, onFontSize)
                         }
                         OnboardingPage.HowItWorks -> Page(Icons.Rounded.Forum, pageTitle(OnboardingPage.HowItWorks)) {
-                            SettingsGroup(dividerInset = 72.dp) {
+                            SettingsGroup(dividerInset = 16.dp) {
                                 item { Point(Icons.Rounded.Mic, tr("מניחים את הטלפון על השולחן, והכתוביות מופיעות מעצמן.", "Set the phone on the table, and the captions run on their own.")) }
                                 item { Point(Icons.Rounded.Groups, tr("האפליקציה מבדילה בין דוברים ויכולה ללמוד את השמות שלהם.", "The app tells speakers apart and can learn their names.")) }
                                 item { Point(Icons.Rounded.NotificationsActive, tr("היא מתריעה כשאומרים שמות שחשובים לכם, כשמצלצלים בדלת או כשיש אזעקה, ברטט שונה לכל אחד מהם.", "It alerts you to names that matter to you, and to a doorbell or alarm, with a different vibration for each.")) }
@@ -434,7 +436,6 @@ private fun SummaryRow(icon: ImageVector, label: String, value: String, detail: 
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium)
@@ -630,19 +631,14 @@ internal fun NameAlertForm(settings: AppSettings, draft: MutableState<String>, a
                 val added = settings.keywordAlerts.any { it.isEnabled && HebrewText.normalize(it.phrase) == HebrewText.normalize(word) }
                 val label = AlertSuggestions.label(word, Localization.language)
                 val onTheList = tr("כבר ברשימה", "Already on the list")
-                OutlinedButton(
+                TextButton(
                     onClick = {
                         onAddAlert(word)
                         sayAdded(label)
                     },
                     enabled = !added,
-                    shape = MaterialTheme.shapes.extraLarge,
                     modifier = modifier.heightIn(min = 48.dp).semantics { if (added) stateDescription = onTheList },
                 ) {
-                    // A symbol, not "+" or "✓" in the text, which a screen
-                    // reader spoke aloud and a braille display showed bare.
-                    Icon(if (added) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(label, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -800,124 +796,13 @@ private fun Page(
         verticalArrangement = Arrangement.spacedBy(if (roomy) 16.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Share the first line on a short screen, letting longer titles
-        // move below the symbol with the full width available.
-        FlowRow(
-            modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(if (roomy) 12.dp else OzenSpacing.Unit),
-            maxItemsInEachRow = if (roomy) 1 else 2,
-        ) {
-            StepIllustration(icon, roomy, Modifier.align(Alignment.CenterVertically))
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.CenterVertically).semantics { heading() },
-            )
-        }
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth().semantics { heading() },
+        )
         Column(modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
-    }
-}
-
-private val WaveHeights = intArrayOf(10, 24, 40, 18, 30, 8)
-private val BadgeSettle = CubicBezierEasing(0.22f, 1.35f, 0.43f, 1f)
-
-@Composable
-private fun StepIllustration(icon: ImageVector?, roomy: Boolean, modifier: Modifier) {
-    val active = LocalPageActive.current
-    val still = ReducedMotion.isOn()
-    // Adjacent pages are composed before they arrive. Wait for the turn,
-    // then run once and leave the illustration still while people read.
-    var arrived by remember(icon) { mutableStateOf(false) }
-    LaunchedEffect(active, icon) { if (active) arrived = true }
-    val phase by animateFloatAsState(
-        targetValue = if (arrived || still) 1f else 0f,
-        animationSpec = if (still) snap() else tween(460, easing = LinearEasing),
-        label = "setup illustration",
-    )
-    val scheme = MaterialTheme.colorScheme
-    val contrast = LocalOzenHighContrast.current
-    val ink = if (contrast) scheme.surface else Color(0xFFFFF8E6)
-    val waves = icon == null
-    val diameter = when {
-        !roomy -> 48.dp
-        waves -> 80.dp
-        else -> 64.dp
-    }
-    val badge = if (contrast) {
-        Modifier.background(scheme.onSurface, CircleShape)
-    } else {
-        val wash = remember { Brush.linearGradient(listOf(OzenColors.Light.tertiary, OzenColors.Light.primary)) }
-        Modifier.shadow(4.dp, CircleShape, clip = false).background(wash, CircleShape)
-    }
-    Box(
-        modifier = modifier.size(if (waves) diameter * 2.5f else diameter, diameter).drawBehind {
-            if (!waves || size.width < size.height * 2.4f) return@drawBehind
-            val elapsed = phase * 460f
-            val unit = size.height / 80f
-            WaveHeights.forEachIndexed { index, height ->
-                val reveal = ((elapsed - 35f * index) / 285f).coerceIn(0f, 1f)
-                val half = (height - 4) * unit * 0.5f * BadgeSettle.transform(reveal)
-                val distance = (54 + 8 * index) * unit
-                val opacity = if (contrast) 1f else (1f - 0.13f * index) * LinearOutSlowInEasing.transform(reveal)
-                for (side in -1..1 step 2) {
-                    val x = center.x + side * distance
-                    drawLine(
-                        color = if (contrast) scheme.onSurface else if (side < 0) scheme.tertiary else scheme.primary,
-                        start = Offset(x, center.y - half),
-                        end = Offset(x, center.y + half),
-                        strokeWidth = 4f * unit,
-                        cap = StrokeCap.Round,
-                        alpha = opacity,
-                    )
-                }
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier.size(diameter)
-                .graphicsLayer {
-                    val scale = 0.78f + 0.22f * BadgeSettle.transform(phase)
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .then(badge),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (icon == null) {
-                OzenMark(if (contrast) ink else Color(0xFFFFCA28), ink) { phase }
-            } else {
-                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(diameter * 0.55f))
-            }
-        }
-    }
-}
-
-// The mark from docs/assets/icon.svg, with the two caption strokes drawn in.
-@Composable
-private fun OzenMark(gold: Color, ink: Color, phase: () -> Float) {
-    val ear = remember {
-        Path().apply {
-            moveTo(352f, 470f)
-            cubicTo(352f, 330f, 430f, 236f, 530f, 236f)
-            cubicTo(640f, 236f, 700f, 322f, 700f, 420f)
-            cubicTo(700f, 520f, 640f, 560f, 610f, 620f)
-            cubicTo(585f, 670f, 590f, 760f, 500f, 778f)
-            cubicTo(440f, 790f, 400f, 760f, 386f, 720f)
-        }
-    }
-    Canvas(Modifier.fillMaxSize()) {
-        val elapsed = phase() * 460f
-        scale(size.minDimension / 1024f, pivot = Offset.Zero) {
-            drawPath(ear, gold, style = Stroke(66f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            val top = LinearOutSlowInEasing.transform(((elapsed - 220f) / 160f).coerceIn(0f, 1f))
-            val bottom = LinearOutSlowInEasing.transform(((elapsed - 260f) / 160f).coerceIn(0f, 1f))
-            drawLine(ink, Offset(468f, 410f), Offset(468f + top * 132f, 410f), 48f, StrokeCap.Round, alpha = top)
-            drawLine(ink, Offset(468f, 512f), Offset(468f + bottom * 88f, 512f), 48f, StrokeCap.Round, alpha = bottom)
-        }
     }
 }
 
@@ -933,7 +818,6 @@ private fun Point(icon: ImageVector, text: String) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
     ) {
-        IconBadge(icon)
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
     }
 }
@@ -953,7 +837,6 @@ private fun Status(text: String, good: Boolean) {
 
 @Composable
 private fun PageProgress(pager: PagerState, count: Int) {
-    val still = ReducedMotion.isOn()
     val position = tr("%1 מתוך %2", "%1 of %2", listOf("${pager.currentPage + 1}", "$count"))
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -969,7 +852,7 @@ private fun PageProgress(pager: PagerState, count: Int) {
         repeat(count) { page ->
             val current = page == pager.currentPage
             val colour = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-            val width by animateDpAsState(if (current) 24.dp else 8.dp, if (still) snap() else tween(200), label = "page dot")
+            val width = if (current) 24.dp else 8.dp
             Box(Modifier.width(width).height(8.dp).background(colour, CircleShape))
         }
     }

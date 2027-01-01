@@ -1536,7 +1536,7 @@ private fun HistoryDisclosure(title: String, open: Boolean, toggle: () -> Unit) 
 
 @Composable
 private fun GroupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val compact = shortHistoryWindow()
+    val compact = shortHistoryWindow() || with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() < 600.dp }
     var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -1681,11 +1681,6 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp)
-            .background(if (isMatch || arrived) foundField() else Color.Transparent, RoundedCornerShape(8.dp))
-            // The line a jump landed on is ringed, so it stands out from the
-            // other matches, which share its yellow.
-            .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
             .clearAndSetSemantics {
                 CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                 if (isMatch) stateDescription = found
@@ -1695,7 +1690,12 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
                     CustomAccessibilityAction(fix) { onFix(); true },
                 ) + calls
             }
-            .onHold { menu = true },
+            .onHold { menu = true }
+            .background(if (isMatch || arrived) foundField() else Color.Transparent, RoundedCornerShape(8.dp))
+            // The line a jump landed on is ringed, so it stands out from the
+            // other matches, which share its background.
+            .then(if (arrived) Modifier.border(3.dp, starColour(), RoundedCornerShape(8.dp)) else Modifier)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(star) }, onClick = { menu = false; onStar() })
@@ -1774,7 +1774,6 @@ internal fun savedLineStyle(captionSize: Double): TextStyle {
 @Composable
 internal fun starColour() = starColour(light = MaterialTheme.colorScheme.background.luminance() > 0.5f)
 
-// The iPhone's yellow star, deepened on a light screen to stay visible.
 internal fun starColour(light: Boolean) = if (light) Color.Black else Color.White
 
 @Composable

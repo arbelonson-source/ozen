@@ -64,14 +64,13 @@ import kotlinx.coroutines.delay
 internal fun SupportScreen(onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     SettingsPageFrame(tr("תמיכה באוזן", "Support Ozen"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
-        SettingsGroup(dividerInset = 56.dp) {
+        SettingsGroup(dividerInset = 16.dp) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Icon(Icons.Rounded.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
                         tr(
                             "אוזן חינמית ותישאר חינמית, בלי פרסומות ובלי שום דבר נעול. תרומה היא לגמרי לפי רצונכם: אל תרגישו שום מחויבות, ותרמו רק אם המצב הכלכלי שלכם מאפשר זאת בנוחות. עצם השימוש באוזן והמלצה עליה לאחרים כבר עוזרים מאוד.",
