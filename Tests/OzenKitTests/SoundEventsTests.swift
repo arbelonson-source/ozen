@@ -4,6 +4,21 @@ import Foundation
 
 @Suite("SoundEventCatalog and SoundEventPolicy")
 struct SoundEventsTests {
+    @Test func aClearerDoorOrMotorOutweighsOnlyUncertainBangs() {
+        for rival in ["door", "door_slam", "air_conditioner", "mechanical_fan", "engine", "engine_starting", "engine_idling"] {
+            for bang in ["gunshot_gunfire", "artillery_fire"] {
+                func keeps(_ score: Double, _ other: Double) -> Bool {
+                    SoundEventCatalog.matchingObservations(
+                        from: [(bang, score), (rival, other)], minimumConfidence: 0.3, timestamp: 0
+                    ).contains { $0.identifier == bang }
+                }
+                #expect(!keeps(0.626, 0.718))
+                #expect(keeps(0.7, 0.7))
+                #expect(keeps(0.85, 0.95))
+            }
+        }
+    }
+
     @Test("what a buzzing phone can be taken for is never a safety sound or the doorbell, and every name is a real sound")
     func vibrationLookalikesAreSafeToIgnore() {
         for identifier in SoundEventCatalog.vibrationLookalikes {

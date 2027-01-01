@@ -57,8 +57,12 @@ object YamnetSounds {
         "music" to listOf("Music"),
     )
 
+    private val competingLabels = mapOf(
+        "motor" to listOf("Air conditioning", "Mechanical fan", "Engine", "Engine starting", "Idling"),
+    )
+
     fun indices(names: List<String>): Map<String, List<Int>> =
-        labels.mapValues { (_, wanted) -> wanted.map(names::indexOf).filter { it >= 0 } }.filterValues { it.isNotEmpty() }
+        (labels + competingLabels).mapValues { (_, wanted) -> wanted.map(names::indexOf).filter { it >= 0 } }.filterValues { it.isNotEmpty() }
 
     fun candidates(scores: FloatArray, indices: Map<String, List<Int>>): List<Pair<String, Double>> =
         indices.map { (identifier, at) -> identifier to at.maxOf { scores[it].toDouble() } }
