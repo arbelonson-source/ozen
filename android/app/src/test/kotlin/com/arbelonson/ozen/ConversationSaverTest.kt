@@ -164,6 +164,19 @@ class ConversationSaverTest {
         assertEquals(listOf(0, 0), listOf(changed, privateFiles))
     }
 
+    @Test
+    fun filterTime() {
+        settings.saveHistory = false
+        repeat(2500) { say("earlier") }
+        saver.switchSaving(true)()
+        repeat(2500) { say("current") }
+        val method = ConversationSaver::class.java.getDeclaredMethod("shownSince", List::class.java)
+        method.isAccessible = true
+        repeat(100) { method.invoke(saver, lines) }
+        val samples = List(500) { kotlin.system.measureNanoTime { method.invoke(saver, lines) } }.sorted()
+        println("COUNT filter ns median=${samples[250]} p95=${samples[475]} mean=${samples.average()}")
+    }
+
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()
