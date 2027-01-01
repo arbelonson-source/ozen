@@ -2500,20 +2500,28 @@ final class OzenScreenshotUITests: XCTestCase {
             var recoverUp: Bool?
             var lastUp = startUp
             var swipes = 0
-            while !(target.exists && target.isHittable) && swipes < 40 {
+            while swipes < 40 {
+                let window = app.windows.firstMatch.frame
+                let frame = target.exists ? target.frame : .zero
+                let bar = app.navigationBars.firstMatch.frame
+                let keyboard = app.keyboards.firstMatch
+                let bottom = keyboard.exists ? keyboard.frame.minY : window.maxY
                 let up: Bool
-                if target.exists {
+                // While rotating, the old accessibility element can still
+                // exist with an empty frame. It has no valid hit point and
+                // tells us nothing about the direction to scroll.
+                if !frame.isEmpty {
+                    if frame.maxY > bar.maxY, frame.minY < bottom, target.isHittable { return }
                     seen = true
                     recoverUp = nil
-                    up = target.frame.maxY >= app.navigationBars.firstMatch.frame.maxY
+                    up = frame.midY >= (bar.maxY + bottom) / 2
                 } else if seen {
                     if recoverUp == nil { recoverUp = !lastUp }
                     up = recoverUp ?? startUp
                 } else {
                     up = startUp
                 }
-                let window = app.windows.firstMatch.frame
-                dragSheet(up: up, slow: target.exists && window.width > window.height)
+                dragSheet(up: up, slow: window.width > window.height)
                 lastUp = up
                 swipes += 1
             }
@@ -2544,6 +2552,12 @@ final class OzenScreenshotUITests: XCTestCase {
             "say sheet: this phone stayed upright when asked to turn, so there is no landscape to check"
         )
         let play = app.buttons["השמעה"].firstMatch
+        // Wait for the keyboard as well as the window to finish rotating.
+        let wideKeyboard = NSPredicate { _, _ in
+            let keyboard = app.keyboards.firstMatch
+            return keyboard.exists && keyboard.frame.width > app.windows.firstMatch.frame.height
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: wideKeyboard, object: nil)], timeout: 10), .completed)
         reach(play, startUp: false)
         capture(app, name: "type-to-speak-accessibility-text-landscape")
         XCTAssertTrue(play.exists && play.isHittable, "say sheet: the Play button could not be reached in landscape")
