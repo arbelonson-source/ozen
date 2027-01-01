@@ -123,6 +123,47 @@ class ConversationSaverTest {
         assertEquals(listOf(0, 0, 0), listOf(leaks, missing, privateFiles))
     }
 
+    @Test
+    fun frozenWords() {
+        settings.saveHistory = true
+        start()
+        val random = kotlin.random.Random(1453)
+        var changed = 0
+        var privateFiles = 0
+        repeat(2000) { turn ->
+            val owner = saver.currentId
+            say("The PIN is $turn")
+            val head = lines.first().id
+            lines[0] = lines[0].copy(speakerClusterID = 1)
+            repeat(random.nextInt(1, 4)) { say("okay $it") }
+            lines[lines.lastIndex] = lines.last().copy(isCommitted = false)
+            val expected = lines.map { it.text }
+            saver.switchSaving(false)()
+            if (random.nextBoolean()) saver.switchSaving(true)()
+            lines[0] = lines[0].copy(text = "private correction $turn")
+            repeat(random.nextInt(lines.size)) { lines.removeAt(lines.lastIndex) }
+            if (random.nextBoolean()) {
+                say("private replay")
+                saver.lineSplit(head, lines.last().id)
+            }
+            if (!settings.saveHistory) say("private speech")
+            saver.switchSaving(true)()
+            if (random.nextBoolean()) saver.toggleLiveStar(head)
+            names[1] = "Sam $turn"
+            saver.speakerLabelsChanged()
+            writer.waitUntilIdle()
+            if (random.nextBoolean()) saver.clear { lines.clear() }
+            writer.waitUntilIdle()
+            if (turn % 5 == 0) store.fixText(head, owner, "private after reopening")
+            val actual = store.load(owner)!!.segments.map { it.text }
+            if (actual != expected) changed++
+            if (actual.any { it.contains("private") }) privateFiles++
+            saver.delete(owner)
+            if (lines.isNotEmpty()) saver.clear { lines.clear() }
+        }
+        assertEquals(listOf(0, 0), listOf(changed, privateFiles))
+    }
+
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()

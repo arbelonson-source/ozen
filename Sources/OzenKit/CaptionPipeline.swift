@@ -414,7 +414,6 @@ public final class CaptionPipeline {
     /// lock screen), which SwiftUI's observation doesn't reach while the
     /// app is in the background.
     public var onCaptionsChanged: (() -> Void)?
-    public var onSplitLineRemoved: ((Int, UUID) -> Void)?
 
     public var inputLevel: Float { audio.inputLevel }
     /// The connection as last reported, for diagnostics; nil when unknown.
@@ -567,11 +566,6 @@ public final class CaptionPipeline {
     private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String], cuts: [Int])
     private var splitRoutes: [UUID: SplitRoute] = [:]
 
-    public var pendingSplitIDs: Set<UUID> {
-        var ids = Set(splitRoutes.keys)
-        for route in splitRoutes.values { ids.formUnion(route.parts) }
-        return ids
-    }
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -3708,7 +3702,6 @@ public final class CaptionPipeline {
                     if keywordLine == line { keywordLine = previous }
                     if cutBeforeKeywordLine == line { cutBeforeKeywordLine = previous }
                 }
-                onSplitLineRemoved?(index, line)
                 keywordHitSegmentIDs.remove(line)
                 incomingText[line] = nil
                 stats.hasOpenLine = stabilizer.hasOpenLine

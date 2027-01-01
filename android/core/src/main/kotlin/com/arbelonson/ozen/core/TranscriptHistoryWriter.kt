@@ -393,6 +393,7 @@ class TranscriptHistoryWriter(
      */
     fun fixTextNow(sessionID: UUID, segmentID: UUID, change: (String) -> String): WordFixResult = queue.sync {
         val waiting = pendingSaves.records[sessionID]
+        if (waiting?.wordsFrozen == true) return@sync WordFixResult.LineChanged
         val index = waiting?.segments?.indexOfFirst { it.id == segmentID } ?: -1
         if (waiting != null && index < 0) {
             if (catchUp(null)) failure.clear()
@@ -446,6 +447,7 @@ class TranscriptHistoryWriter(
      * really been refused, while the phone was still full.
      */
     private fun write(text: String, sessionID: UUID, segmentID: UUID): Boolean {
+        if (pendingSaves.records[sessionID]?.wordsFrozen == true) return false
         var found = false
         var changed = false
         val written = failure.capture(counts = { changed }) {

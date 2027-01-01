@@ -185,6 +185,7 @@ public final class TranscriptHistoryWriter: Sendable {
     @discardableResult
     public func fixTextNow(sessionID: UUID, segmentID: UUID, with fix: WordFix) -> WordFixResult {
         queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves] in
+            if pendingSaves.records[sessionID]?.wordsFrozen == true { return .lineChanged }
             if let version = pendingSaves.records[sessionID], !version.segments.contains(where: { $0.id == segmentID }) {
                 if Self.catchUp(pendingSaves, other: nil, pendingRenames, store: store, failure: failure) {
                     failure.clear()
@@ -195,7 +196,9 @@ public final class TranscriptHistoryWriter: Sendable {
                 ?? pendingSaves.records[sessionID]?.segments.first { $0.id == segmentID }?.text
             let read: String?
             do {
-                read = try waiting ?? store.loadThrowing(id: sessionID)?.segments.first { $0.id == segmentID }?.text
+                let stored = try waiting == nil ? store.loadThrowing(id: sessionID) : nil
+                if stored?.wordsFrozen == true { return .lineChanged }
+                read = waiting ?? stored?.segments.first { $0.id == segmentID }?.text
             } catch {
                 return .unreadable
             }
@@ -219,6 +222,7 @@ public final class TranscriptHistoryWriter: Sendable {
     /// a line its saved conversation doesn't have took away the warning of a
     /// write that had really been refused, while the phone was still full.
     private static func write(_ text: String, sessionID: UUID, segmentID: UUID, store: TranscriptHistoryStore, failure: FailureBox, renames: PendingRenames, saves: PendingSaves) {
+        if saves.records[sessionID]?.wordsFrozen == true { return }
         var tried = false
         let patched = failure.capture(counts: { _ in tried }) {
             try store.replaceText(segmentID: segmentID, inSession: sessionID, with: text) { tried = true }
