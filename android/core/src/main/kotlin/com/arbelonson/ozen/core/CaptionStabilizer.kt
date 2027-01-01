@@ -316,6 +316,7 @@ class CaptionStabilizer(
             liveAgreements.remove(token.utteranceID)
             return token.text
         }
+        if (token.reusesPreview) return line(token.utteranceID)?.text ?: token.text
         // Lines are written one at a time; anything else left here is a
         // line whose final never came.
         if (liveAgreements.size > 4) {

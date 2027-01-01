@@ -3650,7 +3650,7 @@ public final class CaptionPipeline {
                     speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                     voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
-                    speechEndSample: incoming.speechEndSample
+                    speechEndSample: incoming.speechEndSample, reusesPreview: incoming.reusesPreview
                 ))
             }
             splitOnEndOfLine(engineID: incoming.utteranceID)
@@ -3672,7 +3672,7 @@ public final class CaptionPipeline {
                 speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
                 startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                 voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
-                speechEndSample: incoming.speechEndSample
+                speechEndSample: incoming.speechEndSample, reusesPreview: incoming.reusesPreview
             )
             cleaned = rest
             incomingText[route.target] = incoming.isFinal ? nil : rest
@@ -3719,7 +3719,7 @@ public final class CaptionPipeline {
             startsNewSpeakerTurn: incoming.startsNewSpeakerTurn,
             uncertainWords: WordFixes.applyToUncertain(fixes, text: heardText, incoming.uncertainWords.map(HebrewText.removingDirectionMarks)),
             voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
-            speechEndSample: incoming.speechEndSample
+            speechEndSample: incoming.speechEndSample, reusesPreview: incoming.reusesPreview
         )
         stats.lastTokenAt = now()
         // A brand-new utterance with nothing to show yet isn't worth an

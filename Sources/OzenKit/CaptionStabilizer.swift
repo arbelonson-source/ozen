@@ -231,6 +231,9 @@ public struct CaptionStabilizer: Sendable {
             liveAgreements[token.utteranceID] = nil
             return token.text
         }
+        if token.reusesPreview {
+            return segment(id: token.utteranceID)?.text ?? token.text
+        }
         // Lines are written one at a time; anything else left here is a
         // line whose final never came.
         if liveAgreements.count > 4 {
