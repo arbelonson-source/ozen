@@ -40,6 +40,30 @@ private fun sha256(data: ByteArray): String = MessageDigest.getInstance("SHA-256
 
 class PhoneModelDownloaderTest {
     @Test
+    fun bundleResumesInsideOneFileAndPublishesOnlyAfterEveryHashMatches() {
+        val second = source.copy(url = URI("https://example.invalid/tokens.txt"))
+        val served = ServedModel(data)
+        val bundle = PhoneModelDownloader(file, source.copy(companions = listOf(second)), served)
+        served.cutOffAfter = 2000
+        assertFailsWith<IOException> { bundle.download {} }
+        assertFalse(file.exists())
+        served.cutOffAfter = null
+        bundle.download {}
+        assertEquals(listOf(0L, 2000L, 0L), served.fetchedFrom)
+        assertContentEquals(data, file.resolve("tokens.txt").readBytes())
+        assertContentEquals(data, file.resolve("ggml-model.bin").readBytes())
+        assertNull(bundle.pendingMegabytes())
+        file.resolve("tokens.txt").writeBytes(ByteArray(data.size))
+        assertTrue(bundle.removeIfDamaged())
+        assertFalse(file.exists())
+        val wrong = second.copy(sha256 = "0".repeat(64))
+        assertFailsWith<PhoneModelDownloader.ChecksumMismatch> {
+            PhoneModelDownloader(file, source.copy(companions = listOf(wrong)), served).download {}
+        }
+        assertFalse(file.exists())
+    }
+
+    @Test
     fun `a download waits while another part of the app removes its unfinished file`() {
         val inside = CountDownLatch(1)
         val release = CountDownLatch(1)
