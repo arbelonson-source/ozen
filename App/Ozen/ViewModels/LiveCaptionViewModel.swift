@@ -912,6 +912,7 @@ public final class LiveCaptionViewModel {
             callEndedWithoutInterruptionAt = .now
             return
         }
+        watchForMissingEnd()
         reclaimAfterCallTask = Task { [weak self, callEndGrace, reclaimRetryDelays] in
             try? await Task.sleep(for: callEndGrace)
             for (attempt, delay) in ([Duration.zero] + reclaimRetryDelays).enumerated() {
@@ -941,10 +942,12 @@ public final class LiveCaptionViewModel {
     // Neither the audio service nor the call observer promises to report an
     // end, so after a call the microphone is asked for every two seconds.
     // Another app that records keeps it until a tap: somebody may be dictating.
+    // After a minute it asks less often, for the battery's sake.
     private func watchForMissingEnd() {
+        interruptionWatch?.cancel()
         interruptionWatch = Task { [weak self] in
             for round in 1... {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                do { try await Task.sleep(for: .seconds(round <= 30 ? 2 : 10)) } catch { return }
                 await self?.phoneCalls?.refreshCallsInBackground()
                 guard let self, self.isInterruptedBySystem, !Task.isCancelled else { return }
                 if self.interruptedByCall || self.audioManager?.hasLateGrant == true {
@@ -1006,12 +1009,14 @@ public final class LiveCaptionViewModel {
         let ticket = recoveryTicket
         reclaiming = true
         defer { if ticket == recoveryTicket { reclaiming = false } }
-        callEndedDuringInterruption = true
+        callEndedDuringInterruption = interruptedByCall
         let phase = pipeline.phase
         let paused = phase == .paused || phase == .idle
         let resumeByHand = tapped && paused && !captionsHeldForSpeech &&
             !pipeline.soundsOnlyShown && !pipeline.soundsOnlyWaitsForCall
-        if paused && (!returning || phase == .paused) {
+        // Back on screen the microphone is really asked for: sound alerts
+        // alone run behind paused captions, and would think it was free.
+        if paused && !returning {
             systemInterruptionChanged(began: false)
             if resumeByHand { await togglePause() }
             return
