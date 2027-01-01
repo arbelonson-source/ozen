@@ -29,6 +29,7 @@ struct AwayAlertsBlockedBanner: View {
                     .contentShape(Rectangle())
             }
             .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+            .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("awayAlertsBlockedBanner")
             Button(action: dismiss) {
                 Image(systemName: "xmark")

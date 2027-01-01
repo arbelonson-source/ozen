@@ -289,7 +289,7 @@ internal fun ChannelNote(
                     .heightIn(min = OzenSpacing.MinTouch)
                     .wrapContentHeight().padding(start = 12.dp),
             ) {
-                Text(title, style = MaterialTheme.typography.bodyMedium)
+                Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { heading() })
                 examples?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             BannerClose(tr("סגירה", "Close"), LocalContentColor.current) {
