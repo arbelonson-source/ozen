@@ -205,6 +205,39 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun offReachesDiskBeforeWaitingForHistory() {
+        val queue = SerialQueue()
+        val file = File(folder, "settings.json")
+        val holder = SettingsHolder(SettingsStore(file))
+        holder.changeInTurn { it.saveHistory = true }()
+        val stored = CountDownLatch(1)
+        val history = ConversationSaver(
+            writer = TranscriptHistoryWriter(store, queue), lines = { lines.toList() }, isListening = { true },
+            settings = { holder.current.value }, transcribing = { settings }, speakerName = { null }, inputName = { null },
+            startNewConversation = {}, scope = scope, saveHistoryInTurn = { on ->
+                holder.changeInTurn { it.saveHistory = on }.let { save ->
+                    {
+                        save()
+                        stored.countDown()
+                    }
+                }
+            },
+        )
+        history.listeningChanged()
+        say("public")
+        queue.suspend()
+        val finish = history.switchSaving(false)
+        val worker = thread { finish() }
+        try {
+            assertTrue(stored.await(2, TimeUnit.SECONDS))
+            assertFalse(SettingsStore(file).load().saveHistory)
+        } finally {
+            queue.resume()
+            worker.join()
+        }
+    }
+
+    @Test
     fun filterTime() {
         settings.saveHistory = false
         repeat(2500) { say("earlier") }

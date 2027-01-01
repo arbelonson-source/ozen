@@ -363,9 +363,9 @@ class ConversationSaver(
      * The conversation is closed and handed to the writer, and the setting
      * changed, in this one step, so no line said after it is saved, and
      * every save and every History action asked after it lands after the
-     * conversation is written. The function returned waits for that write
-     * and then writes the setting, off the main thread: waited for on it, a
-     * slow write froze the screen.
+     * conversation is written. Write OFF before waiting for History so a
+     * slow save cannot leave saving on after a restart. Both writes run
+     * off the main thread.
      */
     fun switchSaving(on: Boolean): () -> Unit {
         if (on == settings().saveHistory) return {}
@@ -376,8 +376,9 @@ class ConversationSaver(
         }
         val stored = saveHistoryInTurn(on)
         return {
+            if (!on) stored()
             closing?.invoke()
-            stored()
+            if (on) stored()
         }
     }
 
