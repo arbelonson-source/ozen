@@ -47,6 +47,8 @@ RSS_FLOOR_MB = 40
 THREADS_BAND = 2
 FILES_BAND = 2
 DELAY_BAND_SECONDS = 0.5
+# The server starts warning that captions are behind at 20 seconds.
+BEHIND_SECONDS = 20
 
 
 def free_ports(count):
@@ -184,6 +186,12 @@ def interval_row(start, end, samples, phones):
         return None
     finals = [lag for p in phones for at, lag in p.finals if start <= at < end]
     live = [lag for p in phones for at, lag in p.live if start <= at < end]
+    by_phone = {}
+    for phone in phones:
+        by_phone[phone.name] = {}
+        for label, events in (("live words", phone.live), ("finished lines", phone.finals)):
+            delays = [lag for at, lag in events if start <= at < end]
+            by_phone[phone.name][label] = float(np.median(delays)) if delays else None
     took = inside[-1]["at"] - inside[0]["at"]
     return {"rss_mb": float(np.median([s["rss_mb"] for s in inside])),
             "rss_max_mb": max(s["rss_mb"] for s in inside),
@@ -191,7 +199,7 @@ def interval_row(start, end, samples, phones):
             "files": int(np.median([s["files"] for s in inside])),
             "sockets": int(np.median([s["sockets"] for s in inside])),
             "cpu": 100 * (inside[-1]["cpu_seconds"] - inside[0]["cpu_seconds"]) / took,
-            "lines": len(finals),
+            "lines": len(finals), "by_phone": by_phone,
             "live_lag": float(np.median(live)) if live else None,
             "final_lag": float(np.median(finals)) if finals else None,
             "final_lag_95": float(np.percentile(finals, 95)) if finals else None}
@@ -236,8 +244,14 @@ def verdict(rows):
                                ("sockets", "sockets", FILES_BAND)):
         if grew(key) > allowed:
             problems.append(f"{name} climbed by {grew(key):.0f}")
-    if any(r["lines"] == 0 for r in after):
-        problems.append("captions stopped for a whole interval")
+    for phone in after[0]["by_phone"]:
+        for label in ("live words", "finished lines"):
+            delays = [r["by_phone"][phone][label] for r in after]
+            if label == "finished lines" and None in delays:
+                problems.append(f"phone {phone}: captions stopped for a whole interval")
+            measured = [lag for lag in delays if lag is not None]
+            if measured and np.median(measured) >= BEHIND_SECONDS:
+                problems.append(f"phone {phone}: {label} were at least {BEHIND_SECONDS} s behind")
     for key, name in (("live_lag", "live words"), ("final_lag", "finished lines")):
         if grew(key) > DELAY_BAND_SECONDS:
             problems.append(f"{name} fell {grew(key):.2f} s further behind")

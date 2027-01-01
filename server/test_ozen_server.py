@@ -654,16 +654,54 @@ def warm_the_shared_threads():
 
 
 class SoakScriptPorts(unittest.TestCase):
-    def test_two_ports_asked_for_together_are_never_the_same(self):
+    @classmethod
+    def setUpClass(cls):
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "server-soak.py")
         spec = importlib.util.spec_from_file_location("server_soak", path)
         soak = importlib.util.module_from_spec(spec)
         with mock.patch.dict(sys.modules, {"soundfile": mock.MagicMock()}):
             spec.loader.exec_module(soak)
+        cls.soak = soak
+
+    def test_two_ports_asked_for_together_are_never_the_same(self):
         for _ in range(200):
-            ports = soak.free_ports(2)
+            ports = self.soak.free_ports(2)
             self.assertEqual(len(set(ports)), 2)
+
+    def row(self, first=1, second=1, live=1, rss=200):
+        samples = [dict(at=t, rss_mb=rss, threads=3, files=7, sockets=2, cpu_seconds=t) for t in (0, 10)]
+        phones = []
+        for name, lag in (("one", first), ("two", second)):
+            phone = self.soak.Phone(name, "", None, 0)
+            if lag is not None:
+                phone.finals.append((5, lag))
+                phone.live.append((4, live))
+            phones.append(phone)
+        return self.soak.interval_row(0, 60, samples, phones)
+
+    def test_two_timely_phones_after_warmup(self):
+        self.assertEqual(self.soak.verdict([self.row(None, None)] + [self.row()] * 3), [])
+
+    def test_one_phone_stops_for_an_interval(self):
+        for name, silent in (("one", self.row(None, 1)), ("two", self.row(1, None))):
+            problems = self.soak.verdict([self.row(), self.row(), silent, self.row()])
+            self.assertIn(f"phone {name}: captions stopped for a whole interval", problems)
+
+    def test_steady_delay_of_finished_lines(self):
+        self.assertTrue(self.soak.verdict([self.row(75, 75)] * 4))
+
+    def test_one_phone_lags_while_the_other_keeps_up(self):
+        problems = self.soak.verdict([self.row(1, 75)] * 4)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("phone two", problems[0])
+
+    def test_steady_delay_of_live_words(self):
+        self.assertTrue(self.soak.verdict([self.row(live=75)] * 4))
+
+    def test_memory_and_delay_growth_still_fail(self):
+        for late in (self.row(rss=300), self.row(2, 2), self.row(live=2)):
+            self.assertTrue(self.soak.verdict([self.row()] * 3 + [late]))
 
 
 class ThreadsThatKeepMemory(unittest.TestCase):
