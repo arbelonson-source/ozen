@@ -75,7 +75,7 @@ struct CaptionRow: View {
         } label: {
             Text(tr("לא ברור", "Unclear")).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
         }
-        .buttonStyle(OzenButtonStyle(kind: .uncertainty))
+        .buttonStyle(OzenButtonStyle(kind: .uncertainty, frameInset: unnamed ? max(0, (44 - size * 1.25 - 6) / 2) : 0))
         .allowsHitTesting(onAskToRepeat != nil)
     }
 
@@ -99,7 +99,7 @@ struct CaptionRow: View {
             Spacer(minLength: 0)
             if isUncertain {
                 uncertainty(at: size)
-                    .padding(.vertical, display.usesHighContrastButtons(system: contrast == .increased) ? 0 : -max(0, (44 - size * 1.25) / 2))
+                    .padding(.vertical, -max(0, (44 - size * 1.25) / 2))
             }
         }
     }

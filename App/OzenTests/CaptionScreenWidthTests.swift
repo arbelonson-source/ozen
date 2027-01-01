@@ -45,6 +45,40 @@ struct CaptionScreenWidthTests {
 }
 
 extension CaptionScreenWidthTests {
+    @Test("Secure connection, automatic retry, backup and an external mic fit in three lines", arguments: UILanguage.allCases)
+    func secureRetry(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let why = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.secureMismatchPrefix + "connection failed")
+            let failure = PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why)
+            let status = PhasePresentation(phase: .failed(failure), engine: .homeServer, interruptedBySystem: false,
+                                           scheduledRetry: ScheduledRetry(at: 0, attempt: 1), offerBackup: true)
+            #expect(status.title == HomeServer.secureMismatchText())
+            #expect(status.action == .openBackupSettings)
+            let mic = "External wireless microphone for the meeting room"
+            let choices = status.landscapeAlternatives(detail: status.detail, input: mic)
+            #expect(choices.count == 3)
+            #expect(choices.first?.contains(mic) == true)
+            #expect(choices.dropFirst().first == status.landscapeMessage(detail: status.detail, input: nil))
+            let retry = status.detail?.components(separatedBy: " · ").first ?? ""
+            #expect(choices.last == status.title + " · " + retry)
+            let warning = StoppedCaptionsNotice.soundAlertsNotWorkingTitle
+            let alerted = status.landscapeAlternatives(detail: warning + " · " + (status.detail ?? ""), input: mic)
+            #expect(alerted.last == status.title + " · " + warning + " · " + retry)
+            let message = LandscapeStatusMessage(choices: choices)
+            for type in [DynamicTypeSize.large, .accessibility5] {
+                let width = CGSize(width: 643, height: CGFloat.infinity)
+                let compact = message.lines(at: 12, choice: choices.count - 1).environment(\.dynamicTypeSize, type)
+                let host = UIHostingController(rootView: compact)
+                let line = host.sizeThatFits(in: CGSize(width: 10000, height: CGFloat.infinity))
+                let natural = host.sizeThatFits(in: width)
+                let rendered = UIHostingController(rootView: message.environment(\.dynamicTypeSize, type)).sizeThatFits(in: width)
+                #expect(natural.height <= 3 * line.height + 1)
+                #expect(rendered.height + 1 >= natural.height)
+                #expect(rendered.height <= 54)
+            }
+        }
+    }
+
     @Test("Landscape keeps the whole fault above a normal row and leaves a caption", arguments: UILanguage.allCases)
     func landscapeFaults(_ language: UILanguage) {
         Localization.$override.withValue(language) {

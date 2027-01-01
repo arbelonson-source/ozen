@@ -8,6 +8,18 @@ import Testing
 @Suite("Status line")
 @MainActor
 struct PhasePresentationTests {
+    @Test("The Wi-Fi action names the first choice", arguments: UILanguage.allCases)
+    func waitingAction(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let waiting = failure(EngineUnavailability(kind: .waitingForWiFi, detail: ""))
+            for builtIn in [true, false] {
+                let status = PhasePresentation(phase: waiting, engine: .whisperKit, interruptedBySystem: false, builtInOffered: builtIn)
+                #expect(status.action == .confirmCellularDownload)
+                #expect(status.landscapeAction == (builtIn ? tr("כתוביות עכשיו", "Captions now") : tr("להוריד עכשיו", "Download now")))
+            }
+        }
+    }
+
     @Test func statusNamesAndWarningColors() {
         for language in UILanguage.allCases {
             Localization.$override.withValue(language) {

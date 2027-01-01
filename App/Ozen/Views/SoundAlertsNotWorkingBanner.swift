@@ -2,6 +2,7 @@ import SwiftUI
 import OzenKit
 
 struct SoundAlertsNotWorkingBanner: View {
+    var compact = false
     let microphoneSilent: Bool
     private var detail: String {
         microphoneSilent ? StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail : StoppedCaptionsNotice.soundAlertsNotWorkingDetail
@@ -18,7 +19,17 @@ struct SoundAlertsNotWorkingBanner: View {
         "\(StoppedCaptionsNotice.soundAlertsNotWorkingTitle). \(detail)"
     }
 
-    var body: some View {
+    @ViewBuilder private var message: some View {
+        if compact {
+            (Text(StoppedCaptionsNotice.soundAlertsNotWorkingTitle).bold() + Text(" · " + detail))
+                .font(.system(size: 14))
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            regularMessage
+        }
+    }
+
+    private var regularMessage: some View {
         iconLayout {
             VStack(alignment: .leading, spacing: 2) {
                 BannerTitle(StoppedCaptionsNotice.soundAlertsNotWorkingTitle)
@@ -28,15 +39,19 @@ struct SoundAlertsNotWorkingBanner: View {
                     .opacity(BannerPalette.subtitleOpacity)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(OzenPalette.paper)
-        .foregroundStyle(OzenPalette.danger)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
-        .accessibilityAddTraits(.isHeader)
-        .onAppear { if claim() { Announcement.post(spoken) } }
-        .accessibilityIdentifier("soundAlertsNotWorkingBanner")
+    }
+
+    var body: some View {
+        message
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(compact ? 6 : 16)
+            .frame(maxWidth: .infinity)
+            .background(OzenPalette.paper)
+            .foregroundStyle(OzenPalette.danger)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityAddTraits(.isHeader)
+            .onAppear { if claim() { Announcement.post(spoken) } }
+            .accessibilityIdentifier("soundAlertsNotWorkingBanner")
     }
 }

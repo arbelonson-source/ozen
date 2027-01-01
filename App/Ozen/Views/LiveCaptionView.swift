@@ -258,18 +258,25 @@ struct LiveCaptionView: View {
     /// still while the bar slides in and out.
     private func bannerStripHeight(screen: CGFloat) -> CGFloat {
         let bar = foldSplit != nil ? 16 : controlBarHeight + 16
-        let usual = BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
-        guard !viewModel.awaySoundsShown.isEmpty else { return usual }
-        // Leave the entire first past sound above the scroll fade, including
-        // its time and dismissal. The transcript gives up space first.
-        return max(usual, min(bannerHeight, screen, firstPastSoundBottom + 28))
+        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar,
+                                  fontSize: liveDisplay.fontSize,
+                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil)
+    }
+
+    private var currentSound: SoundAlert? {
+        guard let alert = visibleSoundAlert, !viewModel.awaySoundsShown.contains(where: { $0.alert.id == alert.id }) else { return nil }
+        return alert
+    }
+
+    private var pastSoundFirst: Bool {
+        currentSound == nil && !viewModel.pipeline.soundAlertsNotWorking && !viewModel.awaySoundsShown.isEmpty
     }
 
     private func bannerStripMask(cutOff: Bool) -> some View {
         VStack(spacing: 0) {
             Color.black
             LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
-                .frame(height: cutOff ? 28 : 0)
+                .frame(height: cutOff ? (pastSoundFirst || viewModel.awaySoundsShown.isEmpty ? 28 : 8) : 0)
         }
     }
 
@@ -316,7 +323,7 @@ struct LiveCaptionView: View {
                             if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
                         }
                         .onChange(of: viewModel.awaySoundsShown.first?.alert.id) { _, id in
-                            if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
+                            if id != nil && pastSoundFirst { reader.scrollTo("bannerTop", anchor: .top) }
                         }
                         .onChange(of: visibleSoundAlert?.id) { _, id in
                             if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
@@ -457,11 +464,12 @@ struct LiveCaptionView: View {
             // The same sound once: as heard while away, with its time,
             // rather than as heard just now. An older banner, kept up by
             // VoiceOver, stays beside it.
-            if let alert = visibleSoundAlert, !viewModel.awaySoundsShown.contains(where: { $0.alert.id == alert.id }) {
+            if let alert = currentSound {
                 SoundAlertBanner(alert: alert) {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
+                .dynamicTypeSize(...(viewModel.awaySoundsShown.isEmpty ? DynamicTypeSize.accessibility5 : .large))
                 .padding(.horizontal, alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -470,7 +478,7 @@ struct LiveCaptionView: View {
             // was heard while away (which stays until closed), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(compact: !viewModel.awaySoundsShown.isEmpty, microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             // Each different sound heard while away has its own banner,
@@ -1952,7 +1960,9 @@ struct LiveCaptionView: View {
         return VStack(spacing: sideways ? 3 : 5) {
             if sideways {
                 if presentation.needsLandscapeMessage {
-                    LandscapeStatusMessage(text: landscapeMessage(presentation))
+                    LandscapeStatusMessage(choices: presentation.landscapeAlternatives(
+                        detail: statusDetail(presentation) ?? presentation.detail, input: externalInput
+                    ))
                         .foregroundStyle(presentation.warningInk)
                         .accessibilityHidden(true)
                 } else {
@@ -2431,12 +2441,15 @@ struct CaptionBarLayout: Layout {
 }
 
 struct LandscapeStatusMessage: View {
-    let text: String
+    let choices: [String]
+
+    init(text: String) { choices = [text] }
+    init(choices: [String]) { self.choices = choices }
 
     // Measure the whole text at each size. The last choice still wraps
     // freely if a future message needs more room.
-    func lines(at size: CGFloat) -> some View {
-        Text(text)
+    func lines(at size: CGFloat, choice: Int = 0) -> some View {
+        Text(choices[choice])
             .font(.system(size: size))
             .multilineTextAlignment(.leading)
             .lineLimit(nil)
@@ -2449,6 +2462,8 @@ struct LandscapeStatusMessage: View {
             lines(at: 14)
             lines(at: 13)
             lines(at: 12)
+            if choices.count > 1 { lines(at: 12, choice: 1) }
+            if choices.count > 2 { lines(at: 12, choice: 2) }
         }
         .frame(maxHeight: 54, alignment: .bottomLeading)
         .frame(maxWidth: .infinity, alignment: .leading)

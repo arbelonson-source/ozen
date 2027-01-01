@@ -52,3 +52,45 @@ struct SoundAlertReadingLayoutTests {
         }
     }
 }
+
+extension SoundAlertReadingLayoutTests {
+    @Test("The first sound or warning stays whole above a full caption on the smallest phone", arguments: [UILanguage.hebrew, .german, .english])
+    func stackedSounds(_ language: UILanguage) throws {
+        try Localization.$override.withValue(language) {
+            let smoke = try #require(SoundEventCatalog.event(for: "smoke_detector"))
+            let gas = try #require(SoundEventCatalog.event(for: "carbon_monoxide_alarm"))
+            let current = SoundAlert(event: smoke, confidence: 1, timestamp: 0)
+            let past = SoundAlert(event: gas, confidence: 1, timestamp: 0)
+            let second = SoundAlertBanner(alert: past, heardAt: "11:59 PM", onDismiss: {})
+            for sideways in [true, false] {
+                for largest in [true, false] {
+                    let font: CGFloat = largest ? 64 : 30
+                    let screen: CGFloat = sideways ? 375 : 647
+                    let bar: CGFloat = sideways ? 106 : (largest ? 263 : 192)
+                    let width: CGFloat = sideways ? 667 : 375
+                    let type: DynamicTypeSize = largest ? .accessibility5 : .large
+                    @MainActor func height<V: View>(_ view: V) -> CGFloat {
+                        let root = view.environment(\.dynamicTypeSize, type)
+                            .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
+                        return UIHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: .infinity)).height
+                    }
+                    @MainActor func check<V: View>(_ first: V, pastFirst: Bool) {
+                        let bottom = height(first) + 8
+                        let total = height(VStack(spacing: 8) { first; second }.padding(.top, 8).padding(.bottom, 4))
+                        let shown = BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font,
+                                                       firstPastSoundBottom: pastFirst ? bottom : nil)
+                        #expect(bottom <= shown + 0.5, "\(language) \(type) \(width) first \(bottom), strip \(shown)")
+                        #expect(screen - shown - bar >= 24 + font * 1.6 - 0.01)
+                        if !pastFirst {
+                            #expect(shown == BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font))
+                        }
+                    }
+                    check(SoundAlertBanner(alert: current, onDismiss: {}).dynamicTypeSize(...DynamicTypeSize.large), pastFirst: false)
+                    check(SoundAlertsNotWorkingBanner(compact: true, microphoneSilent: false, claim: { false })
+                        .padding(.horizontal, 16), pastFirst: false)
+                    check(SoundAlertBanner(alert: current, heardAt: "11:58 PM", onDismiss: {}), pastFirst: true)
+                }
+            }
+        }
+    }
+}

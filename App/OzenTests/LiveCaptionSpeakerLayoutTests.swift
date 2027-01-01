@@ -13,9 +13,11 @@ struct LiveCaptionSpeakerLayoutTests {
         for language in ["he", "en"] {
             Localization.$override.withValue(language == "he" ? .hebrew : .english) {
                 for name in ["A", nil] {
-                    let plain = measure(row("123", language: language, name: name), at: .large)
-                    let marked = measure(row("123", language: language, name: name, marked: true), at: .large)
-                    #expect(abs(marked.height - plain.height) <= 12)
+                    for strong in [false, true] {
+                        let plain = measure(row("123", language: language, name: name), at: .large, strong: strong)
+                        let marked = measure(row("123", language: language, name: name, marked: true), at: .large, strong: strong)
+                        #expect(abs(marked.height - plain.height) <= 12)
+                    }
                 }
             }
         }
@@ -35,8 +37,10 @@ struct LiveCaptionSpeakerLayoutTests {
         )
     }
 
-    private func measure(_ row: CaptionRow, at type: DynamicTypeSize) -> CGSize {
-        let host = UIHostingController(rootView: row.environment(\.dynamicTypeSize, type))
+    private func measure(_ row: CaptionRow, at type: DynamicTypeSize, strong: Bool = false) -> CGSize {
+        var display = row.display
+        display.highContrastButtons = strong
+        let host = UIHostingController(rootView: row.environment(\.dynamicTypeSize, type).environment(\.ozenDisplay, display))
         return host.sizeThatFits(in: CGSize(width: column, height: .infinity))
     }
 

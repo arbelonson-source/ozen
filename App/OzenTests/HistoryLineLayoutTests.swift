@@ -7,6 +7,21 @@ import OzenKit
 @Suite("Reading saved captions")
 @MainActor
 struct HistoryLineLayoutTests {
+    @Test("Search and starred positions are spoken exactly once", arguments: UILanguage.allCases)
+    func spokenPosition(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let args = ["17", "932"]
+            for title in [
+                tr("התוצאה הבאה (%1 מתוך %2)", "Next match (%1 of %2)", args: ["17", "932"]),
+                tr("השורה המסומנת הבאה (%1 מתוך %2)", "Next starred (%1 of %2)", args: ["17", "932"])
+            ] {
+                let spoken = HistoryDetailView.spokenNextMatch(title)
+                #expect(spoken.localizedCaseInsensitiveContains(tr("הבא", "Next")))
+                for number in args { #expect(spoken.components(separatedBy: number).count == 2) }
+            }
+        }
+    }
+
     private let column = CGSize(width: 224, height: CGFloat.infinity)
     private let slots = SpeakerColorSlots([.named("Reception")])
 

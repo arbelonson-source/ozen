@@ -339,6 +339,12 @@ struct HistoryDetailView: View {
         Text(text).fixedSize(horizontal: true, vertical: false)
     }
 
+    static func spokenNextMatch(_ title: String) -> String {
+        // The title already includes the position, even when the compact
+        // counter uses a different word order.
+        spokenButton(tr("הבא", "Next"), title)
+    }
+
     private var nextMatchButton: some View {
         let title = nextMatchTitle
         let count = (isSearch || selectedMatch != nil) && matches.count > 1
@@ -358,7 +364,7 @@ struct HistoryDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(OzenButtonStyle(kind: .toolbar))
-        .accessibilityLabel(spokenButton(tr("הבא", "Next"), spokenButton(count, title)))
+        .accessibilityLabel(Self.spokenNextMatch(title))
     }
 
     @ToolbarContentBuilder

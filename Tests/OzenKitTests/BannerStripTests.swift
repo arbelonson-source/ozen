@@ -56,3 +56,22 @@ struct BannerStripTests {
         #expect(!BannerStrip.isCutOff(banners: 0, shown: 0))
     }
 }
+
+extension BannerStripTests {
+    @Test("Only a leading past sound can ask for extra space and it always leaves one caption")
+    func stackedSounds() {
+        for (screen, bar) in [(647.0, 256.0), (375.0, 106.0)] {
+            for size in [30.0, 64.0] {
+                let usual = BannerStrip.height(banners: 900, screen: screen, controlBar: bar, fontSize: size)
+                let room = screen - bar - 24 - size * 1.6
+                for bottom in [80.0, 180, 720] {
+                    let shown = BannerStrip.height(banners: 900, screen: screen, controlBar: bar,
+                                                   fontSize: size, firstPastSoundBottom: bottom)
+                    #expect(abs(shown - min(room, max(usual, bottom + 28))) < 0.001)
+                    #expect(screen - bar - shown >= 24 + size * 1.6 - 0.001)
+                    #expect(BannerStrip.isCutOff(banners: 900, shown: shown))
+                }
+            }
+        }
+    }
+}

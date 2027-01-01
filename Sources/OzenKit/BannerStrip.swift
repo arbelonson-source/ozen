@@ -8,13 +8,16 @@ public enum BannerStrip {
         24 + 2 * fontSize * 1.6 + max(12, fontSize * 0.6)
     }
 
-    public static func height(banners: Double, screen: Double, controlBar: Double, fontSize: Double) -> Double {
+    public static func height(banners: Double, screen: Double, controlBar: Double, fontSize: Double, firstPastSoundBottom: Double? = nil) -> Double {
         guard banners > 0, screen > 0 else { return 0 }
         let leftForBanners = screen - controlBar - captionRoom(fontSize: fontSize)
         let oneLine = 24 + fontSize * 1.6
         let floor = max(0, min(screen * floorShareOfScreen, screen - controlBar - oneLine))
         let cap = max(floor, min(screen * shareOfScreen, leftForBanners))
-        return min(banners, cap)
+        // Only a past sound at the top may ask for extra room. Even then,
+        // keep a complete caption above the controls.
+        let requested = firstPastSoundBottom.map { $0 + 28 } ?? 0
+        return min(banners, max(0, screen - controlBar - oneLine), max(cap, requested))
     }
 
     public static func isCutOff(banners: Double, shown: Double) -> Bool {

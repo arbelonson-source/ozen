@@ -43,6 +43,7 @@ struct OzenButtonStyle: ButtonStyle {
     var labelColor: Color?
     var wide = false
     var height: CGFloat = 44
+    var frameInset: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorSchemeContrast) private var contrast
@@ -85,7 +86,7 @@ struct OzenButtonStyle: ButtonStyle {
             .background(filled ? ink : (strong ? .clear : normalBackground(in: scheme)), in: shape)
             .overlay {
                 if strong && !row && !filled {
-                    shape.strokeBorder(ink, lineWidth: 2).allowsHitTesting(false)
+                    shape.strokeBorder(ink, lineWidth: 2).padding(.vertical, frameInset).allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
