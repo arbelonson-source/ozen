@@ -108,6 +108,41 @@ class AwayCatchUpTest {
     }
 
     @Test
+    fun `a second absence before the mark is seen keeps the earlier start`() {
+        val catchUp = AwayCatchUp()
+        catchUp.screenLeft(100.0)
+        catchUp.screenReturned(400.0)
+        assertEquals(2, catchUp.missedLineCount(lines(50.0, 150.0, 350.0)))
+        catchUp.screenLeft(500.0)
+        catchUp.screenReturned(600.0)
+        val segments = lines(50.0, 150.0, 450.0, 550.0)
+        assertEquals(100.0..600.0, catchUp.away)
+        assertEquals(1, catchUp.firstMissedIndex(segments))
+        assertEquals(3, catchUp.missedLineCount(segments))
+        assertTrue(catchUp.offersJump(segments))
+    }
+
+    @Test
+    fun `clock moving backwards does not invert the range or move an earlier mark`() {
+        val reversed = AwayCatchUp(minimumAwaySeconds = -500.0)
+        reversed.screenLeft(400.0)
+        reversed.screenReturned(300.0)
+        assertNull(reversed.away)
+
+        val nanCase = AwayCatchUp()
+        nanCase.screenLeft(100.0)
+        nanCase.screenReturned(Double.NaN)
+        assertNull(nanCase.away)
+
+        val rolled = AwayCatchUp()
+        rolled.screenLeft(1_000.0)
+        rolled.screenReturned(1_200.0)
+        rolled.screenLeft(200.0)
+        rolled.screenReturned(250.0)
+        assertEquals(200.0..250.0, rolled.away)
+    }
+
+    @Test
     fun `counted again only past the lines left as they were, the pipeline's lists mark what plain copies mark`() {
         val random = Random(5)
         fun line(at: Double) = TranscriptSegment(id = UUID.randomUUID(), text = "line", isCommitted = true, startTimestamp = at, lastUpdateTimestamp = at)
