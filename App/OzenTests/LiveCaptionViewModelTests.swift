@@ -3315,6 +3315,31 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
         #expect(phone.posted.isEmpty)
     }
 
+    @Test("coming back while another app still records keeps sound alerts waiting, and doesn't call it a phone call")
+    func soundsWaitForARecordingApp() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let viewModel = makeViewModel(phone: phone, soundDetector: FakeSoundDetector())
+        defer { viewModel.pipeline.stop() }
+        viewModel.soundAlertPreferences.isEnabled = true
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        await viewModel.listenForSoundsOnly()
+        try #require(viewModel.isListeningForSoundsOnly && viewModel.phase == .paused)
+        viewModel.sceneActivityChanged(isActive: false)
+        viewModel.systemInterruptionChanged(began: true)
+        viewModel.sceneActivityChanged(isActive: true)
+        try #require(await eventually { phone.reclaims == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(viewModel.isInterruptedBySystem)
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.posted.isEmpty)
+        #expect(Set(phone.scheduled.map(\.content.identifier)).count <= 1)
+
+        phone.reclaimAnswer = true
+        viewModel.sceneActivityChanged(isActive: true)
+        #expect(await eventually { !viewModel.isInterruptedBySystem })
+    }
+
     @Test("another app taking the microphone with the phone put away schedules one notice for a minute later, and the microphone coming back cancels it")
     func otherAppSchedulesNotice() async {
         let phone = Phone(reclaimAnswer: true)
