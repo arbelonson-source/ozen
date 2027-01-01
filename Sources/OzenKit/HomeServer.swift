@@ -510,7 +510,7 @@ public struct HomeServerPairing: Sendable, Equatable {
     /// Without a pin nothing ties the name to a computer at home (anyone
     /// can name a .ts.net computer), so the warning is the internet one.
     public func confirmationText(in language: UILanguage = Localization.language) -> String {
-        if isOutsideHome || pin == nil {
+        if isOutsideHome || pin == nil || computerName.lowercased().hasSuffix(".ts.net") {
             let shown = language.isRightToLeft ? "\u{2066}\(address)\u{2069}" : address
             return tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",

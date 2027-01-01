@@ -220,6 +220,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             settingsForm
+            .modifier(HomeConnectionDialog(access: viewModel.homeAccess, settings: true))
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
             // The form can check even while the speaker rows are off screen.
@@ -678,8 +679,7 @@ struct SettingsView: View {
                 .onSubmit(saveHomeServerAddressAndSay)
                 .focused($editingField, equals: .address)
                 .accessibilityFocused($savedFieldFocus, equals: .address)
-                .onAppear {
-                    let saved = viewModel.settings.homeServerAddress
+                .onChange(of: viewModel.settings.homeServerAddress, initial: true) { _, saved in
                     homeServerAddressDraft = HomeServer.addressField(draft: homeServerAddressDraft, loaded: homeServerAddressLoaded, saved: saved)
                     if homeServerAddressDraft == saved { homeServerAddressLoaded = saved }
                     hasHomeServerCode = HomeServerCodeStore.hasKey

@@ -525,7 +525,7 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
 
     /** Without a pin nothing ties the name to a computer at home (anyone can name a .ts.net computer), so the warning is the internet one. */
     fun confirmationText(language: UILanguage = Localization.language): String =
-        if (isOutsideHome || pin == null) {
+        if (isOutsideHome || pin == null || computerName.endsWith(".ts.net", ignoreCase = true)) {
             val shown = if (language.isRightToLeft) "\u2066$address\u2069" else address
             tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",

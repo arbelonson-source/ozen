@@ -878,6 +878,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
+            HomeConnectionDialog(app.captions, current, showingSettings.value)
             PairingDialogs(app.pairing, app.captions, current.spokenLanguage, current.phoneModel.variant)
         }
     }
