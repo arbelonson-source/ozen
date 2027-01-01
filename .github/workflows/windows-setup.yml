@@ -237,7 +237,10 @@ jobs:
               for ($i = 0; $i -lt 20 -and !(Test-Path "$Dir\started"); $i++) { Start-Sleep 1 }
               $task = Get-ScheduledTask -TaskName $TaskName
               if ($task.Principal.RunLevel -ne 'Limited' -or $task.State -ne 'Running') { throw 'Expected a running standard task' }
-              if (!(Test-Path "$Dir\started")) { throw 'The installed launcher did not start Python' }
+              if (!(Test-Path "$Dir\started")) {
+                  Get-Content "$Dir\server.err" -Tail 20 -ErrorAction SilentlyContinue
+                  throw 'The installed launcher did not complete the cache check'
+              }
               Remove-Item "$Dir\started"
           }
           @'
@@ -246,7 +249,7 @@ jobs:
           from unittest.mock import patch
           import shutil
           from huggingface_hub.file_download import _create_symlink
-          model = Path("hf/hub/models--sample--speech")
+          model = Path(__file__).parent / "hf/hub/models--sample--speech"
           current = model / "snapshots/first/model.bin"
           assert current.is_symlink() and current.read_bytes() == b"sample"
           with patch("os.symlink", side_effect=PermissionError()):
@@ -261,7 +264,7 @@ jobs:
                   _create_symlink(str(source), str(target), new_blob=new)
                   assert not target.is_symlink() and target.read_bytes() == b"sample"
           assert current.read_bytes() == b"sample"
-          Path("started").touch()
+          (Path(__file__).parent / "started").touch()
           sleep(90)
           '@ | Set-Content -Encoding ascii "$Dir\ozen_server.py"
           try {

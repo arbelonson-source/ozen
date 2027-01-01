@@ -45,7 +45,7 @@ STUB
     cat > "$dir/venv-python" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    -c) case "$2" in *secrets*) echo stub-code-1234 ;; esac ;;
+    -c) case "$2" in *secrets*) echo stub-code-123456 ;; esac ;;
     */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
 esac
 exit 0
