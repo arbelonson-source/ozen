@@ -2964,6 +2964,7 @@ class CaptionPipeline(
      * record of which finished line belongs to whom is let go.
      */
     fun startNewConversation() {
+        if (currentEngine is HomeServerEngine) historySavingResumed()
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = null
@@ -6319,7 +6320,7 @@ class CaptionPipeline(
             return
         }
         // Until new audio arrives, even an untimed result is private.
-        if (start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
+        if (currentEngine !is HomeServerEngine && start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
             (end == null || end > firstPublic)
         ) return
         onPrivateLine?.invoke(token.utteranceID)

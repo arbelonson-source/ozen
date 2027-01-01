@@ -718,6 +718,7 @@ sealed class HomeServerMessage {
         val confidence: Float?,
         val segments: List<WhisperSegmentSummary>?,
         val endSample: Int? = null,
+        val startSample: Int? = null,
     ) : HomeServerMessage()
 
     companion object {
@@ -740,7 +741,10 @@ sealed class HomeServerMessage {
                     val isFinal = boolean(root["final"]) ?: return null
                     val end = number(root["end_s"])?.times(RecognitionRequestPolicy.SAMPLE_RATE)
                         ?.takeIf { it.isFinite() && it in 1.0..Int.MAX_VALUE.toDouble() }?.roundToInt()
-                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]), end)
+                    val start = number(root["start_s"])?.times(RecognitionRequestPolicy.SAMPLE_RATE)
+                        ?.takeIf { it.isFinite() && it in 0.0..Int.MAX_VALUE.toDouble() }?.roundToInt()
+                    val validEnd = end?.takeIf { "start_s" !in root || (start != null && start < it) }
+                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]), validEnd, start)
                 }
                 else -> null
             }

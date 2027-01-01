@@ -3690,6 +3690,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func forgetCurrentConversation() {
+        pipeline.excludePendingFromHistory()
         historySessionID = UUID()
         historySegmentOffset = pipeline.segments.count
         historySessionStartedAt = nil

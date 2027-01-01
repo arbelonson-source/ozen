@@ -4400,6 +4400,28 @@ class Backlog(unittest.TestCase):
             logging.disable(logging.NOTSET)
         return [json.loads(text) for text in session.ws.sent]
 
+    def test_first_live_and_late_final_report_the_same_private_window(self):
+        frames = [f for f in self.after_a_live_line() if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"], f["final"]) for f in frames],
+                         [(0, 7, False), (0, 7, True)])
+
+    def test_only_sentence_after_quiet_starts_at_the_retained_audio(self):
+        session = self.session()
+
+        async def go():
+            session.add_audio(pcm(7, 0))
+            worker = asyncio.create_task(session.run())
+            while session.offset == 0:
+                await asyncio.sleep(0.01)
+            session.add_audio(pcm(2, 0.3))
+            session.finished = True
+            session.changed.set()
+            await worker
+
+        asyncio.run(asyncio.wait_for(go(), 10))
+        lines = [f for f in map(json.loads, session.ws.sent) if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"]) for f in lines], [(6.5, 9)])
+
     def test_a_line_on_screen_is_ended_at_a_skip_and_the_next_words_get_a_new_number(self):
         frames = self.after_a_live_line(125)
         kinds = [frame["type"] for frame in frames]

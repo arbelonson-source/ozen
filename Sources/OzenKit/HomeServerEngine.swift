@@ -289,20 +289,23 @@ public actor HomeServerEngine: TranscriptionEngine {
         private var lastFinal = 0
         private var hasStart = true
 
-        mutating func span(end: Int?, final: Bool, sent: Int) -> AudioSpan? {
+        mutating func span(start: Int?, end: Int?, final: Bool, sent: Int) -> AudioSpan? {
             // end_s rounds to milliseconds, up to eight samples either way.
             // A final may trim silence included in an earlier live pass.
             guard let end, end > lastFinal, end - 8 <= sent, sent > lastFinal else {
                 if final { hasStart = false }
                 return nil
             }
-            let span = AudioSpan(start: lastFinal, end: min(end, sent))
-            let known = hasStart
+            // Older computers send only the end. Their previous final
+            // is the earliest possible start, even across a quiet stretch.
+            let first = start ?? (hasStart ? lastFinal : nil)
+            let last = min(end, sent)
             if final {
-                lastFinal = span.end
+                lastFinal = last
                 hasStart = true
             }
-            return known ? span : nil
+            guard let first, first < last else { return nil }
+            return AudioSpan(start: first, end: last)
         }
     }
 
@@ -381,11 +384,11 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end) = message,
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start) = message,
                   !finished.contains(number)
             else { continue }
             // Even a silent or filtered final consumes its audio.
-            let span = bounds.span(end: end, final: isFinal, sent: samplesSent)
+            let span = bounds.span(start: start, end: end, final: isFinal, sent: samplesSent)
             let id = ids[number] ?? UUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list

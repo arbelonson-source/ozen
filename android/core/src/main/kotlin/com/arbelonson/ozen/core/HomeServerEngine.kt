@@ -389,7 +389,10 @@ class HomeServerEngine(
             // so a valid reply may be up to eight samples ahead at 16 kHz.
             val end = message.endSample?.takeIf { it.toLong() <= sent.toLong() + 8 }
                 ?.coerceAtMost(sent)?.takeIf { it > previousEnd }
-            val span = if (includeSpeechBounds && startKnown && end != null) previousEnd to end else null
+            // Older computers only send the end. Their previous final is the
+            // earliest possible start, even across a long quiet stretch.
+            val start = message.startSample ?: previousEnd.takeIf { startKnown }
+            val span = if (includeSpeechBounds && start != null && end != null && start < end) start to end else null
             // A final can trim silence from a longer live pass. Only finals
             // advance the boundary, including ones that produced no words.
             if (message.isFinal) {

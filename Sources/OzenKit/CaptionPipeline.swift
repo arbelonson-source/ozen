@@ -1372,14 +1372,15 @@ public final class CaptionPipeline {
                 for try await var token in tokens {
                     guard self.runID == run else { break }
                     self.confirmConnection(run: run)
-                    // The home server estimates word timing for voice
-                    // filtering only. Keep its usual untimed path otherwise.
+                    // History needs the original audio even when voice
+                    // matching and replay use the untimed home path.
+                    let historyToken = token
                     if self.activeSettings?.engine == .homeServer && !self.voiceGate.isEnabled {
                         token.speechStartSample = nil
                         token.speechEndSample = nil
                     }
                     if let crossing, crossing.beginsAfterGrace(token.speechStartSample) { self.endReplayOverlap(run: run) }
-                    self.handle(token: token)
+                    self.handle(token: token, historyToken: historyToken)
                     if token.isFinal { self.finalsHandled += 1 }
                     if let crossing, crossing.tokenHandled() { self.endReplayOverlap(run: run) }
                 }
@@ -1870,7 +1871,7 @@ public final class CaptionPipeline {
                 untimedReplayOpen = false
                 return
             }
-        } else if !untimedReplayOpen && recentAudio.totalAppended > historyAudioBoundary {
+        } else if activeSettings?.engine != .homeServer && !untimedReplayOpen && recentAudio.totalAppended > historyAudioBoundary {
             // Until new audio arrives, even an untimed result is private.
             guard let end = token.speechEndSample, end <= firstPublicSample else { return }
         }
@@ -2778,6 +2779,7 @@ public final class CaptionPipeline {
     /// from 1 again (see `EmbeddingClusterer.startNewConversation`), and the
     /// record of which finished line belongs to whom is let go.
     public func startNewConversation() {
+        if activeSettings?.engine == .homeServer { excludePendingFromHistory() }
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = nil
@@ -3472,7 +3474,7 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
-    func handle(token incoming: TranscriptToken) {
+    func handle(token incoming: TranscriptToken, historyToken: TranscriptToken? = nil) {
         defer {
             if !voiceChecks.isEmpty { releaseVoiceChecks(at: now()) }
             finishCrossedOverlap()
@@ -3495,7 +3497,7 @@ public final class CaptionPipeline {
         var cleaned = HebrewText.removingDirectionMarks(incoming.text)
         guard let trimmed = trimmingReplayedWords(incoming, cleaned: cleaned) else { return }
         let afterPrefix = trimmed != cleaned ? replayPrefixEnd : nil
-        excludePrivateSpeech(incoming, afterPrefix: afterPrefix)
+        excludePrivateSpeech(historyToken ?? incoming, afterPrefix: afterPrefix)
         cleaned = trimmed
         if replayDedupe.isEmpty {
             if utteranceFirstHeard.count > 64 { utteranceFirstHeard = [:] }
@@ -3535,7 +3537,7 @@ public final class CaptionPipeline {
                     startsNewSpeakerTurn: false, uncertainWords: incoming.uncertainWords,
                     voicedChunks: incoming.voicedChunks, speechStartSample: incoming.speechStartSample,
                     speechEndSample: incoming.speechEndSample
-                ))
+                ), historyToken: historyToken)
             }
             splitOnEndOfLine(engineID: incoming.utteranceID)
         }

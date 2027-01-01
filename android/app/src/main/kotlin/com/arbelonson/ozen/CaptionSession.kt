@@ -721,6 +721,7 @@ class CaptionSession(
         writer = historyWriter,
         lines = { pipeline.segments },
         pendingLineIDs = pipeline::pendingLineIDs,
+        currentDeleted = pipeline::historySavingResumed,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },

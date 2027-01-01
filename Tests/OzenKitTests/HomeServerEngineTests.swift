@@ -1183,13 +1183,13 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none, let end)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, let end, _)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
@@ -1223,7 +1223,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
@@ -2684,5 +2684,72 @@ struct HomeServerCoverTests {
         old.removeValue(forKey: "homeServerAddress")
         let oldData = try JSONSerialization.data(withJSONObject: old)
         #expect(try JSONDecoder().decode(AppSettings.self, from: oldData).homeServerAddress == "")
+    }
+}
+
+actor HistoryConnector: HomeServerConnecting {
+    private var socket = ScriptedSocket(helloReply: ready)
+
+    func waitForAudio(_ samples: Int) async {
+        await socket.until { $0.sentBytes == samples * 2 }
+    }
+
+    func deliver(_ frame: String) async {
+        await socket.deliver(frame)
+    }
+
+    func open(_ url: URL) async throws -> any HomeServerSocket {
+        socket = ScriptedSocket(helloReply: ready)
+        return socket
+    }
+}
+
+@Suite("Home captions reaching History")
+struct HomeHistoryStreamTests {
+    @MainActor
+    @Test("Late words are judged by the audio sent before and after five seconds", .timeLimit(.minutes(2)))
+    func lateWords() async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/home-history.json")
+        let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [[String: Any]]
+        for item in cases {
+            let name = item["name"] as! String
+            let computer = HistoryConnector()
+            let audio = FakeAudioCapturer()
+            let server = HomeServerEngine(address: "10.0.0.5", token: { "code" }, connector: computer)
+            let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in server }, embedder: FakeEmbedder(),
+                                           recovery: .disabled, audioWatchdog: .disabled)
+            defer { pipeline.stop() }
+            var settings = AppSettings.default
+            settings.engine = .homeServer
+            settings.homeServerAddress = "10.0.0.5"
+            if item["hide"] as? Bool == true {
+                let reader = SpeakerProfile(name: "Reader", embedding: [1, 0, 0], hidden: true)
+                settings.speakerProfiles = [reader]
+                pipeline.enroll(profile: reader)
+            }
+            await pipeline.start(settings: settings)
+            try #require(await eventually { pipeline.phase == .listening })
+            for tick in 0..<90 {
+                if tick == 50 {
+                    if item["clear"] as? Bool == true { pipeline.clearTranscript() }
+                    else if item["new"] as? Bool == true { pipeline.startNewConversation() }
+                    else { pipeline.excludePendingFromHistory() }
+                }
+                audio.push([Float](repeating: tick >= 70 ? -0.5 : 0, count: 1600))
+                try #require(await eventually { pipeline.stats.audioChunksReceived == tick + 1 })
+            }
+            await computer.waitForAudio(144_000)
+            let words = "The train leaves tomorrow morning"
+            for (i, frame) in (item["frames"] as! [[String: Any]]).enumerated() {
+                var message: [String: Any] = ["type": "text", "utterance": 0, "text": words, "final": true]
+                message.merge(frame) { _, value in value }
+                await computer.deliver(String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self))
+                try #require(await eventually { pipeline.stats.tokensReceived == i + 1 })
+            }
+            #expect(await eventually { pipeline.segments.map(\.text) == [words] }, "\(name)")
+            let eligible = pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }
+            #expect(eligible.map(\.text) == (item["save"] as! Bool ? [words] : []), "\(name)")
+        }
     }
 }

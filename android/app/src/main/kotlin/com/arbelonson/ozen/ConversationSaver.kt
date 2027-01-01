@@ -94,6 +94,7 @@ class ConversationSaver(
     private val sharedCopies: java.io.File? = null,
     /** Told of an autosave that failed; the autosave goes on with the next one. */
     private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
+    private val currentDeleted: () -> Unit = {},
     private val pendingLineIDs: () -> Set<UUID> = { emptySet() },
     /** Runs on the main thread as the next conversation begins: a problem marked in it must not keep sound of the one before. */
     private val forgetSound: () -> Unit = {},
@@ -357,9 +358,6 @@ class ConversationSaver(
         if (!on) {
             for (line in lines()) if (!line.isSettled) privateLineIDs.add(line.id)
         }
-        // Voice checks can publish after saving resumes. Keep the screen's original
-        // offsets for lookup and exclude these IDs even when other lines pass them.
-        privateLineIDs.addAll(pendingLineIDs())
         val stored = saveHistoryInTurn(on)
         return {
             closing?.invoke()
@@ -420,7 +418,7 @@ class ConversationSaver(
             closedLines = null
             written = saving?.second
         }
-        forgetCurrent()
+        forgetCurrent(deleted = false)
         return written
     }
 
@@ -443,7 +441,7 @@ class ConversationSaver(
             deletedAt = now()
             closed.remove(id)
             closedLines = null
-            if (id == this.id) forgetCurrent()
+            if (id == this.id) forgetCurrent(deleted = true)
         }
         writer.deleteNow(id, journal, deletedAt, problemAudio)
         journalChanged()
@@ -531,7 +529,7 @@ class ConversationSaver(
         onMainThread {
             closed.clear()
             closedLines = null
-            forgetCurrent()
+            forgetCurrent(deleted = true)
             problemAudio?.startOver()
             deleted = writer.deleteAllInTurn(problemAudio)
         }
@@ -816,7 +814,10 @@ class ConversationSaver(
         reading -= id
     }
 
-    private fun forgetCurrent() {
+    private fun forgetCurrent(deleted: Boolean) {
+        // A voice check may publish after the next conversation starts.
+        privateLineIDs.addAll(pendingLineIDs())
+        if (deleted) currentDeleted()
         id = UUID.randomUUID()
         offset = lines().size
         startedAt = null

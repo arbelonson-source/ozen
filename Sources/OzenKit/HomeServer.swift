@@ -582,7 +582,7 @@ public enum HomeServerMessage: Sendable, Equatable {
     case ready(model: String, release: String? = nil)
     case refused(code: String, detail: String)
     case reportSaved(name: String)
-    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil)
+    case text(utterance: Int, text: String, isFinal: Bool, confidence: Float?, segments: [WhisperSegmentSummary]?, endSample: Int? = nil, startSample: Int? = nil)
 
     public init?(json: String) {
         guard let data = json.data(using: .utf8),
@@ -616,13 +616,17 @@ public enum HomeServerMessage: Sendable, Equatable {
                     )
                 }
             }
-            let endSample = (object["end_s"] as? NSNumber).flatMap { seconds -> Int? in
-                guard CFGetTypeID(seconds) != CFBooleanGetTypeID() else { return nil }
-                let samples = seconds.doubleValue * 16_000
-                guard samples.isFinite, let end = Int(exactly: samples.rounded()), end > 0 else { return nil }
-                return end
+            func sample(_ key: String) -> Int? {
+                guard let seconds = object[key] as? NSNumber, CFGetTypeID(seconds) != CFBooleanGetTypeID(),
+                      seconds.doubleValue >= 0 else { return nil }
+                return Int(exactly: (seconds.doubleValue * 16_000).rounded())
             }
-            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence, segments: segments, endSample: endSample)
+            let start = sample("start_s")
+            let end = sample("end_s").flatMap { end in
+                end > 0 && (object["start_s"] == nil || (start ?? end) < end) ? end : nil
+            }
+            self = .text(utterance: utterance, text: text, isFinal: isFinal, confidence: confidence,
+                         segments: segments, endSample: end, startSample: start)
         default:
             return nil
         }

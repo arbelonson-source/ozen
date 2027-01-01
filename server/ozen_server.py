@@ -43,7 +43,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       unreachable. "report_not_saved" answers a report the computer had no
       room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
-     "confidence": 0.93, "end_s": 12.4,
+     "confidence": 0.93, "start_s": 9.5, "end_s": 12.4,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
@@ -54,8 +54,8 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       That much speech waits unread, sent from 20 s up and again when it
       changes; 0 once it has caught up.
       A phone from before these two ignores them.
-  `end_s` is where in the session's audio the pass ended, in seconds, so
-  a client can measure how long after the words were said they arrived.
+  `start_s` and `end_s` bound the audio read by the pass, in seconds
+  from the start of this stream. Older servers send only the end.
   `segments` is every piece of the pass with Whisper's own numbers, so the
   phone can run its hallucination checks (WhisperResultFilter) on them.
 """
@@ -1117,7 +1117,7 @@ class Session:
                 frame = {
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
-                    "end_s": round((self.offset + len(window)) / R, 3)}
+                    "start_s": self.offset / R, "end_s": round((self.offset + len(window)) / R, 3)}
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)
