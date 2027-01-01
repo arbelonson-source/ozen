@@ -25,6 +25,18 @@ struct PhasePresentationTests {
         }
     }
 
+    @Test("A microphone that answers nothing asks to open Ozen again", arguments: [true, false])
+    func stuckMicrophone(interrupted: Bool) {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let stuck = PhasePresentation(phase: .listening, engine: nil, interruptedBySystem: interrupted, microphoneReply: .stuck)
+                #expect(stuck.action == (interrupted ? .resume : .retry))
+                #expect(stuck.detail?.contains("Ozen") == true)
+                #expect((stuck.title == "The microphone isn’t responding") == (language == .english))
+            }
+        }
+    }
+
     @Test("Every interrupted screen offers a way back")
     func sharedCallCases() throws {
         struct Row: Decodable {

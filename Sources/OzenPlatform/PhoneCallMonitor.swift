@@ -28,7 +28,15 @@ public final class PhoneCallMonitor {
 
     public func refreshCalls() {
         #if os(iOS)
-        refresh(using: CXCallObserver())
+        report(Self.anyCallInProgress(CXCallObserver()))
+        #endif
+    }
+
+    /// The same off the main thread: a new observer waits for the phone's
+    /// answer, and during a call this is asked again and again.
+    public func refreshCallsInBackground() async {
+        #if os(iOS)
+        report(await Task.detached { Self.anyCallInProgress(CXCallObserver()) }.value)
         #endif
     }
 
@@ -36,14 +44,17 @@ public final class PhoneCallMonitor {
     /// Reads the calls again rather than trusting the callback's order: a
     /// call that starts and ends quickly reports twice, and the two hops
     /// here may not arrive in that order.
-    private func refresh(using snapshot: CXCallObserver? = nil) {
-        let inProgress = Self.anyCallInProgress(snapshot ?? observer)
+    private func refresh() {
+        report(Self.anyCallInProgress(observer))
+    }
+
+    private func report(_ inProgress: Bool) {
         guard inProgress != isCallInProgress else { return }
         isCallInProgress = inProgress
         onChange?(inProgress)
     }
 
-    private static func anyCallInProgress(_ observer: CXCallObserver) -> Bool {
+    private nonisolated static func anyCallInProgress(_ observer: CXCallObserver) -> Bool {
         observer.calls.contains { !$0.hasEnded }
     }
     #endif
