@@ -9,6 +9,8 @@
         <exclude domain="file" path="ggml-ivrit-large-v3-turbo.bin.part" />
         <exclude domain="file" path="ggml-large-v3-turbo-q5_0.bin" />
         <exclude domain="file" path="ggml-large-v3-turbo-q5_0.bin.part" />
+        <exclude domain="file" path="zipformer2-he" />
+        <exclude domain="file" path="zipformer2-he.part" />
         <exclude domain="file" path="ggml-small-q5_1.bin" />
         <exclude domain="file" path="ggml-small-q5_1.bin.part" />
         <exclude domain="file" path="ggml-base-q5_1.bin" />

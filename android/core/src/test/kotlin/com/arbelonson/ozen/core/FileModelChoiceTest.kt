@@ -65,7 +65,8 @@ class FileModelChoiceTest {
         val twoGigabytes = 2L * 1024 * 1024 * 1024
         for (language in listOf(UILanguage.English, UILanguage.Hebrew)) {
             val offered = FileModelChoice.toDownload(language, measuredGflops = null, totalMemoryBytes = twoGigabytes)
-            assertEquals(small, offered.file, "$language")
+            val expected = if (language == UILanguage.Hebrew) PhoneModelCatalog.LIVE_HEBREW_FILE else small
+            assertEquals(expected, offered.file, "$language")
         }
     }
 
