@@ -1,6 +1,5 @@
 package com.arbelonson.ozen
 
-import com.arbelonson.ozen.ui.wordFrame
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -117,7 +116,7 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
         if (words.isEmpty()) {
             EmptyState(Icons.Rounded.Spellcheck, tr("עדיין אין שמות", "No names yet"), tr("הוסיפו את השמות שנאמרים הכי הרבה בבית.", "Add the names said most often at home."))
         } else {
-            Surface(modifier = Modifier.heightIn(max = 320.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(modifier = Modifier.heightIn(max = 320.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
                 LazyColumn(state = list) {
                     itemsIndexed(words, key = { _, word -> word }) { at, word ->
                         if (at > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -256,7 +255,7 @@ private fun WordRow(word: String, modifier: Modifier, onMoveUp: (() -> Unit)?, o
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .onHold { menu = true }
-                .wordFrame().clickable(onClickLabel = tr("הזזה או מחיקה", "Move or delete"), role = Role.Button) { menu = true }
+                .clickable(onClickLabel = tr("הזזה או מחיקה", "Move or delete"), role = Role.Button) { menu = true }
                 .semantics { customActions = choices.map { (label, act) -> CustomAccessibilityAction(label) { act(); true } } }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

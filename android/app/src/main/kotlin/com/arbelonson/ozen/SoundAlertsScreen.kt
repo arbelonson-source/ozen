@@ -183,7 +183,7 @@ private fun SoundNotice(icon: ImageVector, message: String) {
         modifier = Modifier.padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
-        Text(message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+        Text(message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = cautionOrange())
     }
 }
 

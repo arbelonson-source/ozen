@@ -152,6 +152,11 @@ internal fun NameSpeakerDialog(
                     savedNames.forEach { saved ->
                         val chosen = saved == chosenName
                         FilterChip(
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            ),
+                            leadingIcon = { androidx.compose.material3.RadioButton(chosen, onClick = null) },
                             border = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
                             selected = chosen,
                             onClick = { name = saved },

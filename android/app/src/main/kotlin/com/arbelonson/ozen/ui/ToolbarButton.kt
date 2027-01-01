@@ -2,6 +2,7 @@ package com.arbelonson.ozen.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.text.font.FontWeight
@@ -42,8 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.ReducedMotion
 
-internal val ToolbarLabelMinimum = 14.sp
-internal val ToolbarLabelPadding = 5.dp
+internal val ToolbarLabelMinimum = 13.sp
+internal val ToolbarLabelPadding = 8.dp
 
 @Composable
 internal fun toolbarStyle() = MaterialTheme.typography.bodyLarge.copy(
@@ -65,7 +66,10 @@ fun ToolbarButton(
     val strong = LocalStrongButtons.current
     val target = if (selected) 1f else 0f
     val progress = if (ReducedMotion.isOn()) target else animateFloatAsState(target, tween(160), label = "Stop").value
-    val frame = if (strong && enabled) Modifier.padding(horizontal = 2.dp).border(2.dp, colors.onSurface, MaterialTheme.shapes.medium) else Modifier
+    val frame = Modifier.padding(horizontal = 4.dp).then(
+        if (strong) Modifier.border(2.dp, if (enabled) colors.onSurface else colors.outline, MaterialTheme.shapes.medium)
+        else Modifier.background(colors.surfaceContainer, MaterialTheme.shapes.medium)
+    )
     Column(
         modifier
             .defaultMinSize(minWidth = 60.dp, minHeight = 60.dp)
@@ -82,7 +86,7 @@ fun ToolbarButton(
                     )
                 }
             }
-            .padding(horizontal = if (strong && enabled) ToolbarLabelPadding - 2.dp else ToolbarLabelPadding),
+            .padding(horizontal = ToolbarLabelPadding - 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

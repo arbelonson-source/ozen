@@ -85,38 +85,18 @@ internal fun WordFixesSection(fixes: List<WordFix>, onChange: ((List<WordFix>) -
                 reveal = null
             }
         }
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
             LazyColumn(Modifier.heightIn(max = 240.dp), state = list) {
                 itemsIndexed(fixes, key = { _, fix -> fix.heard }) { at, fix ->
                     if (at > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     val spoken = tr("נשמע %1, ייכתב %2", "Heard %1, written %2", listOf(fix.heard, fix.written))
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        WordFixPair(fix, Modifier.weight(1f).padding(vertical = 12.dp).clearAndSetSemantics { contentDescription = spoken })
+                        Text(spoken, Modifier.weight(1f).padding(vertical = 12.dp).clearAndSetSemantics { contentDescription = spoken })
                         TextButton(
                             onClick = { onChange { it - fix } },
-                            modifier = Modifier.semantics { contentDescription = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken)) },
+                            modifier = Modifier.semantics { contentDescription = spokenWithLabel(tr("מחיקה", "Delete"), tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken))) },
                         ) { Text(tr("מחיקה", "Delete"), color = MaterialTheme.colorScheme.error) }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WordFixPair(fix: WordFix, modifier: Modifier) {
-    val body = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content)
-    val firstLine = with(LocalDensity.current) { body.lineHeight.toDp() }
-    val direction = if (WordFixes.arrow(fix.heard) == "\u2190") LayoutDirection.Rtl else LayoutDirection.Ltr
-    Box(modifier) {
-        CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(fix.heard, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                    Text(fix.written, style = body, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

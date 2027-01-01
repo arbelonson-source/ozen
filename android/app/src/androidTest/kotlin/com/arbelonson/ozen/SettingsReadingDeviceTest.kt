@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -76,15 +77,17 @@ class SettingsReadingDeviceTest {
         val before = app.settings.current.value.display.theme
         try {
             compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+            compose.onNodeWithTag("colorsRow").performScrollTo().performClick()
             for (theme in DisplayPreferences.Theme.entries) {
                 val tile = compose.onNode(hasText(CaptionTheme.name(theme)) and hasClickAction(), useUnmergedTree = true)
                 if (theme == before) tile.assertIsSelected() else tile.assertIsNotSelected()
             }
             val matchPhone = DisplayPreferences.Theme.MatchPhone
-            val phone = compose.onNodeWithText(CaptionTheme.name(matchPhone))
+            val phone = compose.onNode(hasText(CaptionTheme.name(matchPhone)) and hasClickAction(), useUnmergedTree = true)
             for (dark in listOf(false, true)) {
                 val fixed = if (dark) DisplayPreferences.Theme.Dark else DisplayPreferences.Theme.Light
-                compose.onNodeWithText(CaptionTheme.name(fixed)).performScrollTo().performClick().assertIsSelected()
+                compose.onNode(hasText(CaptionTheme.name(fixed)) and hasClickAction(), useUnmergedTree = true).performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("closeColors").performClick()
                 val sample = tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids.")
                 val pixels = compose.onNodeWithText(sample).performScrollTo().captureToImage().toPixelMap()
                 val color = CaptionTheme.of(matchPhone, systemDark = dark).background
@@ -95,11 +98,12 @@ class SettingsReadingDeviceTest {
                     }
                 }
                 assertTrue("Missing $color in the preview", matching * 16 > pixels.width * pixels.height / 2)
+                compose.onNodeWithTag("colorsRow").performScrollTo().performClick()
             }
             phone.performScrollTo()
             phone.performClick().assertIsSelected()
             assertEquals(DisplayPreferences.Theme.MatchPhone, app.settings.current.value.display.theme)
-            compose.onNodeWithText(CaptionTheme.name(DisplayPreferences.Theme.HighContrast)).performScrollTo().performClick().assertIsSelected()
+            compose.onNode(hasText(CaptionTheme.name(DisplayPreferences.Theme.HighContrast)) and hasClickAction(), useUnmergedTree = true).performScrollTo().performClick().assertIsSelected()
             phone.assertIsNotSelected()
         } finally {
             app.settings.change { it.display = it.display.copy(theme = before) }

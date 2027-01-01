@@ -34,8 +34,8 @@ internal fun StatusLine(
     look: CaptionTheme,
     live: Boolean,
     input: AudioInputDescriptor? = null,
-    compact: Boolean = false,
-    available: Dp = Dp.Infinity,
+    sideways: Boolean = false,
+    tools: (@Composable () -> Unit)? = null,
     onTap: () -> Unit,
 ) {
     onScreenPartComposed?.invoke("status line")
@@ -43,7 +43,7 @@ internal fun StatusLine(
     val strong = LocalStrongButtons.current
     val tone = when (status.tint) {
         PhaseTint.Problem -> colors.error
-        PhaseTint.Attention -> OzenColors.statusWarn(!look.isLight)
+        PhaseTint.Attention -> if (status.action == PhasePresentation.Action.Retry && !status.isBusy) colors.error else OzenColors.statusWarn(!look.isLight)
         else -> colors.onSurfaceVariant
     }
     val spoken = statusAction(status.action)?.first
@@ -54,57 +54,103 @@ internal fun StatusLine(
         else -> spoken
     }
     val device = input?.takeUnless { it.portType == AudioPortType.BuiltInMic }?.portName
-    val style = MaterialTheme.typography.labelMedium.copy(lineHeight = 18.sp)
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    val linePixels = measurer.measure("Ag", style, softWrap = false).size.height
-    val height = with(LocalDensity.current) {
-        maxOf(linePixels.toDp(), style.lineHeight.toDp(), style.fontSize.toDp() * 1.4f) * 2 + if (compact) 2.dp else 6.dp
-    }
-    val stateHeight = minOf(height, (available - STATUS_BUTTON_HEIGHT - 6.dp).coerceAtLeast(0.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        key(status.title, status.detail, device) {
-            Column(
-                Modifier.fillMaxWidth().height(stateHeight).verticalScroll(rememberScrollState())
-                    .testTag(STATUS_STATE).semantics(mergeDescendants = true) {
-                        status.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo(it.toFloat(), 0f..1f) }
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
+    val style = if (status.action == PhasePresentation.Action.Resume && LocalDensity.current.fontScale > 1.2f) {
+        MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, lineHeight = 16.sp)
+    } else MaterialTheme.typography.labelMedium.copy(lineHeight = 18.sp)
+    val paused = status.action == PhasePresentation.Action.Resume
+    val titleStyle = if (paused) style.copy(fontWeight = FontWeight.Bold) else style
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        val state = @Composable {
+            BoxWithConstraints(Modifier.fillMaxWidth().testTag(STATUS_STATE).semantics(mergeDescendants = true) {
+                status.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo(it.toFloat(), 0f..1f) }
+            }) {
+                val measure = androidx.compose.ui.text.rememberTextMeasurer()
                 val tag = when {
                     status.isBusy -> Modifier.testTag(STATUS_BUSY)
                     !live -> Modifier.testTag(STATUS_ICON)
                     else -> Modifier
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(status.title, tag.weight(1f, fill = false), color = tone, style = style, textAlign = TextAlign.Center)
-                    if (device != null) Text(" · $device", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = colors.onSurfaceVariant)
+                val detail = status.detail
+                val name = device?.let { " · $it" }.orEmpty()
+                val titleWidth = measure.measure(status.title, titleStyle, softWrap = false).size.width
+                val detailWidth = detail?.let { measure.measure(it, style, softWrap = false).size.width } ?: 0
+                val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+                val room = constraints.maxWidth - titleWidth
+                val inline = !sideways && detail != null && status.progress == null && detailWidth + gap <= room
+                val reserve = if (device != null && !sideways && maxWidth < 320.dp &&
+                    (status.action == PhasePresentation.Action.Pause || status.action == PhasePresentation.Action.StopSpeaking)) {
+                    val talking = PhasePresentation(com.arbelonson.ozen.core.PipelinePhase.Paused, null, false, pausedForSpeech = true)
+                    val available = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth)
+                    val lines = listOfNotNull(talking.title, talking.detail).sumOf {
+                        measure.measure(it, style, constraints = available).size.height
+                    }
+                    with(LocalDensity.current) { lines.toDp() }
+                } else 0.dp
+                Column(Modifier.fillMaxWidth().heightIn(min = reserve), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(status.title, tag, color = tone, style = titleStyle, textAlign = TextAlign.Center)
+                        if (inline) Text(detail.orEmpty(), Modifier.padding(start = 8.dp), color = tone, style = style)
+                        val spare = room - if (inline) detailWidth + gap else 0
+                        if (device != null && spare > gap * 4) {
+                            Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = style, color = colors.onSurfaceVariant)
+                        }
+                    }
+                    status.progress?.let { value ->
+                        LinearProgressIndicator(
+                            progress = { value.toFloat() }, color = colors.primary, trackColor = colors.outline,
+                            modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+                        )
+                    }
+                    if (!inline && detail != null) Text(detail, style = style, color = tone, textAlign = TextAlign.Center)
                 }
-                status.progress?.let { value ->
-                    LinearProgressIndicator(
-                        progress = { value.toFloat() }, color = colors.primary, trackColor = colors.outline,
-                        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
-                    )
-                }
-                status.detail?.let { Text(it, style = style, color = colors.onSurfaceVariant, textAlign = TextAlign.Center) }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        if (label == null) {
-            Spacer(Modifier.height(STATUS_BUTTON_HEIGHT))
+        val action = @Composable {
+            if (label == null) {
+                Spacer(Modifier.height(STATUS_BUTTON_HEIGHT))
+            } else {
+                Button(
+                    onClick = onTap,
+                    colors = if (strong) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                    shape = MaterialTheme.shapes.medium, elevation = null, contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = STATUS_BUTTON_HEIGHT).testTag(STATUS_BUTTON).semantics {
+                        stateDescription = status.title
+                        if (spoken != null && spoken != label) contentDescription = spokenWithLabel(label, spoken)
+                    },
+                ) {
+                    WholeWordsText(
+                        label, MaterialTheme.typography.titleMedium.copy(fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold),
+                        LocalContentColor.current, textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        if (sideways && tools != null) {
+            val explain = status.isBusy || status.tint == PhaseTint.Problem || status.tint == PhaseTint.Attention
+            if (explain) {
+                state()
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!explain) {
+                    Box(Modifier.weight(0.18f)) { state() }
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (label != null) {
+                    Box(Modifier.weight(if (explain) 0.26f else 0.18f)) { action() }
+                    Spacer(Modifier.width(8.dp))
+                }
+                Box(Modifier.weight(0.64f)) { tools() }
+            }
         } else {
-            Button(
-                onClick = onTap,
-                colors = if (strong) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                shape = MaterialTheme.shapes.medium, elevation = null, contentPadding = PaddingValues(horizontal = 6.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = STATUS_BUTTON_HEIGHT).testTag(STATUS_BUTTON).semantics {
-                    stateDescription = status.title
-                    if (spoken != null && spoken != label) contentDescription = spoken
-                },
-            ) {
-                WholeWordsText(
-                    label, MaterialTheme.typography.titleMedium.copy(fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold),
-                    LocalContentColor.current, textAlign = TextAlign.Center,
-                )
+            state()
+            Spacer(Modifier.height(4.dp))
+            action()
+            if (tools != null) {
+                Spacer(Modifier.height(8.dp))
+                tools()
             }
         }
     }

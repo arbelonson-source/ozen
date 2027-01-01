@@ -1142,7 +1142,7 @@ class SettingsScreenDeviceTest {
         assertFalse(app.settings.current.value.display.keepScreenAwake)
         compose.onNodeWithText("Hide the buttons while captions are running").performScrollTo().performClick()
         assertFalse(app.settings.current.value.display.autoHideControls)
-        compose.onNodeWithText("Question mark next to lines", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("“Unclear” next to lines", substring = true).performScrollTo().performClick()
         assertFalse(app.settings.current.value.display.markUncertainLines)
     }
 
@@ -1370,7 +1370,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Grandma") and isToggleable()).performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to false, "Shira" to true) }
         field.performTextInput("סבתא")
-        compose.onNodeWithText("\u201CGrandma\u201D is already in the list, turned off. Tap the plus to turn it back on.").assertExists()
+        compose.onNodeWithText("\u201CGrandma\u201D is already in the list, turned off. Tap “Turn on” to use it again.").assertExists()
         compose.onNodeWithContentDescription("Turn on").performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to true, "Shira" to true) }
 

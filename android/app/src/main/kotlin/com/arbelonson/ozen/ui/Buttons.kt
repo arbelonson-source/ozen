@@ -31,11 +31,12 @@ private fun ActionButton(text: String, onClick: () -> Unit, modifier: Modifier, 
     val colors = when {
         !tonal -> ButtonDefaults.buttonColors()
         strong -> ButtonDefaults.textButtonColors()
+        LocalInGroup.current -> ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surface)
         else -> ButtonDefaults.filledTonalButtonColors()
     }
     Button(
         onClick, modifier.heightIn(min = 56.dp), enabled = enabled, colors = colors,
-        border = if (tonal && strong && enabled) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
+        border = if (tonal && strong) BorderStroke(2.dp, if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline) else null,
         shape = MaterialTheme.shapes.medium, contentPadding = ButtonPadding, elevation = null,
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold)

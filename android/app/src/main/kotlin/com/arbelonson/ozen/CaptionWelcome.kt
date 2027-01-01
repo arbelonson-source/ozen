@@ -37,12 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -128,6 +128,10 @@ private fun CaptionTips(look: CaptionTheme) {
             tr("טיפים", "Tips"), MaterialTheme.typography.titleSmall, LocalContentColor.current,
             modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.Center,
         )
+        val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+        androidx.compose.foundation.layout.Box(Modifier.graphicsLayer {
+            rotationZ = (if (expanded) -90f else 90f) * (if (direction == androidx.compose.ui.unit.LayoutDirection.Rtl) -1 else 1)
+        }) { com.arbelonson.ozen.ui.Chevron() }
     }
     if (expanded) {
         WholeWordsText(

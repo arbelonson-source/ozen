@@ -434,16 +434,17 @@ fun SettingsScreen(
                 MainSettingsFrame(scroll, close) {
                     if (onMicrophone != null) {
                         val choose = tr("בחירת מיקרופון", "Choose microphone")
+                        val source = microphone?.let(::inputShortName)?.takeIf { it.isNotBlank() } ?: tr("טלפון", "Phone")
                         SettingsGroup {
                             item {
                                 SettingRow(
                                     tr("מיקרופון", "Microphone"),
                                     modifier = Modifier.semantics {
                                         contentDescription = choose
-                                        stateDescription = microphone?.portName.orEmpty()
+                                        stateDescription = microphone?.portName ?: source
                                     },
                                     onClick = onMicrophone,
-                                    trailing = { TrailingValue(microphone?.let(::inputShortName).orEmpty()) },
+                                    trailing = { TrailingValue(source) },
                                 )
                             }
                         }
@@ -568,6 +569,8 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
     Box {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium)
                 .wordFrame().clickable(role = Role.Button) { open = true }
                 .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
             verticalAlignment = Alignment.CenterVertically,
@@ -580,6 +583,7 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
+            Chevron()
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val input = LocalInputModeManager.current
@@ -626,6 +630,7 @@ private fun SettingsMenuChoice(title: String, current: Boolean, modifier: Modifi
         modifier = modifier
             .background(if (current) scheme.secondaryContainer else Color.Transparent)
             .semantics { selected = current },
+        trailingIcon = { if (current) RadioButton(true, onClick = null) },
         text = {
             Text(
                 title,
@@ -651,10 +656,8 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
     val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
-    val compact = density.fontScale > 1.2f
     val preview = @Composable {
         var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
-        val scrollSample = sample?.let { it.didOverflowHeight || it.multiParagraph.height > with(density) { 136.dp.toPx() } } == true
         Text(
             captionText(
                 tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
@@ -672,8 +675,6 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
             modifier = Modifier
                 .fillMaxWidth()
                 .background(look.background)
-                .then(if (compact) Modifier else Modifier.height(144.dp))
-                .then(if (!compact && scrollSample) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = OzenSpacing.Unit, vertical = 4.dp)
                 .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
         )
@@ -691,7 +692,6 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
             },
             modifier = Modifier.clearAndSetSemantics {},
         )
-        if (!compact) preview()
         OzenSlider(
             value = size,
             onValueChange = { size = it },
@@ -703,7 +703,7 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
                 stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
             },
         )
-        if (compact) preview()
+        preview()
         if (size.roundToInt() != DisplayPreferences.default.fontSize.roundToInt()) {
             TextButton(
                 onClick = { onSize(DisplayPreferences.default.fontSize) },
@@ -758,8 +758,30 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
             SettingSwitchRow(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), display.emphasizeNumbers, { on -> settings.change { it.display = it.display.copy(emphasizeNumbers = on) } }, icon = Icons.Rounded.Pin)
         }
     }
-    SectionHeader(tr("צבעים", "Colors"))
-    CaptionThemeChoices(display) { theme -> settings.change { it.display = it.display.copy(theme = theme) } }
+    var colorsOpen by remember { mutableStateOf(false) }
+    val colorsTitle = tr("צבעים", "Colors")
+    SettingsGroup {
+        item {
+            SettingRow(colorsTitle, modifier = Modifier.testTag("colorsRow"), onClick = { colorsOpen = true },
+                trailing = { TrailingValue(CaptionTheme.name(display.theme)) })
+        }
+    }
+    if (colorsOpen) {
+        AlertDialog(
+            onDismissRequest = { colorsOpen = false },
+            title = { Text(colorsTitle) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CaptionThemeChoices(display) { theme -> settings.change { it.display = it.display.copy(theme = theme) } }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { colorsOpen = false }, modifier = Modifier.testTag("closeColors")) {
+                    Text(tr("סגירה", "Close"))
+                }
+            },
+        )
+    }
     SectionHeader(tr("בזמן ההאזנה", "While listening"))
     SettingsGroup(dividerInset = 16.dp) {
         item {
@@ -779,7 +801,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
         }
         item {
             SettingSwitchRow(
-                tr("סימן שאלה ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "Question mark next to lines the engine isn’t sure about, and dots under the doubtful words"),
+                tr("״לא ברור״ ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "“Unclear” next to lines the engine isn’t sure about, and dots under the doubtful words"),
                 display.markUncertainLines,
                 { on -> settings.change { it.display = it.display.copy(markUncertainLines = on) } },
                 icon = Icons.Rounded.HelpOutline,
@@ -1964,7 +1986,7 @@ internal fun ClearCaptionsRow(saving: Boolean, saveFailing: () -> Boolean, onCle
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .wordFrame().clickable(role = Role.Button) { asking = true }
+            .clickable(role = Role.Button) { asking = true }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),

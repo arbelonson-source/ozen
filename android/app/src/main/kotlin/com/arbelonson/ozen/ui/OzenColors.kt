@@ -33,7 +33,7 @@ object OzenColors {
             return Color(value, value, value)
         }
         val base = if (dark) darkColorScheme() else lightColorScheme()
-        val group = grey(40)
+        val group = if (dark) grey(40) else grey(13)
         return base.copy(
             primary = ink, onPrimary = paper, primaryContainer = group, onPrimaryContainer = ink,
             secondary = ink, onSecondary = paper, secondaryContainer = group, onSecondaryContainer = ink,
@@ -43,8 +43,8 @@ object OzenColors {
             surfaceTint = Color.Transparent, inversePrimary = paper, inverseSurface = ink, inverseOnSurface = paper,
             outline = grey(139), outlineVariant = grey(80), scrim = Color.Black,
             surfaceBright = if (dark) grey(40) else paper, surfaceDim = if (dark) paper else grey(40),
-            surfaceContainerLowest = paper, surfaceContainerLow = grey(14), surfaceContainer = group,
-            surfaceContainerHigh = grey(42), surfaceContainerHighest = grey(44),
+            surfaceContainerLowest = paper, surfaceContainerLow = grey(14), surfaceContainer = if (dark) group else grey(23),
+            surfaceContainerHigh = grey(if (dark) 42 else 25), surfaceContainerHighest = grey(if (dark) 44 else 27),
             error = if (dark) Color(0xFFFFBEBE) else Color(0xFF700008), onError = paper,
             errorContainer = group, onErrorContainer = ink,
         )

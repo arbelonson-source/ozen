@@ -44,6 +44,8 @@ fun ProgressState(
             Text("$shown%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         } else if (!ReducedMotion.isOn()) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth())
         }
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         actions()
@@ -60,7 +62,7 @@ fun ProgressCard(
     detail: String? = null,
     actions: @Composable ColumnScope.() -> Unit = {},
 ) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
         ProgressState(icon, title, percent = percent, detail = detail, actions = actions)
     }
 }

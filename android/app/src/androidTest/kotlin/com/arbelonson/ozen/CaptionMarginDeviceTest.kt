@@ -197,7 +197,7 @@ class CaptionMarginDeviceTest {
         )
         val display = DisplayPreferences(theme = theme, fontSize = 24.0, showSpeakerNames = true)
         val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-        // A speaker heading holds the bell, leaving the same space for the words before and after marking.
+        // A speaker heading holds the label, leaving the same space for the words before and after marking.
         show(display, direction, moreContrast = false, density = Density(2f)) { line.value }
         val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
         fun layout(): TextLayoutResult {
@@ -206,6 +206,7 @@ class CaptionMarginDeviceTest {
             return results.single()
         }
         val before = layout()
+        val original = caption.fetchSemanticsNode().boundsInRoot
         assertTrue(before.lineCount > 1)
         compose.runOnIdle { line.value = line.value.copy(important = true) }
         val after = layout()
@@ -213,13 +214,19 @@ class CaptionMarginDeviceTest {
         val page = compose.onNodeWithTag("page")
         val frame = page.fetchSemanticsNode().boundsInRoot
         val bounds = caption.fetchSemanticsNode().boundsInRoot
+        assertTrue("mark displaced caption from $original to $bounds", bounds.bottom - original.bottom <= 12 * 2f)
         val left = (bounds.left - frame.left).toInt()
         val right = (bounds.right - frame.left).toInt()
         val pixels = page.captureToImage().toPixelMap()
-        val expected = List(11) { CaptionTheme.of(theme, systemDark = true).background }
+        val look = CaptionTheme.of(theme, systemDark = true)
+        val expected = List(11) { offset -> if (offset + 2 >= 6) look.text else look.background }
         val mark = compose.onNodeWithContentDescription(tr("מכילה מילה חשובה", "Contains an important word"), useUnmergedTree = true)
         val markBounds = mark.fetchSemanticsNode().boundsInRoot
         assertTrue(markBounds.bottom < bounds.top && markBounds.width > 0f)
+        val markerX = if (rtl) right + 9 else left - 10
+        for (y in (markBounds.top - frame.top).toInt() until (bounds.bottom - frame.top).toInt()) {
+            assertEquals("missing alert edge at $y", look.text, pixels[markerX, y])
+        }
         val ink = mark.captureToImage().toPixelMap()
         assertTrue((0 until ink.width).any { x -> (0 until ink.height).any { y -> ink[x, y] != expected.first() } })
         for (row in 0 until after.lineCount) {

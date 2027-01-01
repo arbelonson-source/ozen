@@ -390,7 +390,7 @@ class HistoryScreenDeviceTest {
             compose.onNodeWithText("History").performClick()
             waitFor("Landing test opening line")
             compose.onNodeWithText("Landing test opening line", substring = true).performClick()
-            openSection("Numbers mentioned")
+            waitFor("Numbers mentioned")
             compose.onNode(hasText("at 10:30 on Sunday", substring = true) and hasClickAction()).assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { shownLine("Landing test the dentist at 10:30") }
             compose.waitUntil(5_000) { spoken("Landing test the dentist at 10:30") in announced }

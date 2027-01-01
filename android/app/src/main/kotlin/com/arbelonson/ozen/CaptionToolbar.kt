@@ -63,7 +63,7 @@ internal fun CaptionToolbar(
             if (speaking) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
             if (speaking) stopLabel else sayLabel,
             onSay,
-            Modifier.semantics { contentDescription = say },
+            Modifier.semantics { contentDescription = spokenWithLabel(if (speaking) stopLabel else sayLabel, say) },
             selected = speaking,
             alternateLabel = if (speaking) sayLabel else stopLabel,
         ),
@@ -84,9 +84,9 @@ internal fun CaptionToolbar(
         val smallest = width(it, compact)
         smallest..maxOf(smallest, width(it, style))
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Unit / 2).padding(bottom = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         val rows = captionToolRows(constraints.maxWidth, sizes)
-        Column {
+        Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             var next = 0
             for (widths in rows) {
                 val start = next

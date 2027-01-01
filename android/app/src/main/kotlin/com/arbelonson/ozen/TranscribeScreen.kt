@@ -1,6 +1,5 @@
 package com.arbelonson.ozen
 
-import com.arbelonson.ozen.ui.wordFrame
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -320,7 +319,7 @@ private fun RecordingPrivacy() {
 
 @Composable
 private fun ChoiceRow(label: String, value: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val action = if (enabled) Modifier.wordFrame().clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {}
+    val action = if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {}
     val color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     LabelAndValue(
         label = { Text(label, style = MaterialTheme.typography.bodyLarge) },
@@ -486,7 +485,7 @@ private fun RecordingDetails(done: FileTranscription.Done, justFinished: Boolean
     val turn = if (still) null else animateFloatAsState(angle, tween(160), label = "Recording details")
     Row(
         modifier = Modifier.fillMaxWidth().testTag("transcribe-name")
-            .wordFrame().clickable(role = Role.Button) { expanded = !expanded }
+            .clickable(role = Role.Button) { expanded = !expanded }
             .semantics {
                 heading()
                 if (expanded) collapse { expanded = false; true } else expand { expanded = true; true }
@@ -498,7 +497,7 @@ private fun RecordingDetails(done: FileTranscription.Done, justFinished: Boolean
         val symbol = Modifier.align(Alignment.Top).padding(top = 12.dp).size(24.dp)
         Text(
             done.name,
-            color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            color = if (warning) cautionOrange() else MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
             maxLines = if (expanded) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
@@ -539,7 +538,7 @@ private fun RecordingNotice(message: String, tag: String, warning: Boolean) {
     Text(
         message,
         style = if (warning) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-        color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (warning) cautionOrange() else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag(tag),
     )
 }

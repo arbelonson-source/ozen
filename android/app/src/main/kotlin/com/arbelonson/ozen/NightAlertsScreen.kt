@@ -187,6 +187,13 @@ private fun Step(
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (done != null || title == tr("מצב שקט וטעינה", "Silent mode and charging")) {
+                Text(
+                    if (done == true) tr("בוצע", "Item done") else tr("דורש טיפול", "Needs attention"),
+                    color = if (done == true) colors.onSurface else cautionOrange(),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 Text(
                     title,

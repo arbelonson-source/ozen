@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -57,7 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,8 +104,9 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
         Modifier
             .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
+        sound = true,
         promoteDetail = critical,
-    ) { Text(tr("סגירה", "Close"), fontWeight = FontWeight.Bold) }
+    ) { SoundCloseLabel() }
 }
 
 internal fun missedSoundNote(at: String) =
@@ -120,7 +122,17 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss),
-    ) { Text(tr("סגירה", "Close"), fontWeight = FontWeight.Bold) }
+        sound = true,
+    ) { SoundCloseLabel() }
+}
+
+@Composable
+private fun SoundCloseLabel() {
+    val ink = LocalContentColor.current
+    val shape = MaterialTheme.shapes.medium
+    val frame = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) Modifier.border(2.dp, ink, shape)
+        else Modifier.background(ink.copy(alpha = 0.10f), shape)
+    Text(tr("סגירה", "Close"), frame.padding(horizontal = 8.dp, vertical = 4.dp), fontWeight = FontWeight.Bold)
 }
 
 internal const val MISSED_SOUND = "missedSound"
@@ -134,13 +146,15 @@ internal fun soundTone(importance: SoundEvent.Importance): NoticeTone = when (im
     SoundEvent.Importance.Low -> NoticeTone.Quiet
 }
 
-/**
- * The one notice card above the captions: a 16 dp rounded card tinted by [tone]
- * (tonal containers, never a saturated fill), an icon in a 40 dp circle, a title,
- * a line under it that wraps in full (the banner area scrolls when several are showing), and an optional [trailing]
- * mark. An emergency also has a strong edge on its leading side, and a phone that
- * asks for more contrast gets a 2 dp outline. Clicking and TalkBack words come in on [modifier].
- */
+internal val AlarmRed = Color(0xFF980015)
+
+internal fun Modifier.alertRules(ink: Color) = drawBehind {
+    val thickness = 4.dp.toPx()
+    drawRect(ink, size = androidx.compose.ui.geometry.Size(size.width, thickness))
+    drawRect(ink, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - thickness),
+        size = androidx.compose.ui.geometry.Size(size.width, thickness))
+}
+
 @Composable
 internal fun NoticeBanner(
     icon: ImageVector,
@@ -149,37 +163,33 @@ internal fun NoticeBanner(
     detail: String,
     modifier: Modifier = Modifier,
     promoteDetail: Boolean = false,
+    sound: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
-    val (container, content) = when (tone) {
-        NoticeTone.Emergency -> colors.surfaceContainer to colors.error
-        NoticeTone.Warning -> colors.surfaceContainer to OzenColors.statusWarn(dark)
-        NoticeTone.Info -> colors.secondaryContainer to colors.onSecondaryContainer
-        NoticeTone.Quiet -> colors.surfaceContainerHigh to colors.onSurface
+    val alarm = sound && tone == NoticeTone.Emergency
+    val content = when {
+        alarm -> Color.White
+        sound -> colors.onSurface
+        tone == NoticeTone.Emergency -> colors.error
+        tone == NoticeTone.Warning -> OzenColors.statusWarn(dark)
+        else -> colors.onSurface
     }
-    val shape = MaterialTheme.shapes.large
+    val detailStyle = MaterialTheme.typography.bodyMedium.let { if (alarm) it.copy(fontWeight = FontWeight.Bold) else it }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(container)
-            .then(if (phoneAsksForMoreContrast()) Modifier.border(2.dp, content, shape) else Modifier)
+        modifier = Modifier.fillMaxWidth()
+            .background(if (alarm) AlarmRed else colors.surface)
+            .then(if (alarm) Modifier else Modifier.alertRules(content))
             .then(modifier)
             .semantics { heading() },
     ) {
-        if (tone == NoticeTone.Emergency) {
-            Box(Modifier.matchParentSize()) {
-                Box(Modifier.width(4.dp).fillMaxHeight().background(colors.error))
-            }
-        }
         Layout(content = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
-                if (!promoteDetail && detail.isNotBlank()) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+                if (!promoteDetail && detail.isNotBlank()) WholeWordsText(detail, detailStyle, content)
             }
-            if (promoteDetail) WholeWordsText(detail, MaterialTheme.typography.bodyMedium, content)
+            if (promoteDetail) WholeWordsText(detail, detailStyle, content)
             if (trailing != null) {
                 Box(Modifier.heightIn(min = OzenSpacing.MinTouch), contentAlignment = Alignment.Center) {
                     CompositionLocalProvider(LocalContentColor provides content) { trailing() }
@@ -194,7 +204,8 @@ internal fun NoticeBanner(
             val prompt = if (promoteDetail) children[1] else null
             val action = if (trailing != null) children.last().measure(Constraints(maxWidth = width)) else null
             val textStart = page
-            val textEnd = if (action == null) page else action.width + 2 * inset
+            val endMargin = if (sound) page else inset
+            val textEnd = if (action == null) page else action.width + endMargin + inset
             val inlineWidth = width - textStart - textEnd
             // Reflow before WholeWordsText has to shrink the longest word. At
             // large type keep the compact layout only if both lines fit in full.
@@ -220,7 +231,7 @@ internal fun NoticeBanner(
                 2 * top + maxOf(controlsHeight, wordsHeight)
             }
             layout(width, constraints.constrainHeight(height)) {
-                action?.let { it.placeRelative(width - inset - it.width, top + (controlsHeight - it.height) / 2) }
+                action?.let { it.placeRelative(width - endMargin - it.width, top + (controlsHeight - it.height) / 2) }
                 val x = if (stacked) page else textStart
                 val y = if (stacked) top + controlsHeight + inset else top + ((controlsHeight - wordsHeight) / 2).coerceAtLeast(0)
                 text.placeRelative(x, y)

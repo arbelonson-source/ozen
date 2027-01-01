@@ -33,11 +33,11 @@ class CaptionLineReadabilityDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun show(following: Boolean = false, line: () -> CaptionLine) {
-        val display = DisplayPreferences(fontSize = DisplayPreferences.maximumFontSize, markUncertainLines = true, showSpeakerNames = true)
+    private fun show(following: Boolean = false, usual: Boolean = false, line: () -> CaptionLine) {
+        val display = DisplayPreferences(fontSize = if (usual) 30.0 else DisplayPreferences.maximumFontSize, markUncertainLines = true, showSpeakerNames = true)
         compose.runOnUiThread {
             compose.activity.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = if (usual) 1f else 2f)) {
                     Box(Modifier.width(300.dp).height(240.dp)) {
                         CaptionLines(
                             { listOf(line()) }, null, null, display, CaptionTheme.of(display.theme, systemDark = true), rememberLazyListState(),
@@ -83,6 +83,19 @@ class CaptionLineReadabilityDeviceTest {
 
     @Test
     fun simultaneousMarksKeepRoomForLargeHebrewWords() = checkMarks("ניפגש כאן", rtl = true)
+
+    @Test
+    fun marksAddAtMostTwelveDpAtTheUsualSize() {
+        val words = "Meet here"
+        val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, true, speaker = "Sam", showsSpeaker = true, rightToLeft = false))
+        show(usual = true) { line.value }
+        fun bounds() = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().boundsInRoot
+        val plain = bounds()
+        compose.runOnIdle { line.value = line.value.copy(important = true, starred = true, unsure = true) }
+        val marked = bounds()
+        assertEquals(plain.height, marked.height, 1f)
+        assertTrue("$plain became $marked", marked.bottom - plain.bottom <= with(compose.density) { 12.dp.toPx() })
+    }
 
     @Test
     fun addingAStarToAKeywordKeepsTheReadingEdgeStill() {

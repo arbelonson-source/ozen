@@ -42,8 +42,8 @@ fun SettingRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     RowLayout(
-        modifier.wordFrame(onClick != null && enabled).then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier),
-        title, subtitle, enabled, strong = onClick != null && LocalStrongButtons.current, trailing = trailing,
+        modifier.then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier),
+        title, subtitle, enabled, strong = LocalStrongButtons.current, trailing = trailing,
     )
 }
 
@@ -60,7 +60,7 @@ fun SettingSwitchRow(
 ) {
     RowLayout(
         modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-        title, subtitle, enabled,
+        title, subtitle, enabled, strong = LocalStrongButtons.current,
     ) { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
 }
 
@@ -92,12 +92,12 @@ private fun RowLayout(
         content = {
 
             Column(Modifier.layoutId("title")) {
-                Text(title, fontWeight = if (strong) androidx.compose.ui.text.font.FontWeight.Bold else null, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, modifier = Modifier.fillMaxWidth(), fontWeight = if (strong) androidx.compose.ui.text.font.FontWeight.Bold else null, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (trailing != null) Box(Modifier.layoutId("trailing")) { trailing() }
         },
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled) 1f else 0.5f).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled || subtitle != null) 1f else 0.5f).padding(horizontal = 16.dp, vertical = 8.dp),
     ) { measurables, constraints ->
         val gap = 16.dp.roundToPx()
         val titleM = measurables.first { it.layoutId == "title" }

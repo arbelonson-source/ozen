@@ -75,6 +75,21 @@ class CaptionStatusPlacementDeviceTest {
     }
 
     @Test
+    fun theWholeReasonFitsAtBothSizesInEveryLanguage() {
+        for (language in UILanguage.entries) for (scale in listOf(1f, 2f)) {
+            show(PipelinePhase.Listening, language, scale, interrupted = true)
+            val status = PhasePresentation(PipelinePhase.Listening, null, true, null)
+            val frame = compose.onNodeWithTag(STATUS_STATE).fetchSemanticsNode().boundsInRoot
+            for (words in listOf(status.title, checkNotNull(status.detail))) {
+                val node = compose.onNodeWithText(words, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                assertTrue("$language $words $frame", node.positionInRoot.y >= frame.top - 1 &&
+                    node.positionInRoot.y + node.size.height <= frame.bottom + 1)
+                assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+            }
+        }
+    }
+
+    @Test
     fun bothStatusLinesFitAbovePauseAtDoubleSize() {
         show(PipelinePhase.Listening, UILanguage.English, 2f)
         val hint = compose.onNodeWithText("Tap to pause", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()

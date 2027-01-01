@@ -284,6 +284,7 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
     val label = tr("עוצמת קליטה", "Input level")
     val percent = tr("%1 אחוז", "%1 percent", listOf(NumberText.numeral((said * 100).roundToInt())))
     val tones = MaterialTheme.colorScheme.onSurface
+    val tooLoud = MaterialTheme.colorScheme.error
     val track = MaterialTheme.colorScheme.outline
     val marker = MaterialTheme.colorScheme.onSurface
     Column(
@@ -307,7 +308,7 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
                     val height = size.height * (0.25f + 0.75f * amount)
                     val topLeft = Offset(step * index + (step - width) / 2, (size.height - height) / 2)
                     if (amount > 0f) {
-                        drawRoundRect(tones, topLeft, Size(width, height), radius)
+                        drawRoundRect(if (index >= count * 0.9f) tooLoud else tones, topLeft, Size(width, height), radius)
                     } else {
                         drawRoundRect(track, topLeft, Size(width, height), radius)
                     }

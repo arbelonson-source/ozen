@@ -450,14 +450,16 @@ class CaptionScreenDeviceTest {
         try {
             app.settings.change { it.display = it.display.copy(markUncertainLines = true) }
             showUnsure(hebrew, doubtful = listOf(doubted))
-            val mark = compose.onNodeWithContentDescription("May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
+            val mark = compose.onNodeWithContentDescription("Unclear. May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
             val words = compose.onNodeWithText(doubted, substring = true)
             val line = words.fetchSemanticsNode().boundsInRoot
-            assertTrue("mark $mark, line $line", mark.bottom < line.top && kotlin.math.abs(mark.right - line.right) <= 1f)
+            assertTrue("mark $mark, line $line", mark.right <= line.left && kotlin.math.abs(mark.top - line.top) <= 1f)
             assertEquals(1, layoutOf(doubted).layoutInput.text.let { it.getStringAnnotations(DOUBTFUL_WORD, 0, it.length) }.size)
             words.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Words that may be wrong: $doubted"))
             words.assert(SemanticsMatcher("speaks the Hebrew line after the question mark's words") { node -> node.config.getOrNull(SemanticsProperties.Text)?.single()?.text == "May not have been heard correctly. $hebrew" })
-            compose.onNodeWithContentDescription("May not have been heard correctly.").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
+            compose.onNodeWithContentDescription("Unclear. May not have been heard correctly.")
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.HideFromAccessibility))
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).assert(hasText("Unclear"))
             val dotted = words.captureToImage()
             showUnsure(hebrew, doubtful = emptyList())
             val plain = compose.onNodeWithText(doubted, substring = true).captureToImage()
@@ -465,13 +467,13 @@ class CaptionScreenDeviceTest {
             assertFalse("the dots changed nothing", pixels(dotted).contentEquals(pixels(plain)))
 
             showUnsure("see you at ten", doubtful = emptyList())
-            val englishMark = compose.onNodeWithContentDescription("May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
+            val englishMark = compose.onNodeWithContentDescription("Unclear. May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
             val english = compose.onNodeWithText("see you at ten", substring = true).fetchSemanticsNode().boundsInRoot
-            assertTrue("mark $englishMark, line $english", englishMark.bottom < english.top && kotlin.math.abs(englishMark.left - english.left) <= 1f)
+            assertTrue("mark $englishMark, line $english", englishMark.left >= english.right && kotlin.math.abs(englishMark.top - english.top) <= 1f)
 
             app.settings.change { it.display = it.display.copy(markUncertainLines = false) }
             compose.waitForIdle()
-            compose.onNodeWithContentDescription("May not have been heard correctly.").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Unclear. May not have been heard correctly.").assertDoesNotExist()
             compose.onNodeWithText("see you at ten", substring = true)
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
         } finally {
@@ -967,7 +969,12 @@ class CaptionScreenDeviceTest {
         compose.runOnUiThread { CaptionState.inputs(app.captions.pipeline.availableInputs, null) }
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithContentDescription("Choose microphone").assert(hasText("Microphone"))
-        assertFalse("the word on the microphone button was cut off", layoutOf("Microphone").isLineEllipsized(0))
+        val label = layoutOf("Microphone")
+        assertEquals(1, label.lineCount)
+        assertFalse(label.hasVisualOverflow)
+        assertFalse("the word on the microphone button was cut off", label.isLineEllipsized(0))
+        compose.onNodeWithContentDescription("Choose microphone").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Choose microphone").assertIsDisplayed()
     }
 
     @Test
@@ -3450,7 +3457,7 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
         }
         val button = compose.onNodeWithTag(STATUS_BUTTON)
-        fun says(words: String) = button.assert(hasText(if (words == "Continue captions") "Resume" else words.substringBefore(" captions"))).assert(hasContentDescription(words)).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CaptionState.screen.value.status.title))
+        fun says(words: String) = button.assert(hasText(if (words == "Continue captions") "Resume" else words.substringBefore(" captions"))).assert(hasContentDescription(if (words == "Continue captions") "Resume. Continue captions" else words)).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CaptionState.screen.value.status.title))
         try {
             show(PipelinePhase.Listening)
             says("Pause captions").assertIsEnabled().assertHeightIsAtLeast(STATUS_BUTTON_HEIGHT)

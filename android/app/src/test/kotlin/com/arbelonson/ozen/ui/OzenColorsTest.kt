@@ -135,4 +135,19 @@ class OzenColorsTest {
             assertTrue(contrast(OzenColors.statusWarn(dark), ground) >= 3.0)
         }
     }
+
+    @Test
+    fun alertAndWarningInkStayReadable() {
+        assertTrue(contrast(com.arbelonson.ozen.AlarmRed, Color.White) >= 7.0)
+        assertEquals(Color(0xFFF2F2F2), OzenColors.Light.secondaryContainer)
+        assertEquals(Color(0xFFE8E8E8), OzenColors.Light.surfaceContainer)
+        for (dark in listOf(true, false)) for (strong in listOf(true, false)) {
+            val colors = OzenColors.scheme(dark, strong)
+            for (background in listOf(colors.surface, colors.surfaceContainer, colors.secondaryContainer)) {
+                for (ink in listOf(colors.onSurfaceVariant, colors.error, OzenColors.statusWarn(dark))) {
+                    assertTrue(contrast(ink, background) >= 4.5)
+                }
+            }
+        }
+    }
 }

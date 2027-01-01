@@ -93,6 +93,8 @@ class CorrectionEntryDeviceTest {
         assertTrue(written.positionInRoot.y >= heard.positionInRoot.y + heard.size.height - 1)
         val spoken = tr("נשמע %1, ייכתב %2", "Heard %1, written %2", listOf("שלום", "שלם"))
         compose.onNodeWithContentDescription(spoken).assertExists()
-        compose.onNodeWithContentDescription(tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken))).assertExists()
+        val delete = tr("מחיקה", "Delete")
+        val full = tr("מחיקת התיקון %1", "Delete the fix %1", listOf(spoken))
+        compose.onNodeWithContentDescription(if (full.contains(delete, ignoreCase = true)) full else "$delete. $full").assertExists()
     }
 }

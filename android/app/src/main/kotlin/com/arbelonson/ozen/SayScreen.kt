@@ -105,7 +105,6 @@ import com.arbelonson.ozen.ui.OzenTopBar
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.TonalButton
 import com.arbelonson.ozen.ui.LocalStrongButtons
-import com.arbelonson.ozen.ui.wordFrame
 import com.arbelonson.ozen.ui.SettingsGroup
 import kotlinx.coroutines.launch
 
@@ -258,7 +257,7 @@ internal fun SayScreen(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) },
                             ) {
                                 Text(
-                                    phrase,
+                                    tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)),
                                     style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
                                     maxLines = PhraseLines.limit(LocalDensity.current.fontScale),
                                     overflow = TextOverflow.Ellipsis,
@@ -441,7 +440,7 @@ private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
     TonalButton(
         tr("עצירה", "Stop"), onStop, enabled = speaking,
         modifier = Modifier.then(if (speaking) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.medium) else Modifier)
-            .semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
+            .semantics { contentDescription = spokenWithLabel(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")) },
     )
 }
 
@@ -449,7 +448,7 @@ private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
 private fun PhraseRow(phrase: String, icon: ImageVector, enabled: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).wordFrame(enabled).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -457,7 +456,7 @@ private fun PhraseRow(phrase: String, icon: ImageVector, enabled: Boolean, modif
             phrase,
             style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
             fontWeight = if (LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else null,
-            color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            color = if (enabled) colors.onSurface else if (colors.onSurface == androidx.compose.ui.graphics.Color.White) androidx.compose.ui.graphics.Color.Gray else androidx.compose.ui.graphics.Color.DarkGray,
             modifier = Modifier.weight(1f),
         )
     }

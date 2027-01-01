@@ -208,8 +208,8 @@ internal fun BigTextScreen(
         if (notSpoken || showSpeak) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
-                    Modifier.fillMaxWidth().heightIn(max = maxHeight / 3)
-                        .background(if (look.isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainer)
+                    Modifier.fillMaxWidth().heightIn(max = minOf(maxHeight / 3, (maxHeight - 216.dp).coerceAtLeast(40.dp)))
+                        .background(if (look.isLight) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.secondaryContainer)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = OzenSpacing.Page),
                 ) {
@@ -227,10 +227,10 @@ internal fun BigTextScreen(
 private fun BigTextControls(buttons: List<BigAction>, look: CaptionTheme, lineHeight: Dp) {
     val style = com.arbelonson.ozen.ui.toolbarStyle()
     val density = LocalDensity.current
-    val minimum = with(density) { OzenSpacing.MinTouch.roundToPx() }
-    val pad = with(density) { 2 * 4.dp.roundToPx() }
+    val minimum = with(density) { (OzenSpacing.MinTouch + 8.dp).roundToPx() }
+    val pad = with(density) { 2 * 8.dp.roundToPx() }
     val measurer = rememberTextMeasurer(cacheSize = 16)
-    val compact = style.copy(fontSize = 14.sp)
+    val compact = style.copy(fontSize = 14.sp, lineHeight = 17.sp)
     fun width(title: String, labelStyle: TextStyle) = measurer.measure(title, labelStyle, softWrap = false).size.width
     // Leave room for both names so Clear and Flip stay under the same finger.
     val widths = buttons.map { button ->
@@ -240,7 +240,7 @@ private fun BigTextControls(buttons: List<BigAction>, look: CaptionTheme, lineHe
         }
         slot(compact)..slot(style)
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Unit, vertical = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         val room = constraints.maxWidth
         val labelColumns = when {
             widths.sumOf { it.first } <= room -> buttons.size
@@ -255,7 +255,27 @@ private fun BigTextControls(buttons: List<BigAction>, look: CaptionTheme, lineHe
         val available = maxHeight - lineHeight - OzenSpacing.Unit * 2
         val scrollLabels = rows > 1 && (rowHeight * rows > available || widths.any { it.first > room })
         val columns = if (scrollLabels) buttons.size else labelColumns
-        Column {
+        if (scrollLabels && maxHeight >= 195.dp && room >= minimum * 2) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons.chunked(2).forEach { pair ->
+                    Row {
+                        pair.forEach { button ->
+                            BigTextButton(button, look, compact.copy(fontSize = 13.sp, lineHeight = 16.sp), Modifier.weight(1f), scrollTitle = true)
+                        }
+                    }
+                }
+            }
+        } else if (scrollLabels) {
+            val close = widths.last().first.coerceAtMost(room / 2)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    buttons.dropLast(1).forEachIndexed { index, button ->
+                        BigTextButton(button, look, compact, Modifier.width(with(density) { widths[index].first.toDp() }))
+                    }
+                }
+                BigTextButton(buttons.last(), look, compact, Modifier.width(with(density) { close.toDp() }))
+            }
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             buttons.indices.chunked(columns).forEach { row ->
                 val sizes = row.map { widths[it] }
                 val labelStyle = when {
@@ -277,13 +297,14 @@ private fun BigTextControls(buttons: List<BigAction>, look: CaptionTheme, lineHe
 }
 
 @Composable
-private fun BigTextButton(button: BigAction, look: CaptionTheme, labelStyle: TextStyle, modifier: Modifier) {
+private fun BigTextButton(button: BigAction, look: CaptionTheme, labelStyle: TextStyle, modifier: Modifier, scrollTitle: Boolean = false) {
     val enabled = button.action != null
     val tint = look.chrome.copy(alpha = if (enabled) 1f else 0.6f)
     val shape = MaterialTheme.shapes.medium
-    val highlight = if (enabled && com.arbelonson.ozen.ui.LocalStrongButtons.current) Modifier.border(2.dp, look.chrome, shape) else Modifier
+    val highlight = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) Modifier.border(2.dp, tint, shape) else Modifier.background(MaterialTheme.colorScheme.secondaryContainer, shape)
     Column(
         modifier = modifier
+            .padding(horizontal = 4.dp)
             .heightIn(min = OzenSpacing.MinTouch)
             .clip(shape)
             .then(highlight)
@@ -292,7 +313,8 @@ private fun BigTextButton(button: BigAction, look: CaptionTheme, labelStyle: Tex
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        Text(button.title, modifier = Modifier.fillMaxWidth(), style = labelStyle, fontWeight = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else labelStyle.fontWeight, color = tint, textAlign = TextAlign.Center)
+        val label = if (scrollTitle) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+        Text(button.title, modifier = Modifier.fillMaxWidth().then(label), style = labelStyle, fontWeight = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else labelStyle.fontWeight, color = tint, textAlign = TextAlign.Center)
     }
 }
 

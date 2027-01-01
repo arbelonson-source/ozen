@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+internal val LocalInGroup = androidx.compose.runtime.compositionLocalOf { false }
+
 class SettingsGroupScope internal constructor() {
     internal val items = mutableListOf<@Composable () -> Unit>()
 
@@ -39,12 +41,12 @@ fun SettingsGroup(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Column {
             rows.forEachIndexed { index, row ->
                 if (index > 0) HorizontalDivider(Modifier.padding(start = dividerInset, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                row()
+                androidx.compose.runtime.CompositionLocalProvider(LocalInGroup provides true) { row() }
             }
         }
     }

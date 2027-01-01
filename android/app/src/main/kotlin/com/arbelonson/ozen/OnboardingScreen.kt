@@ -722,7 +722,7 @@ private fun LanguagePage(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
                     val selected = language == chosen
                     val scheme = MaterialTheme.colorScheme
                     val background by animateColorAsState(
-                        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
+                        targetValue = if (selected) scheme.primaryContainer else scheme.secondaryContainer,
                         animationSpec = if (still) snap() else tween(220),
                         label = "language selection",
                     )
@@ -756,7 +756,7 @@ private fun LanguagePage(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
                             Text(
                                 note,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = scheme.onErrorContainer,
+                                color = cautionOrange(),
                                 modifier = Modifier.fillMaxWidth().background(scheme.errorContainer)
                                     .padding(OzenSpacing.Page).semantics { liveRegion = LiveRegionMode.Polite },
                             )
@@ -808,7 +808,7 @@ private fun Page(
 
 @Composable
 private fun Body(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = modifier.fillMaxWidth())
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start, modifier = modifier.fillMaxWidth())
 }
 
 @Composable
@@ -828,7 +828,7 @@ private fun Status(text: String, good: Boolean) {
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = if (good) scheme.primaryContainer else scheme.errorContainer,
-        contentColor = if (good) scheme.onPrimaryContainer else scheme.onErrorContainer,
+        contentColor = if (good) scheme.onPrimaryContainer else scheme.error,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))

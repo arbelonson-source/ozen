@@ -51,7 +51,7 @@ class ToolbarButtonDeviceTest {
         Localization.language = before
     }
 
-    private fun checkBar(language: UILanguage, width: Int, scale: Float, rows: Int) {
+    private fun checkBar(language: UILanguage, width: Int, scale: Float, rows: Int?, strong: Boolean = false) {
         lateinit var focus: FocusManager
         lateinit var input: InputModeManager
         compose.runOnUiThread {
@@ -62,7 +62,7 @@ class ToolbarButtonDeviceTest {
                 CompositionLocalProvider(LocalDensity provides density, LocalLayoutDirection provides direction) {
                     focus = LocalFocusManager.current
                     input = LocalInputModeManager.current
-                    OzenTheme(dark = true) {
+                    OzenTheme(dark = true, strongButtons = strong) {
                         Box(Modifier.width(width.dp)) {
                             CaptionToolbar(
                                 speaking = false, hasLines = true,
@@ -84,14 +84,16 @@ class ToolbarButtonDeviceTest {
             val layouts = mutableListOf<TextLayoutResult>()
             button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()
-            assertTrue("$label shrank to ${text.layoutInput.style.fontSize}", text.layoutInput.style.fontSize.value >= 14f)
+            assertTrue("$label shrank to ${text.layoutInput.style.fontSize}", text.layoutInput.style.fontSize.value >= (if (rows == null) 13f else 14f))
             assertEquals("$label broke over lines", 1, text.lineCount)
             assertFalse("$label was cut off", text.isLineEllipsized(0))
             button.fetchSemanticsNode()
         }
         assertEquals(buttons.map { it.id }, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.id })
         val bounds = buttons.map { it.boundsInRoot }
-        assertEquals(rows, bounds.distinctBy { it.top }.size)
+        val lines = bounds.groupBy { it.top }
+        if (rows != null) assertEquals(rows, lines.size)
+        else assertTrue("$language $strong $lines", lines.size == 1 || lines.size == 2 && lines.values.all { it.size == 2 })
         bounds.zipWithNext { a, b ->
             val inOrder = if (language.isRightToLeft) b.right <= a.left else a.right <= b.left
             assertTrue("$language buttons out of order: $a then $b", a.bottom <= b.top || a.top == b.top && inOrder)
@@ -128,5 +130,12 @@ class ToolbarButtonDeviceTest {
     @Test
     fun aNarrowHebrewToolbarReadsFromTheRightOnBothRows() {
         checkBar(UILanguage.Hebrew, width = 248, scale = 1.3f, rows = 2)
+    }
+
+    @Test
+    fun allLanguagesFitAt360InBothButtonModes() {
+        for (language in UILanguage.entries) for (strong in listOf(false, true)) {
+            checkBar(language, width = 360, scale = 1f, rows = null, strong = strong)
+        }
     }
 }

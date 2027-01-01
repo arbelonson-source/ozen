@@ -1,6 +1,5 @@
 package com.arbelonson.ozen
 
-import com.arbelonson.ozen.ui.wordFrame
 
 import android.content.Context
 import android.content.Intent
@@ -316,14 +315,14 @@ private fun StarredLineView(
     val bottom = if (last) 16.dp else 4.dp
     Surface(
         shape = RoundedCornerShape(top, top, bottom, bottom),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .onHold { menu = true }
-                .wordFrame().clickable(role = Role.Button, onClickLabel = jump, onClick = onOpen)
+                .clickable(role = Role.Button, onClickLabel = jump, onClick = onOpen)
                 .clearAndSetSemantics {
                     CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                     customActions = listOf(

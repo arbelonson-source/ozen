@@ -93,7 +93,7 @@ internal fun ImportantWordsScreen(
                 if (it.isEnabled) {
                     tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", listOf(shown))
                 } else {
-                    tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על הפלוס כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap the plus to turn it back on.", listOf(shown))
+                    tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על ״הפעלה״ כדי להשתמש בה שוב.", "“%1” is already in the list, turned off. Tap “Turn on” to use it again.", listOf(shown))
                 },
             )
         }

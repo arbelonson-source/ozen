@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.ui
 
+import com.arbelonson.ozen.fadeWhenMoreBelow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
@@ -19,6 +20,7 @@ fun DialogText(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier
+            .fadeWhenMoreBelow(scroll)
             .verticalScroll(scroll),
     )
 }
