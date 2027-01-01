@@ -22,7 +22,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
-import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -2329,10 +2328,8 @@ class CaptionSession(
 
     fun dismissMissedSound(id: UUID) = CaptionState.dismissMissedSound(id)
 
-    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
-
     private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
-        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+        notifier.buzzGuard.play(rank, vibration) { buzz(it, importance) }
     }
 
     private fun soundHeard(alert: SoundAlert) {
