@@ -563,7 +563,7 @@ public final class CaptionPipeline {
     /// later update the engine sends for `engineID` carries the whole
     /// sentence, so the words already said (`spoken`) are cut off and the
     /// remainder goes to the line `target`.
-    private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String])
+    private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String], cuts: [Int])
     private var splitRoutes: [UUID: SplitRoute] = [:]
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
@@ -3631,26 +3631,77 @@ public final class CaptionPipeline {
         stats.hasOpenLine = stabilizer.hasOpenLine
     }
 
-    // The engine may have already corrected the words while the preview
-    // still held an older version. Compare the final with the displayed head.
-    private func correctedSplitReply(id: UUID, text: String, route: SplitRoute) -> String? {
-        guard route.parts.count == 1 else { return nil }
-        let cut = route.spoken.count
-        let words = Self.comparableWords(text)
-        guard words.count == cut + route.reply.count,
-              route.reply.indices.allSatisfy({ route.reply[$0].lowercased() == words[cut + $0].lowercased() }) else { return nil }
+    // Align the entire draft, including the replies. A cut is a position in
+    // the final, never a reason to keep words from an earlier pass.
+    private static func finalCuts(_ cuts: [Int], draft: [String], final: [String]) -> [Int] {
+        let m = draft.count, n = final.count
+        guard m <= 1_000_000 / max(1, n) else { return cuts.map { min($0, n) } }
+        var cost = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for j in 0...n { cost[m][j] = n - j }
+        for i in (0..<m).reversed() {
+            cost[i][n] = m - i
+            for j in (0..<n).reversed() {
+                cost[i][j] = draft[i] == final[j] ? cost[i + 1][j + 1]
+                    : 1 + min(cost[i + 1][j + 1], cost[i + 1][j], cost[i][j + 1])
+            }
+        }
+        var i = 0, j = 0
+        return cuts.map { cut in
+            while i < cut && j < n {
+                // After a shortened, heavily rewritten head, keep the last
+                // word for the reply if both placements cost the same.
+                if i + 1 == cut, j + 1 == n, j < i, j > 0, cost[0][0] - cost[i][j] > 1,
+                   cost[i][j] == 1 + cost[i + 1][j] {
+                    i += 1
+                } else if draft[i] == final[j] || cost[i][j] == 1 + cost[i + 1][j + 1] {
+                    i += 1
+                    j += 1
+                } else if cost[i][j] == 1 + cost[i + 1][j] {
+                    i += 1
+                } else {
+                    j += 1
+                }
+            }
+            // Extra words before the next speaker's unchanged opening
+            // complete the current line.
+            while i == cut, j < n, draft[i] != final[j], cost[i][j] == 1 + cost[i][j + 1],
+                  cost[i][j] != 1 + cost[i + 1][j + 1] {
+                j += 1
+            }
+            return j
+        }
+    }
 
+    private func correctedSplitReply(id: UUID, text: String, route: SplitRoute) -> String? {
         let raw = text.split(whereSeparator: \.isWhitespace)
-        if let head = stabilizer.segment(id: id), handFixes[id] == nil, !withheldLines.contains(id),
-           segments.last(where: { $0.id == id })?.text == head.text {
-            let fixed = WordFixes.apply(activeSettings?.wordFixes ?? [], to: raw.prefix(cut).joined(separator: " "))
-            if Self.comparableWords(head.text.lowercased()) != Self.comparableWords(fixed.lowercased()),
-               let updated = stabilizer.reviseSplitHead(id: id, text: fixed) {
+        let ids = [id] + route.parts
+        guard !raw.isEmpty, ids.allSatisfy({ !withheldLines.contains($0) && stabilizer.segment(id: $0) != nil }) else { return nil }
+        let cuts = Self.finalCuts(route.cuts, draft: (route.spoken + route.reply).map { $0.lowercased() },
+                                  final: Self.comparableWords(text.lowercased()))
+        var start = 0
+        for (line, end) in zip(ids, cuts + [raw.count]) {
+            defer { start = end }
+            guard let head = stabilizer.segment(id: line), handFixes[line] == nil,
+                  segments.last(where: { $0.id == line })?.text == head.text else { continue }
+            if start == end {
+                stabilizer.commit(id: line)
+                segments.removeAll { $0.id == line }
+                keywordHitSegmentIDs.remove(line)
+                incomingText[line] = nil
+                stats.hasOpenLine = stabilizer.hasOpenLine
+                onCaptionsChanged?()
+                continue
+            }
+            let part = raw[start..<end].joined(separator: " ")
+            if line == route.target { return part }
+            let fixed = WordFixes.apply(activeSettings?.wordFixes ?? [], to: part)
+            if head.text != fixed,
+               let updated = stabilizer.reviseSplitHead(id: line, text: fixed) {
                 upsert(updated)
                 if !voiceGate.isEnabled { scanForKeywords(in: updated) }
             }
         }
-        return raw.dropFirst(cut).joined(separator: " ")
+        return ""
     }
 
     func handle(token incoming: TranscriptToken, historyToken: TranscriptToken? = nil) {
@@ -3733,6 +3784,7 @@ public final class CaptionPipeline {
                 if !incoming.isCutOff { route.parts.forEach { utteranceFirstHeard[$0] = nil } }
             }
             let reply = incoming.isFinal ? correctedSplitReply(id: incoming.utteranceID, text: cleaned, route: route) : nil
+            if reply == "" { return }
             guard let rest = reply ?? Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
                 if incoming.isFinal { commitWithoutNewWords(route.target) }
                 return
@@ -4390,7 +4442,9 @@ public final class CaptionPipeline {
         let rest = cutLine.rest
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
-        splitRoutes[engineID] = (newID, spoken, (splitRoutes[engineID]?.parts ?? []) + [newID], Array(sent.dropFirst(cut)))
+        let earlier = splitRoutes[engineID]
+        splitRoutes[engineID] = (newID, spoken, (earlier?.parts ?? []) + [newID],
+                                 Array(sent.dropFirst(cut)), (earlier?.cuts ?? []) + [spoken.count])
         if let heard = utteranceFirstHeard[engineID] { utteranceFirstHeard[newID] = heard }
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID

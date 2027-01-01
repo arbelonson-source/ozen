@@ -894,7 +894,7 @@ class CaptionPipeline(
      * words) are cut off each time and the rest goes to the line [target].
      * Keyed by the engine's id; a second split extends the same route.
      */
-    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>, val reply: List<String>)
+    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>, val reply: List<String>, val cuts: List<Int>)
 
     private val lineSplits = HashMap<UUID, LineSplit>()
     private val lineSplitOwners = HashMap<UUID, UUID>()
@@ -3346,31 +3346,82 @@ class CaptionPipeline(
         return start >= replayedSamples
     }
 
-    // The engine may have already corrected the words while the preview
-    // still held an older version. Compare the final with the displayed head.
-    private fun correctedSplitReply(id: UUID, text: String, route: LineSplit): String? {
-        if (route.parts.size != 1) return null
-        val cut = route.spoken.size
-        val words = comparableWords(text)
-        if (words.size != cut + route.reply.size ||
-            !route.reply.indices.all { route.reply[it].equals(words[cut + it], ignoreCase = true) }
-        ) return null
+    // Align the entire draft, including the replies. A cut is a position in
+    // the final, never a reason to keep words from an earlier pass.
+    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>): List<Int> {
+        val m = draft.size
+        val n = final.size
+        if (m > 1_000_000 / maxOf(1, n)) return cuts.map { minOf(it, n) }
+        val cost = Array(m + 1) { IntArray(n + 1) }
+        for (j in 0..n) cost[m][j] = n - j
+        for (i in m - 1 downTo 0) {
+            cost[i][n] = m - i
+            for (j in n - 1 downTo 0) {
+                cost[i][j] = if (draft[i] == final[j]) cost[i + 1][j + 1]
+                else 1 + minOf(cost[i + 1][j + 1], cost[i + 1][j], cost[i][j + 1])
+            }
+        }
+        var i = 0
+        var j = 0
+        return cuts.map { cut ->
+            while (i < cut && j < n) {
+                // After a shortened, heavily rewritten head, keep the last
+                // word for the reply if both placements cost the same.
+                if (i + 1 == cut && j + 1 == n && j < i && j > 0 && cost[0][0] - cost[i][j] > 1 &&
+                    cost[i][j] == 1 + cost[i + 1][j]
+                ) {
+                    i++
+                } else if (draft[i] == final[j] || cost[i][j] == 1 + cost[i + 1][j + 1]) {
+                    i++
+                    j++
+                } else if (cost[i][j] == 1 + cost[i + 1][j]) {
+                    i++
+                } else {
+                    j++
+                }
+            }
+            // Extra words before the next speaker's unchanged opening
+            // complete the current line.
+            while (i == cut && j < n && draft[i] != final[j] && cost[i][j] == 1 + cost[i][j + 1] &&
+                cost[i][j] != 1 + cost[i + 1][j + 1]
+            ) {
+                j++
+            }
+            j
+        }
+    }
 
+    private fun correctedSplitReply(id: UUID, text: String, route: LineSplit): String? {
         val raw = splitWords(text)
-        val reply = raw.drop(cut).joinToString(" ")
-        val head = stabilizer.line(id)
-        if (head != null && id !in handFixes && !visibility.withheld(id) &&
-            segments.lastOrNull { it.id == id }?.text == head.text
-        ) {
-            val fixed = WordFixes.apply(settingsInUse?.wordFixes.orEmpty(), raw.take(cut).joinToString(" "))
-            if (comparableWords(head.text.lowercase()) == comparableWords(fixed.lowercase())) return reply
-            val updated = stabilizer.reviseSplitHead(id, fixed)
+        val ids = listOf(id) + route.parts
+        if (raw.isEmpty() || ids.any { visibility.withheld(it) || stabilizer.line(it) == null }) return null
+        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()))
+        var start = 0
+        for ((line, end) in ids.zip(cuts + raw.size)) {
+            val from = start
+            start = end
+            val head = stabilizer.line(line) ?: continue
+            if (line in handFixes || segments.lastOrNull { it.id == line }?.text != head.text) continue
+            if (from == end) {
+                stabilizer.commit(line)
+                shownLines = ChunkedList.of(segments.filter { it.id != line })
+                keywordHitSegmentIDs = keywordHitSegmentIDs - line
+                incomingText.remove(line)
+                statsData.hasOpenLine = stabilizer.hasOpenLine
+                onCaptionsChanged?.invoke()
+                continue
+            }
+            val part = raw.subList(from, end).joinToString(" ")
+            if (line == route.target) return part
+            val fixed = WordFixes.apply(settingsInUse?.wordFixes.orEmpty(), part)
+            if (head.text == fixed) continue
+            val updated = stabilizer.reviseSplitHead(line, fixed)
             if (updated != null) {
                 upsert(updated)
                 if (!visibility.enabled) scanForKeywords(updated)
             }
         }
-        return reply
+        return ""
     }
 
     private fun handleTokenInner(arrived: TranscriptToken) {
@@ -3437,6 +3488,7 @@ class CaptionPipeline(
                 if (!incoming.isCutOff) route.parts.forEach(utteranceFirstHeard::remove)
             }
             val reply = if (incoming.isFinal) correctedSplitReply(incoming.utteranceID, cleaned, route) else null
+            if (reply == "") return
             val rest = reply ?: run {
                 val aligned = wordsAfterOrNull(cleaned, route.spoken)
                 if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
@@ -4115,6 +4167,7 @@ class CaptionPipeline(
         if (!alreadyFinished) {
             lineSplits[engineID] = LineSplit(
                 tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID, sent.drop(cut),
+                (lineSplits[engineID]?.cuts ?: emptyList()) + spoken.size,
             )
             lineSplitOwners[tailID] = engineID
             utteranceFirstHeard[engineID]?.let { utteranceFirstHeard[tailID] = it }
