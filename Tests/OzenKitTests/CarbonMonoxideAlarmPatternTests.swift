@@ -227,3 +227,43 @@ struct CarbonMonoxideAlarmPatternTests {
         #expect(heardAny(pattern, repeated(4, beeps(4))))
     }
 }
+
+extension CarbonMonoxideAlarmPatternTests {
+    private struct ContinuationCase: Decodable {
+        let name: String
+        let starts: [Int]
+        let offAt: Int?
+        let lastHz: Int?
+        let lastCount: Int?
+        let alerts: [Int]
+    }
+
+    @Test("Only a confirmed alarm can continue at minute intervals")
+    func continuingAlarm() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/co-continuation.json")
+        for item in try JSONDecoder().decode([ContinuationCase].self, from: Data(contentsOf: file)) {
+            let pattern = CarbonMonoxideAlarmPattern()
+            var gate = SoundAlertGate()
+            var policy = SoundEventPolicy()
+            var alerts: [Int] = []
+            let last = try #require(item.starts.last)
+            // Keep listening past the 18-second sound history so the first beep
+            // falling out of the buffer cannot turn a rejected round into an alert.
+            for second in 0..<(last + 20) {
+                let count = second == last ? item.lastCount ?? 4 : 4
+                let hz = second == last ? item.lastHz ?? 3100 : 3100
+                let beep = tone(Double(hz), 0.1)
+                for tick in 0..<10 {
+                    let on = item.starts.contains(second) && tick.isMultiple(of: 2) && tick < 2 * count
+                    for chunk in gate.pass(on ? beep : quiet(0.1), alertsOn: second != item.offAt) where pattern.add(chunk) {
+                        let time = Double(second) + Double(tick + 1) / 10
+                        let reading = SoundObservation(identifier: "carbon_monoxide_alarm", confidence: 1, timestamp: time)
+                        if policy.evaluate(reading) != nil { alerts.append(Int(time)) }
+                    }
+                }
+            }
+            #expect(alerts == item.alerts, "\(item.name)")
+        }
+    }
+}

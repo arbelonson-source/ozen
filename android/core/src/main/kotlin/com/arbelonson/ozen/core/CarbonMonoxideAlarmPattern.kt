@@ -27,7 +27,7 @@ import kotlin.math.sin
  *
  * Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
  * the sound and starts the count again. It answers true once it has heard
- * two rounds, then needs two new rounds to answer true again.
+ * two rounds. A confirmed alarm can slow to one matching round a minute.
  */
 class CarbonMonoxideAlarmPattern {
     private val window = DoubleArray(FRAME) { 0.5 - 0.5 * cos(2 * PI * it / FRAME) }
@@ -48,6 +48,9 @@ class CarbonMonoxideAlarmPattern {
     private val toneRun = Run(0, OTHER_SOUND_SECONDS)
     private val lowRun = Run(0, LOW_SOUND_SECONDS)
     private val sounds = ArrayList<Sound>()
+    private var confirmed: Confirmation? = null
+
+    private class Confirmation(val beeps: List<Sound>, var lastStart: Double)
 
     private class Sound(val start: Double, val end: Double, val pitches: IntArray) {
         val beep get() = pitches.isNotEmpty()
@@ -102,6 +105,7 @@ class CarbonMonoxideAlarmPattern {
         toneRun.clear()
         lowRun.clear()
         sounds.clear()
+        confirmed = null
     }
 
     private fun step(): Boolean {
@@ -149,7 +153,7 @@ class CarbonMonoxideAlarmPattern {
         follow(toneRun, tone, now, wideBin)
         follow(lowRun, low, now, lowBin)
 
-        if (heardTwoRounds(seconds)) {
+        if (heardAlarm(seconds)) {
             sounds.clear()
             return true
         }
@@ -216,8 +220,10 @@ class CarbonMonoxideAlarmPattern {
         return bins[bins.size - 1 - trim].toDouble() / bins[trim] <= STEADY_PITCH
     }
 
-    private fun heardTwoRounds(now: Double): Boolean {
+    private fun heardAlarm(now: Double): Boolean {
         while (sounds.isNotEmpty() && now - sounds.first().start > KEPT_SECONDS) sounds.removeAt(0)
+        val alarm = confirmed
+        if (alarm != null && now - alarm.lastStart > EXPIRY_SECONDS) confirmed = null
         var previousAt = -1
         for (k in 0..sounds.size - BEEPS) {
             val round = sounds.subList(k, k + BEEPS)
@@ -229,7 +235,22 @@ class CarbonMonoxideAlarmPattern {
             if (previousAt >= 0 && previousAt + BEEPS == k && round[0].start - sounds[previousAt].start in CYCLE_SECONDS &&
                 samePitch(sounds.subList(previousAt, k + BEEPS))
             ) {
+                confirmed = Confirmation(sounds.subList(previousAt, k + BEEPS).toList(), round.first().start)
                 return true
+            }
+            // Don't count the last four beeps of a longer train. Keep the original
+            // pitch evidence so successive minute rounds can't drift into another alarm.
+            val active = confirmed
+            // Decide while the preceding sounds are still in the history.
+            if (active != null && now - round.first().start <= ROUND_COMPLETION_SECONDS &&
+                (k == 0 || round.first().start - sounds[k - 1].end >= PAUSE_SECONDS)
+            ) {
+                val interval = round.first().start - active.lastStart
+                val slow = SLOW_INTERVALS.any { interval in it }
+                if ((interval in CYCLE_SECONDS || slow) && samePitch(active.beeps + round)) {
+                    active.lastStart = round.first().start
+                    if (slow) return true
+                }
             }
             previousAt = k
         }
@@ -312,6 +333,13 @@ class CarbonMonoxideAlarmPattern {
         private const val SAME_PITCH = 1.11
         private const val PAUSE_SECONDS = 2.5
         private val CYCLE_SECONDS = 4.4..7.0
+        // Up to four missed rounds. Starts are measured one hop at a time,
+        // so allow one hop of rounding at either end of the whole interval.
+        private val SLOW_INTERVALS = (1..5).map { cycles ->
+            (53 * cycles - SECONDS_PER_HOP)..(67 * cycles + SECONDS_PER_HOP)
+        }
+        private const val ROUND_COMPLETION_SECONDS = 4.0 // Four beeps and the closing pause.
+        private val EXPIRY_SECONDS = SLOW_INTERVALS.last().endInclusive + ROUND_COMPLETION_SECONDS
         private const val KEPT_SECONDS = 18.0
         private val NO_PITCH = IntArray(0)
     }
