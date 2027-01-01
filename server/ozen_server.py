@@ -1662,6 +1662,9 @@ async def main():
     if not token:
         raise SystemExit("set OZEN_TOKEN to the pairing code the phone will send")
     setup_logging(args.log_file) if args.log_file else setup_logging()
+    if len(token) < 16:
+        log.warning("This pairing code has fewer than 16 characters. To replace it, remove the pairing-code file, "
+                    "run setup again and pair each phone again.")
     watch_problems(args.cert_dir)
     raise_open_file_limit()
     general = OnDemandTranscriber(lambda: load_general(args), args.general_model, args.beam,

@@ -2480,6 +2480,11 @@ class Listening(Exception):
 class Startup(unittest.TestCase):
     """What main() makes of its command line, up to where it would listen."""
 
+    def test_existing_short_code_still_starts_with_a_warning(self):
+        with self.assertLogs(S.log, "WARNING") as logged:
+            self.start()
+        self.assertTrue(any("16 characters" in entry for entry in logged.output))
+
     def test_both_ports_leave_out_the_server_header(self):
         self.start(listening=True)
         for options in self.all_serve_options:
@@ -3062,6 +3067,18 @@ class LogFileRotation(unittest.TestCase):
 
 
 class LaunchScripts(unittest.TestCase):
+    def test_new_pairing_codes_need_sixteen_characters(self):
+        text = self.script("setup.sh")
+        start = text.index('code_file="$home_dir/pairing-code"')
+        snippet = text[start:text.index('chmod 600 "$code_file"', start)]
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(["bash", "-c", "set -euo pipefail\nshort() { echo abcd; }\n" + snippet],
+                                    env=dict(os.environ, home_dir=home, token_python="short"),
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("16", result.stderr)
+            self.assertFalse(os.path.exists(os.path.join(home, "pairing-code")))
+
     def script(self, name):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
             return f.read()

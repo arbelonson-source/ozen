@@ -367,6 +367,7 @@ if (Test-Path -LiteralPath (Join-Path $here 'VERSION')) {
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {
     $code = & $venvPython -c "import secrets; print(secrets.token_urlsafe(12), end='')"
+    if ($LASTEXITCODE -ne 0 -or $code.Length -lt 16) { throw 'A new pairing code needs at least 16 characters. Run setup again.' }
     [IO.File]::WriteAllText($codeFile, $code)
 }
 

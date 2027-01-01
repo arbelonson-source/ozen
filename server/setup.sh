@@ -456,7 +456,13 @@ fi
 
 code_file="$home_dir/pairing-code"
 if [[ ! -f "$code_file" ]] || ! LC_ALL=C grep -q '[!-~]' "$code_file"; then
-    (umask 077; "$token_python" -c 'import secrets; print(secrets.token_urlsafe(12))' > "$code_file")
+    new_code=$("$token_python" -c 'import secrets; print(secrets.token_urlsafe(12))')
+    if (( ${#new_code} < 16 )); then
+        echo "A new pairing code needs at least 16 characters. Run setup again." >&2
+        exit 1
+    fi
+    (umask 077; printf '%s\n' "$new_code" > "$code_file")
+    unset new_code
 fi
 chmod 600 "$code_file"
 
