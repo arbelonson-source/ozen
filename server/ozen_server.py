@@ -43,7 +43,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       unreachable. "report_not_saved" answers a report the computer had no
       room for; the session goes on.
     {"type": "text", "utterance": 7, "text": "...", "final": false,
-     "confidence": 0.93, "end_s": 12.4,
+     "confidence": 0.93, "end_s": 12.4, "forced_cut": false,
      "segments": [{"text": "...", "no_speech": 0.02, "logprob": -0.3, "compression": 1.4}]}
     {"type": "skipped", "seconds": 95, "end_s": 102.0}
       This computer transcribes slower than people talk, and that much
@@ -1117,9 +1117,8 @@ class Session:
                 frame = {
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
+                    "forced_cut": final and cut_for_length and len(window) < line_end,
                     "end_s": round((self.offset + len(window)) / R, 3)}
-                if final and cut_for_length and len(window) < line_end:
-                    frame["forced_cut"] = True
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)
