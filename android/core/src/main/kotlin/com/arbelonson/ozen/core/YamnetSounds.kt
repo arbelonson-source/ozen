@@ -57,15 +57,24 @@ object YamnetSounds {
         "music" to listOf("Music"),
     )
 
-    private val competingLabels = mapOf(
-        "motor" to listOf("Air conditioning", "Mechanical fan", "Engine", "Engine starting", "Idling"),
-    )
+    private val motorLabels = listOf("Air conditioning", "Mechanical fan", "Engine", "Engine starting", "Idling")
 
-    fun indices(names: List<String>): Map<String, List<Int>> =
-        (labels + competingLabels).mapValues { (_, wanted) -> wanted.map(names::indexOf).filter { it >= 0 } }.filterValues { it.isNotEmpty() }
+    private class AlertIndices(
+        alerts: Map<String, List<Int>>,
+        val motors: List<Int>,
+    ) : Map<String, List<Int>> by alerts
 
-    fun candidates(scores: FloatArray, indices: Map<String, List<Int>>): List<Pair<String, Double>> =
-        indices.map { (identifier, at) -> identifier to at.maxOf { scores[it].toDouble() } }
+    fun indices(names: List<String>): Map<String, List<Int>> {
+        fun positions(wanted: List<String>) = wanted.map(names::indexOf).filter { it >= 0 }
+        val alerts = labels.mapValues { positions(it.value) }.filterValues { it.isNotEmpty() }
+        return AlertIndices(alerts, positions(motorLabels))
+    }
+
+    fun candidates(scores: FloatArray, indices: Map<String, List<Int>>): List<Pair<String, Double>> = buildList {
+        for ((identifier, at) in indices) add(identifier to at.maxOf { scores[it].toDouble() })
+        val motor = (indices as? AlertIndices)?.motors?.maxOfOrNull { scores[it].toDouble() }
+        if (motor != null) add("motor" to motor)
+    }
 }
 
 class SoundWindows {

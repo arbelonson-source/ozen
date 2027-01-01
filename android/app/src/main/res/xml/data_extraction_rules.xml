@@ -20,5 +20,6 @@
         <exclude domain="sharedpref" path="ozen-caption-source.xml" />
         <exclude domain="sharedpref" path="ozen-hand-pause.xml" />
         <exclude domain="sharedpref" path="ozen-home-connection.xml" />
+        <exclude domain="sharedpref" path="closedNotificationNotes.xml" />
     </device-transfer>
 </data-extraction-rules>

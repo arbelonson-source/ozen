@@ -17,7 +17,7 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 
 class BackupRulesTest {
-    private val perPhoneMarkers = listOf("ozen-model-load.xml", "ozen-listening.xml", "ozen-away-sound.xml", "ozen-sounds-only.xml", "ozen-caption-source.xml", "ozen-hand-pause.xml", "ozen-home-connection.xml")
+    private val perPhoneMarkers = listOf("ozen-model-load.xml", "ozen-listening.xml", "ozen-away-sound.xml", "ozen-sounds-only.xml", "ozen-caption-source.xml", "ozen-hand-pause.xml", "ozen-home-connection.xml", "closedNotificationNotes.xml")
 
     private val keptOnTransfer = emptySet<String>()
 
