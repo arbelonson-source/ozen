@@ -1,6 +1,16 @@
 {
  "about": "One row per (alert, channel): what each channel does for a sound alert, read by OzenKitTests (AlertChannelsSharedCasesTests, Swift) and core AlertChannelsSharedCasesTest (Kotlin). alert is a sound identifier of the catalog; smoke_detector and carbon_monoxide_alarm must always match each other, door_bell and cat are ordinary sounds for contrast. importance: the catalog level. announcement: what the screen reader is given (English wording) and whether it is spoken as urgent. vibration: pulse count, end of the last pulse in seconds and sharpness of the first pulse of the pattern for the sound. screenFlash and cameraLight: the pattern with and without reduce motion (null: none); cameraLight steps counts on/off steps, firstOn is the first step's lit seconds, seconds is the sum of all steps; iphoneInFront, androidAway, androidAwayQuietHours and androidInFront say whether the camera light runs with the setting on (the iPhone one runs only with the app in front, the Android one only with the app away); iphoneAway and iphoneSound are the iPhone with the app away and the iPhone sound list alone, androidAway at midday is the Android sound list alone. differences: for every situation (inFront, away, awayInQuietHours, sound) in which the two phones differ, a kind (platform: the phone cannot do it; owner: a product choice still open) and the reason; a difference that is not marked, or a mark where there is none, fails both tests. notification: the phone notification (title, body, urgent flag, thread) with the app in front, away at midday and away inside quiet hours 22 to 7 at 23:00 (null: none). Every notification is made by a new policy on a day 20000 at the given second, offset 0.",
  "quietHours": {"start": 22, "end": 7, "awayMiddaySecond": 43200, "awayQuietSecond": 82800},
+ "interruptions": [
+  {"notice": "critical sound", "thread": "sounds", "urgent": true, "level": "timeSensitive"},
+  {"notice": "doorbell", "thread": "sounds", "urgent": false, "level": "active"},
+  {"notice": "critical battery", "thread": "status", "urgent": true, "level": "active"},
+  {"notice": "captions stopped", "thread": "status", "urgent": true, "level": "active"},
+  {"notice": "install expiry", "thread": "status", "urgent": true, "level": "active"},
+  {"notice": "name", "thread": "keywords", "urgent": false, "level": "active"},
+  {"notice": "keyword", "thread": "keywords", "urgent": false, "level": "active"},
+  {"notice": "urgent word", "thread": "keywords", "urgent": true, "level": "active"}
+ ],
  "rows": [
   {"alert": "smoke_detector", "channel": "importance", "expected": "critical"},
   {"alert": "smoke_detector", "channel": "announcement", "expected": {"text": "Attention! Smoke detector", "urgent": true}},
