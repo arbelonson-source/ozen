@@ -92,4 +92,33 @@ struct AwayCatchUpTests {
         #expect(catchUp.away == nil)
         #expect(catchUp.firstMissedIndex(in: lines(startingAt: [150, 200])) == nil)
     }
+
+    @Test("a second absence before the mark is seen keeps the earlier start")
+    func secondAbsenceBeforeSeenKeepsEarlierStart() {
+        var catchUp = AwayCatchUp()
+        catchUp.screenLeft(at: 100)
+        catchUp.screenReturned(at: 400)
+        catchUp.screenLeft(at: 500)
+        catchUp.screenReturned(at: 600)
+        let segments = lines(startingAt: [50, 150, 450, 550])
+        #expect(catchUp.away == 100...600)
+        #expect(catchUp.firstMissedIndex(in: segments) == 1)
+        #expect(catchUp.missedLineCount(in: segments) == 3)
+        #expect(catchUp.offersJump(in: segments))
+    }
+
+    @Test("clock moving backwards does not invert the range or move an earlier mark")
+    func clockMovingBackwards() {
+        var reversed = AwayCatchUp(minimumAwaySeconds: -500)
+        reversed.screenLeft(at: 400)
+        reversed.screenReturned(at: 300)
+        #expect(reversed.away == nil)
+
+        var rolled = AwayCatchUp()
+        rolled.screenLeft(at: 1_000)
+        rolled.screenReturned(at: 1_200)
+        rolled.screenLeft(at: 200)
+        rolled.screenReturned(at: 250)
+        #expect(rolled.away == 200...250)
+    }
 }
