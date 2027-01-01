@@ -82,6 +82,24 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun removedBeforeForcedCut() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })
+        val id = UUID.randomUUID()
+        engine.say(id, "show your boarding")
+        audio.window(voiceA)
+        val words = "show your boarding yes"
+        engine.say(id, words)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "show your boarding", final = true)
+        val next = UUID.randomUUID()
+        engine.emit(token(next, "pass please", true).copy(speakerClusterID = pipeline.segments.last().speakerClusterID, continuesAfterCut = id))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.keywordHits.map { it.segmentID })
+    }
+
+    @Test
     fun splitThenForcedCut() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })

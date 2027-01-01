@@ -3701,6 +3701,11 @@ public final class CaptionPipeline {
             if start == end {
                 stabilizer.commit(id: line)
                 segments.remove(at: index)
+                if let previous = splitSuccessors.first(where: { $0.value == line })?.key {
+                    splitSuccessors[previous] = splitSuccessors.removeValue(forKey: line)
+                    if keywordLine == line { keywordLine = previous }
+                    if cutBeforeKeywordLine == line { cutBeforeKeywordLine = previous }
+                }
                 onSplitLineRemoved?(index, line)
                 keywordHitSegmentIDs.remove(line)
                 incomingText[line] = nil

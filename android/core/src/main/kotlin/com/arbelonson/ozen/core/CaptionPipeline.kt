@@ -3415,6 +3415,13 @@ class CaptionPipeline(
             if (from == end) {
                 stabilizer.commit(line)
                 shownLines = ChunkedList.of(segments.filter { it.id != line })
+                val previous = splitSuccessors.entries.firstOrNull { it.value == line }?.key
+                if (previous != null) {
+                    val next = splitSuccessors.remove(line)
+                    if (next == null) splitSuccessors.remove(previous) else splitSuccessors[previous] = next
+                    if (keywordLine == line) keywordLine = previous
+                    if (cutBeforeKeywordLine == line) cutBeforeKeywordLine = previous
+                }
                 keywordHitSegmentIDs = keywordHitSegmentIDs - line
                 incomingText.remove(line)
                 statsData.hasOpenLine = stabilizer.hasOpenLine

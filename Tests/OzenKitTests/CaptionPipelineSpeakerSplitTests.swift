@@ -123,18 +123,18 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(spoken() == nil)
     }
 
-    @Test func splitThenForcedCut() async throws {
+    @Test(arguments: [false, true]) func splitThenForcedCut(remove: Bool) async throws {
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "boarding pass")]
         let (pipeline, engine, audio) = await start(settings: settings)
         defer { pipeline.stop() }
-        let id = await startLine(pipeline, engine, audio, text: "at the gate", voice: voiceA)
-        let words = "at the gate show your boarding"
+        let id = await startLine(pipeline, engine, audio, text: remove ? "show your boarding" : "at the gate", voice: voiceA)
+        let words = remove ? "show your boarding yes" : "at the gate show your boarding"
         pipeline.handle(token: token(id, words))
         audio.push(voiceB)
         audio.push(voiceB)
         try #require(await eventually { pipeline.segments.count == 2 })
-        pipeline.handle(token: token(id, words, final: true))
+        pipeline.handle(token: token(id, remove ? "show your boarding" : words, final: true))
         let next = UUID()
         pipeline.handle(token: TranscriptToken(utteranceID: next, text: "pass please", isFinal: true, timestamp: 1001,
                                                speakerClusterID: pipeline.segments.last?.speakerClusterID, continuesAfterCut: id))
