@@ -6748,7 +6748,7 @@ class CaptionPipeline(
                 val cost = edits[clearedWords][cut]
                 if (cost > clearedWords / 3) return
                 // A tied deletion would hand the replacement to the next speaker.
-                val replaces = speakerBoundary && cut == cleared.size && cut < comparable.size
+                val replaces = speakerBoundary && cut == cleared.size
                 if (bestEdits >= 0 && (bestEdits < cost || (bestEdits == cost && !replaces && bestCut <= cut))) return
                 bestEdits = cost
                 bestCut = cut

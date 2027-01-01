@@ -60,6 +60,30 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun correctionBeforeReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        for ((voice, text) in listOf(voiceA to "hello", voiceB to "hi")) {
+            val id = UUID.randomUUID()
+            engine.say(id, text)
+            audio.window(voice)
+            engine.say(id, text, final = true)
+        }
+        val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15")
+        engine.say(id, "the price is 50")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        assertEquals(3, pipeline.segments.size)
+        engine.say(id, "the price is 50 yes", final = true)
+        assertEquals(listOf("hello", "hi", "the price is 50", "yes"), pipeline.segments.map { it.text })
+        assertEquals(speakers + speakers, pipeline.segments.map { it.speakerClusterID })
+    }
+
+    @Test
     fun confirmedSplitUsesTheFinalPrice() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default)

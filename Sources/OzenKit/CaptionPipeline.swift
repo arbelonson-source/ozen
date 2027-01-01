@@ -3423,7 +3423,7 @@ public final class CaptionPipeline {
             if let current = best {
                 // At a voice change, a substitution beats an equally good
                 // deletion that would hand the replacement to the reply.
-                let replaces = speakerBoundary && cut == cleared.count && cut < words.count
+                let replaces = speakerBoundary && cut == cleared.count
                 if current.edits < cost || (current.edits == cost && !replaces && current.cut <= cut) { return }
             }
             best = (cost, cut, clearedWords)

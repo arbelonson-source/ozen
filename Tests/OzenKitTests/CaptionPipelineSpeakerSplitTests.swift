@@ -69,6 +69,22 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: ["the price is 50 dollars", "yes"], speakers: speakers)
     }
 
+    @Test("a corrected last word is not a reply before any reply words arrive")
+    func correctionBeforeReply() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let (a, b) = await knownSecondPerson(pipeline, engine, audio)
+        let id = await startLine(pipeline, engine, audio, text: "the price is 15", voice: voiceA)
+        pipeline.handle(token: token(id, "the price is 15"))
+        pipeline.handle(token: token(id, "the price is 50"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await voicesRead(pipeline, audio))
+        #expect(pipeline.segments.count == 3)
+        pipeline.handle(token: token(id, "the price is 50 yes", final: true))
+        try checkSaved(pipeline, texts: ["hello", "hi", "the price is 50", "yes"], speakers: [a, b, a, b])
+    }
+
     @Test("a direction mark cannot duplicate the price")
     func markedPrice() async throws {
         let (pipeline, _, _) = await start()
