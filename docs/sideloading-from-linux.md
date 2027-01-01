@@ -25,15 +25,15 @@ seven days.
 
 ## Getting the build
 
-On Linux, open [build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+On Linux, open [build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
 or the [latest release](https://github.com/arbelonson-source/ozen/releases/latest).
 Download **`Ozen.ipa`** under **Assets**. The same file works for iPad
 and iPhone. Opening it on the device alone cannot install it. `Ozen.apk` is
 for Android. The ZIP and Windows setup files are for the home server.
 
 The [release workflow](../.github/workflows/release.yml) puts the build
-number at the end of the tag. For `v0.4.131`, open Ozen and check
-**Settings → About → Version** for `0.4.2 (131)`.
+number at the end of the tag. For `v0.4.132`, open Ozen and check
+**Settings → About → Version** for `0.4.3 (132)`.
 [Build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)
 shows `0.4.0 (129)` and lacks the switch for
 [people who read captions aloud](getting-started.md#when-someone-reads-the-captions-aloud).
@@ -41,11 +41,11 @@ shows `0.4.0 (129)` and lacks the switch for
 ## The command
 
 If you prefer the GitHub CLI, run this in an empty folder to download just
-the IPA for build 131. Skip this step if you already downloaded it in
+the IPA for build 132. Skip this step if you already downloaded it in
 the browser.
 
 ```sh
-gh release download v0.4.131 --repo arbelonson-source/ozen --pattern Ozen.ipa
+gh release download v0.4.132 --repo arbelonson-source/ozen --pattern Ozen.ipa
 ```
 
 ## AltServer-signed builds do not open on iOS 26 and later — use Impactor

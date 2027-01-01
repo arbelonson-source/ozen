@@ -16,7 +16,7 @@ Ask someone nearby to say a short sentence and check the captions.
 ## iPhone or iPad without a Mac
 
 On Linux, download `Ozen.ipa` under **Assets** for
-[build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+[build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
 or the [latest release](https://github.com/arbelonson-source/ozen/releases/latest).
 Use the same unsigned file for iPhone and iPad. Follow the
 [sideloading guide](sideloading-from-linux.md)
@@ -27,7 +27,7 @@ With a free Apple ID, plan to [renew the installation](sideloading-from-linux.md
 every seven days. Keep the existing copy installed and use the same
 Apple ID and app identifier.
 
-In Ozen, **Settings → About → Version** shows `0.4.2 (131)` for this
+In Ozen, **Settings → About → Version** shows `0.4.3 (132)` for this
 GitHub build. If someone reads the captions aloud, you can
 [reduce repeated lines](getting-started.md#when-someone-reads-the-captions-aloud)
 in **Settings → Saved speakers**. The option is off by default.
@@ -40,7 +40,7 @@ messages and how to share a diagnostics report.
 Ozen requires 64-bit Android 8 or later.
 
 **Android build 129 (`0.4.129`) can close at startup.**
-[Build 131](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+[Build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
 includes the [startup fix](https://github.com/arbelonson-source/ozen/pull/1186).
 
 Even if Ozen won’t open, **do not uninstall it or clear its storage**.
@@ -48,12 +48,12 @@ You could lose saved conversations, voices and settings.
 
 - **Installed from an app store?** Update Ozen through the same store.
 - **Installed from GitHub?** Download `Ozen.apk` under **Assets** on the
-  [release page](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
+  [release page](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
   and install it over your current copy. You can also update directly from
   [build 128](https://github.com/arbelonson-source/ozen/releases/tag/v0.3.128).
 
 For the GitHub download, **Settings → About → Version** shows
-`0.4.131` for build 131.
+`0.4.132` for build 132.
 
 **First installation**
 
