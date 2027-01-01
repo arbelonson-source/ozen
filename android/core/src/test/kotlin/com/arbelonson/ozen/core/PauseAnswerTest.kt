@@ -8,12 +8,108 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PauseAnswerTest {
+    @Test
+    fun busyRecognizerKeepsBufferedAudioInOrder() = runTest {
+        val phone = FakeEngine(TranscriptionEngineKind.AppleSpeech)
+        var open = false
+        var busy = 0
+        val exclusive = object : TranscriptionEngine by phone {
+            override fun stream(languageCode: String, audio: Flow<FloatArray>) = flow {
+                if (open) {
+                    busy++
+                    error("recognizer busy")
+                }
+                open = true
+                try {
+                    emitAll(phone.stream(languageCode, audio))
+                } finally {
+                    open = false
+                }
+            }
+        }
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(audio, { exclusive })
+        val excluded = mutableSetOf<UUID>()
+        pipeline.onPrivateLine = { excluded.add(it) }
+        pipeline.start(AppSettings.default.apply { engine = phone.kind; saveHistory = false })
+        try {
+            audio.push(FloatArray(1600) { 0.4f })
+            assertTrue(eventually { phone.samplesSeen.size == 1600 })
+            pipeline.historySavingResumed()
+            val samples = FloatArray(32_000) { (it % 997) / 1000f }
+            repeat(20) {
+                audio.push(samples.copyOfRange(it * 1600, (it + 1) * 1600))
+                delay(100)
+            }
+            assertEquals(0, busy)
+            val privateID = UUID.randomUUID()
+            phone.emit(TranscriptToken(privateID, "Private question", true, 1000.0))
+            phone.endStream()
+            runCurrent()
+            kotlin.test.assertContentEquals(FloatArray(1600) { 0.4f } + samples, phone.samplesSeen)
+            phone.emit(TranscriptToken(UUID.randomUUID(), "Public reply", true, 1002.0))
+            runCurrent()
+            assertEquals(listOf("Private question", "Public reply"), pipeline.segments.map { it.text })
+            assertEquals(setOf(privateID), excluded)
+        } finally {
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun anotherSwitchStopOrRestartDuringDrain() = runTest {
+        for (action in listOf("switch", "stop", "restart", "timeout")) {
+            val phone = FakeEngine(TranscriptionEngineKind.AppleSpeech)
+            val other = FakeEngine()
+            val (pipeline, audio) = makePipeline(engines = mapOf(phone.kind to phone, other.kind to other))
+            pipeline.start(AppSettings.default.apply { engine = phone.kind })
+            try {
+                audio.push(FloatArray(1600) { 0.1f })
+                runCurrent()
+                pipeline.historySavingResumed()
+                audio.push(FloatArray(1600) { 0.2f })
+                delay(500)
+                phone.emit(TranscriptToken(UUID.randomUUID(), "Last answer", true, 1000.0))
+                runCurrent()
+                when (action) {
+                    "stop" -> pipeline.stop()
+                    "restart" -> pipeline.restart(AppSettings.default.apply { engine = other.kind })
+                    "switch" -> {
+                        pipeline.historySavingResumed()
+                        audio.push(FloatArray(1600) { 0.3f })
+                        phone.endStream()
+                        runCurrent()
+                        assertEquals(3200, phone.samplesSeen.size)
+                        phone.endStream()
+                    }
+                    "timeout" -> delay(2100)
+                }
+                runCurrent()
+                assertEquals(listOf("Last answer"), pipeline.segments.map { it.text }, action)
+                when (action) {
+                    "stop", "restart" -> {
+                        delay(3000)
+                        assertEquals(1, phone.streamsStarted)
+                        if (action == "restart") assertEquals(1, other.streamsStarted)
+                    }
+                    "switch" -> assertEquals(4800, phone.samplesSeen.size)
+                    "timeout" -> assertEquals(3200, phone.samplesSeen.size)
+                }
+            } finally {
+                pipeline.stop()
+            }
+        }
+    }
+
     @Test fun builtInSwitchWhileListening() = switchRequests(false)
     @Test fun builtInSwitchThenPause() = switchRequests(true)
     @Test fun streamingCloudSwitchThenPause() = switchRequests(true, TranscriptionEngineKind.Cloud)
@@ -42,11 +138,17 @@ class PauseAnswerTest {
             val old = checkNotNull(engine.request)
             pipeline.historySavingResumed()
             audio.push(FloatArray(1_600))
-            assertTrue(eventually { engine.samplesSeen.size == 17_600 && engine.request !== old })
+            val cloud = kind == TranscriptionEngineKind.Cloud
+            runCurrent()
+            if (cloud) {
+                assertTrue(engine.samplesSeen.size == 17_600 && engine.request !== old)
+            } else {
+                assertTrue(engine.request === old)
+            }
             if (pause) {
                 pipeline.pause()
-                if (!olderFirst) engine.endStream()
-                delay(1_000)
+                if (cloud) engine.endStream()
+                delay(if (olderFirst) 3_000 else 1_000)
                 assertEquals(0, finished)
             }
             if (timeout) {
@@ -60,6 +162,11 @@ class PauseAnswerTest {
             if (timeout) {
                 assertEquals(listOf(CaptionStabilizer.CUT_OFF_MARK), pipeline.segments.map { it.text })
                 return@runTest
+            }
+            assertTrue(engine.samplesSeen.size == 17_600 && engine.request !== old)
+            if (pause && !cloud && !olderFirst) {
+                engine.endStream()
+                runCurrent()
             }
             assertEquals(listOf(words.first()), pipeline.segments.map { it.text })
             assertEquals(setOf(id), excluded)
