@@ -403,7 +403,7 @@ $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -A
 $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 $signInOnly = $existingTask -and "$($existingTask.Principal.LogonType)" -eq 'Interactive'
 $trigger = if ($signInOnly) { New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME } else { New-ScheduledTaskTrigger -AtStartup }
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType $(if ($signInOnly) { 'Interactive' } else { 'S4U' }) -RunLevel Highest
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType $(if ($signInOnly) { 'Interactive' } else { 'S4U' }) -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -424,7 +424,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running' -and $signInOnly
 }
 if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
     $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $interactive = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+    $interactive = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $atLogon -Principal $interactive -Settings $settings -Force | Out-Null
     for ($i = 0; $i -lt 5 -and (Get-ScheduledTask -TaskName $TaskName).State -ne 'Running'; $i++) {
         Start-ScheduledTask -TaskName $TaskName
