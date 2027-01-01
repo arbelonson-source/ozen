@@ -144,17 +144,19 @@ public enum FileTranscription: Sendable, Equatable {
         public var lines: [TranscribedLine]
         public var history: HistorySave
         public var endMissing: Bool
+        public var backgroundExpired: Bool
         /// Set when the run broke off partway: the lines made so far are
         /// here, and this is what went wrong.
         public var stoppedBy: FileTranscriptionProblem?
 
-        public init(name: String, language: UILanguage, model: WhisperModelOption, lines: [TranscribedLine], history: HistorySave, endMissing: Bool = false, stoppedBy: FileTranscriptionProblem? = nil) {
+        public init(name: String, language: UILanguage, model: WhisperModelOption, lines: [TranscribedLine], history: HistorySave, endMissing: Bool = false, stoppedBy: FileTranscriptionProblem? = nil, backgroundExpired: Bool = false) {
             self.name = name
             self.language = language
             self.model = model
             self.lines = lines
             self.history = history
             self.endMissing = endMissing
+            self.backgroundExpired = backgroundExpired
             self.stoppedBy = stoppedBy
         }
 
@@ -184,6 +186,15 @@ extension FileTranscription.Done {
         tr("ההמרה לטקסט נעצרה באמצע, ולכן הטקסט נקטע לפני הסוף.", "Turning the recording into text stopped partway, so the text ends early.")
     }
 
+    public static var backgroundMessage: String {
+        tr("הטלפון עצר את התמלול ברקע. אפשר לנסות שוב ולהשאיר את אוזן פתוחה.", "The phone stopped transcription in the background. Try again with Ozen open.")
+    }
+
+    public var endNotice: String? {
+        if backgroundExpired { return Self.backgroundMessage }
+        return endMissing ? Self.endMissingMessage : nil
+    }
+
     public static var endMissingMessage: String {
         tr("לא היה אפשר לקרוא את סוף ההקלטה, ולכן הטקסט נקטע לפני הסוף.", "The end of this recording couldn’t be read, so the text stops early.")
     }
@@ -206,6 +217,9 @@ extension FileTranscription {
             if let problem = done.stoppedBy {
                 let details = [done.history.message, Done.stoppedPartwayMessage, problem.message].joined(separator: " ")
                 return Done.partialTitle + " " + details
+            }
+            if done.backgroundExpired {
+                return [Done.partialTitle, done.history.message, Done.backgroundMessage].joined(separator: " ")
             }
             let details = ([done.history.message] + (done.endMissing ? [Done.endMissingMessage] : [])).joined(separator: " ")
             return tr("ההקלטה הומרה לטקסט. %1", "Recording turned into text. %1", args: ["\(details)"])

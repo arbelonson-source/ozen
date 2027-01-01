@@ -395,6 +395,7 @@ struct TranscribeRecordingModelTests {
             if case .working(let working) = screen.state, !working.lines.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(5))
         }
+        let beforeExpiry = screen.state
         let endsBefore = background.ends
         background.timeRunsOut()
         #expect(background.ends > endsBefore)
@@ -403,6 +404,10 @@ struct TranscribeRecordingModelTests {
             return
         }
         #expect(done.lines == lines)
+        let notice = try #require(screen.state.announcement(after: beforeExpiry))
+        #expect(!notice.contains(FileTranscription.Done.endMissingMessage))
+        #expect(notice.contains(FileTranscription.Done.backgroundMessage))
+        #expect(done.endNotice == FileTranscription.Done.backgroundMessage)
         #expect(done.endMissing)
         #expect(host.saved.count == 1)
         #expect(host.saved.first?.cutShort == true)

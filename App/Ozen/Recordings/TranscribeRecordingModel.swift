@@ -294,7 +294,7 @@ final class TranscribeRecordingModel {
             captionsRunning: host.captionsMayLoadModels
         )
         if expired {
-            ready.interruption = tr("הטלפון עצר את התמלול ברקע. אפשר לנסות שוב ולהשאיר את אוזן פתוחה.", "The phone stopped transcription in the background. Try again with Ozen open.")
+            ready.interruption = FileTranscription.Done.backgroundMessage
         }
         return ready
     }
@@ -405,7 +405,7 @@ final class TranscribeRecordingModel {
         let text = TranscriptFormats.text(lines, languageCode: code)
         shareText = endMissing || stoppedBy != nil ? "\(TranscriptSessionRecord.cutShortNote)\n\n\(text)" : text
         subtitlesURL = RecordingFiles.writeShare(TranscriptFormats.srt(lines, languageCode: code), name: baseName, fileExtension: "srt")
-        state = .done(.init(name: ready.name, language: ready.language, model: model, lines: lines, history: history, endMissing: endMissing, stoppedBy: stoppedBy))
+        state = .done(.init(name: ready.name, language: ready.language, model: model, lines: lines, history: history, endMissing: endMissing, stoppedBy: stoppedBy, backgroundExpired: expired))
     }
 
     private func settledNetwork() async -> NetworkConditions? {
