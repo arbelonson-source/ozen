@@ -311,14 +311,18 @@ public final class LiveCaptionViewModel {
     /// A call is, or was, part of the interruption going on; one that began
     /// with no call is another app holding the microphone.
     private var interruptedByCall = false
-    /// A phone call is going on now. Unlike the end of an interruption, iOS
-    /// always announces the end of a call.
+    /// Last call state, refreshed independently during an interruption.
     private var isCallInProgress = false
     /// When the last call ended with no interruption going on. iOS may
     /// report the interruption it caused a moment after the call's end.
     private var callEndedWithoutInterruptionAt: ContinuousClock.Instant?
     /// How long after a call ended an interruption is still the call's.
     var lateInterruptionWindow: Duration = .seconds(10)
+    enum MicrophoneReply { case trying, busy }
+    private(set) var microphoneReply: MicrophoneReply?
+    private var interruptionWatch: Task<Void, Never>?
+    private var recoveryTicket = UUID()
+    @ObservationIgnored private var reclaiming = false
     private var reclaimAfterCallTask: Task<Void, Never>?
     /// How long after a call ends iOS gets to hand the microphone back by
     /// itself before the app asks for it.
@@ -549,6 +553,7 @@ public final class LiveCaptionViewModel {
             pipeline.enroll(profile: profile)
         }
         pipeline.setSpeakerProfiles(settings.speakerProfiles)
+        audioManager?.mayRecover = { [weak self] in self?.isCallInProgress != true }
         audioManager?.onInterruption = { [weak self] began in
             self?.systemInterruptionChanged(began: began)
         }
@@ -801,16 +806,9 @@ public final class LiveCaptionViewModel {
         // Back on screen, try to take the microphone back: if that works
         // the call is over, and captions (and automatic recovery) resume.
         if isActive { deleteExpiredHistoryIfDue() }
-        // Sound alerts asked for in the middle of a call wait for its end:
-        // with the session handed back there is nothing to take back, which
-        // read as the call being over.
-        let soundsWait = isCallInProgress && (pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall)
-        if isActive, isInterruptedBySystem, !soundsWait, let reclaimAudioSession {
-            Task {
-                if await reclaimAudioSession(), isInterruptedBySystem {
-                    systemInterruptionChanged(began: false)
-                }
-            }
+        if isActive, isInterruptedBySystem { phoneCalls?.refreshCalls() }
+        if isActive, isInterruptedBySystem, !isCallInProgress {
+            Task { [weak self] in await self?.reclaimMicrophone(returning: true) }
         }
         // Back from freeing up room in the Settings app: the model download
         // starts by itself if it fits now.
@@ -826,7 +824,15 @@ public final class LiveCaptionViewModel {
 
     /// The system took (`true`) or gave back (`false`) the audio session.
     func systemInterruptionChanged(began: Bool) {
+        if began && isInterruptedBySystem {
+            invalidateReclaim()
+            return
+        }
+        invalidateReclaim()
+        interruptionWatch?.cancel()
+        interruptionWatch = nil
         isInterruptedBySystem = began
+        if began { watchForMissingEnd() }
         callEndedDuringInterruption = false
         let callJustEnded = began && callEndedWithoutInterruptionAt.map { $0.duration(to: .now) <= lateInterruptionWindow } == true
         callEndedWithoutInterruptionAt = nil
@@ -855,7 +861,7 @@ public final class LiveCaptionViewModel {
             ) {
             case .resumeCaptions:
                 Task { [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.isInterruptedBySystem else { return }
                     await self.pipeline.resume(settings: self.settings)
                     self.historySessionDidChangePhase()
                 }
@@ -878,6 +884,7 @@ public final class LiveCaptionViewModel {
     /// held, the app asks for it; if that doesn't work, she gets a
     /// notification instead of silently losing her alerts.
     func phoneCallsChanged(inProgress: Bool) {
+        invalidateReclaim()
         isCallInProgress = inProgress
         reclaimAfterCallTask?.cancel()
         reclaimAfterCallTask = nil
@@ -913,48 +920,100 @@ public final class LiveCaptionViewModel {
         await reclaimAfterCallTask?.value
     }
 
-    /// For the status line's tap while `interruptedBySystem`: iOS doesn't
-    /// promise to say when a call ends, so without this she could be stuck
-    /// on the paused screen with nothing to do until she force-quits.
+    private func invalidateReclaim() {
+        recoveryTicket = UUID()
+        reclaiming = false
+        microphoneReply = nil
+    }
+
+    // Neither the audio service nor the call observer promises a final callback.
+    // Re-read calls independently. An ongoing call always wins over a timer.
+    private func watchForMissingEnd() {
+        interruptionWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.isInterruptedBySystem else { return }
+                if self.isCallInProgress {
+                    self.phoneCalls?.refreshCalls()
+                } else if !self.reclaiming {
+                    await self.reclaimMicrophone()
+                }
+            }
+        }
+    }
+
     public func reclaimMicrophoneAfterCall() {
-        Task { await reclaimMicrophone() }
-    }
-
-    /// For "Try again" while the microphone sound alerts need is taken.
-    /// During a call nothing changes, so its end still starts them: marked
-    /// as over here, a call longer than their retries (about ten minutes)
-    /// left them off for good. iOS may never say that another app let go
-    /// of the microphone, so there the retries begin now.
-    func retryInterruptedSounds() async {
-        guard !isCallInProgress else { return }
-        await reclaimMicrophone()
-    }
-
-    /// Returns once the microphone was taken back or found still held.
-    func reclaimMicrophone() async {
         guard isInterruptedBySystem else { return }
+        phoneCalls?.refreshCalls()
+        if reclaiming && microphoneReply != .trying { invalidateReclaim() }
+        microphoneReply = microphoneReply == .trying ? .busy : .trying
+        let ticket = recoveryTicket
+        Task { [weak self] in
+            guard let self, ticket == self.recoveryTicket else { return }
+            await self.reclaimMicrophone(tapped: true)
+        }
+    }
+
+    func retryInterruptedSounds() async {
+        reclaimMicrophoneAfterCall()
+    }
+
+    private func tryReclaim() async -> Bool {
+        guard let reclaimAudioSession else { return false }
+        let (results, answer) = AsyncStream<Bool>.makeStream()
+        let activation = Task {
+            answer.yield(await reclaimAudioSession())
+            answer.finish()
+        }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(2))
+            answer.finish()
+        }
+        defer {
+            activation.cancel()
+            limit.cancel()
+        }
+        for await back in results { return back }
+        return false
+    }
+
+    func reclaimMicrophone(tapped: Bool = false, returning: Bool = false) async {
+        guard isInterruptedBySystem else { return }
+        if isCallInProgress {
+            if tapped {
+                let ticket = recoveryTicket
+                try? await Task.sleep(for: .milliseconds(250))
+                guard ticket == recoveryTicket else { return }
+                if isCallInProgress && isInterruptedBySystem { microphoneReply = .busy }
+            }
+            return
+        }
+        guard !reclaiming else { return }
+        let ticket = recoveryTicket
+        reclaiming = true
+        defer { if ticket == recoveryTicket { reclaiming = false } }
         callEndedDuringInterruption = true
-        // Only for captions that were running: taking the audio session
-        // for paused captions would stop her music for nothing.
         let phase = pipeline.phase
-        guard phase.isListening || phase.failure != nil else {
-            // Paused captions have nothing to take back, but the call is
-            // over: left marked as interrupted, the status kept saying
-            // "paused because of a call" with nothing to tap, whenever iOS
-            // didn't say the interruption ended and the app never left the
-            // screen (a call answered from the banner). Resuming asks for
-            // the microphone then, and a microphone still held is a failure
-            // automatic recovery handles.
+        let paused = phase == .paused || phase == .idle
+        let resumeByHand = tapped && paused && !captionsHeldForSpeech &&
+            !pipeline.soundsOnlyShown && !pipeline.soundsOnlyWaitsForCall
+        if paused && (!returning || phase == .paused) {
             systemInterruptionChanged(began: false)
+            if resumeByHand { await togglePause() }
             return
         }
-        guard let reclaimAudioSession else {
-            checkCaptionsStillRunning()
-            return
+
+        var back = await tryReclaim()
+        guard ticket == recoveryTicket, !isCallInProgress else { return }
+        if !back, tapped, let audioManager {
+            back = await audioManager.rebuildInterruptedCapture()
         }
-        if await reclaimAudioSession() {
-            if isInterruptedBySystem { systemInterruptionChanged(began: false) }
+        guard ticket == recoveryTicket, !isCallInProgress else { return }
+        if back {
+            systemInterruptionChanged(began: false)
+            if tapped, pipeline.phase.failure != nil { await retry() }
         } else {
+            if microphoneReply != nil { microphoneReply = .busy }
             checkCaptionsStillRunning()
         }
     }
@@ -1685,6 +1744,8 @@ public final class LiveCaptionViewModel {
         } else if pipeline.phase == .idle {
             if !forRecording { forgetHandPause() }
             await pipeline.start(settings: settings)
+        } else if !forRecording, pipeline.phase.failure != nil {
+            await retry()
         }
         keepOpeningChoice()
         historySessionDidChangePhase()

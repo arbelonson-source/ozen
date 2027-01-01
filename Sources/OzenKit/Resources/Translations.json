@@ -1,5 +1,7 @@
 {
  "amharic": {
+  "Another app still has the microphone": "ሌላ መተግበሪያ አሁንም ማይክሮፎኑን እየተጠቀመ ነው",
+  "End the call or close that app, then tap again.": "ጥሪውን ያቋርጡ ወይም መተግበሪያውን ይዝጉና እንደገና ይንኩ።",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "ይህን ድምፅ መለየት አልተቻለም። የሚናገሩት ቃላት አሁንም ሊታዩ ይችላሉ። “ተናጋሪ መጨመር” ይምረጡና ተመሳሳዩን ስም ይጠቀሙ።",
   "Big letters can’t open over this screen. Finish here first, then try again.": "ትላልቅ ፊደላት በዚህ ስክሪን ላይ ሊከፈቱ አይችሉም። መጀመሪያ እዚህ ይጨርሱ፣ ከዚያ እንደገና ይሞክሩ።",
   "Ocean": "ውቅያኖስ",
@@ -1314,6 +1316,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Another app still has the microphone": "لا يزال تطبيق آخر يستخدم الميكروفون",
+  "End the call or close that app, then tap again.": "يمكن إنهاء المكالمة أو إغلاق ذلك التطبيق ثم النقر مجددًا.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "يتعذر التعرّف على هذا الصوت. قد يستمر ظهور كلام هذا الشخص. اختاروا «إضافة متحدث» واستخدموا الاسم نفسه.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "لا يمكن فتح الحروف الكبيرة فوق هذه الشاشة. أنهوا هنا أولًا، ثم حاولوا مرة أخرى.",
   "Ocean": "المحيط",
@@ -2628,6 +2632,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Another app still has the microphone": "其他应用仍在使用麦克风",
+  "End the call or close that app, then tap again.": "请结束通话或关闭该应用，然后再次轻点。",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "无法识别此声音。此人说的话仍可能显示在字幕中。请选择“添加说话人”并使用相同的名字。",
   "Big letters can’t open over this screen. Finish here first, then try again.": "无法在此页面上打开大字体。请先完成这里的操作，然后再试一次。",
   "Ocean": "海洋",
@@ -3942,6 +3948,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Another app still has the microphone": "Une autre appli utilise encore le micro",
+  "End the call or close that app, then tap again.": "Terminez l’appel ou fermez cette appli, puis touchez à nouveau.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Cette voix n’est pas reconnue. Les paroles de cette personne peuvent encore apparaître. Choisissez « Ajouter un interlocuteur » et utilisez le même nom.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Les grandes lettres ne peuvent pas s’ouvrir par-dessus cet écran. Terminez d’abord ici, puis réessayez.",
   "Ocean": "Océan",
@@ -5256,6 +5264,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Another app still has the microphone": "Eine andere App nutzt noch das Mikrofon",
+  "End the call or close that app, then tap again.": "Anruf beenden oder die App schließen und erneut tippen.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Diese Stimme wird nicht erkannt. Die Worte dieser Person können weiterhin erscheinen. Wählen Sie „Sprecher hinzufügen“ und verwenden Sie denselben Namen.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Die großen Buchstaben können sich nicht über diesem Bildschirm öffnen. Schließen Sie zuerst hier ab und versuchen Sie es dann erneut.",
   "Ocean": "Ozean",
@@ -6570,6 +6580,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Another app still has the microphone": "कोई दूसरा ऐप अभी भी माइक्रोफ़ोन का इस्तेमाल कर रहा है",
+  "End the call or close that app, then tap again.": "कॉल खत्म करें या वह ऐप बंद करें, फिर दोबारा टैप करें।",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "इस आवाज़ को पहचाना नहीं जा सकता। इस व्यक्ति की बातें अब भी दिखाई दे सकती हैं। “बोलने वाला जोड़ें” चुनें और उसी नाम का इस्तेमाल करें।",
   "Big letters can’t open over this screen. Finish here first, then try again.": "बड़े अक्षर इस स्क्रीन के ऊपर नहीं खुल सकते। पहले यहाँ का काम पूरा करें, फिर दोबारा कोशिश करें।",
   "Ocean": "महासागर",
@@ -7884,6 +7896,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Another app still has the microphone": "Outra aplicação ainda usa o microfone",
+  "End the call or close that app, then tap again.": "Termine a chamada ou feche essa aplicação e volte a tocar.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Não é possível reconhecer esta voz. As palavras desta pessoa podem continuar a aparecer. Escolha «Adicionar orador» e use o mesmo nome.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "As letras grandes não podem abrir por cima deste ecrã. Termine primeiro aqui e depois tente de novo.",
   "Ocean": "Oceano",
@@ -9198,6 +9212,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Another app still has the microphone": "Другое приложение всё ещё использует микрофон",
+  "End the call or close that app, then tap again.": "Завершите звонок или закройте приложение и нажмите ещё раз.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Этот голос не удаётся распознать. Слова этого человека могут по-прежнему появляться в субтитрах. Выберите «Добавить говорящего» и введите то же имя.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Крупные буквы не могут открыться поверх этого экрана. Сначала закончите здесь, затем попробуйте снова.",
   "Ocean": "Океан",
@@ -10512,6 +10528,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Another app still has the microphone": "Otra aplicación sigue usando el micrófono",
+  "End the call or close that app, then tap again.": "Finaliza la llamada o cierra esa aplicación y vuelve a tocar.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "No se puede reconocer esta voz. Las palabras de esta persona aún pueden aparecer. Elige «Añadir interlocutor» y usa el mismo nombre.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Las letras grandes no se pueden abrir encima de esta pantalla. Termina primero aquí y vuelve a intentarlo.",
   "Ocean": "Océano",
@@ -11826,6 +11844,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Another app still has the microphone": "Інший застосунок досі використовує мікрофон",
+  "End the call or close that app, then tap again.": "Завершіть дзвінок або закрийте застосунок і натисніть ще раз.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Не вдається розпізнати цей голос. Слова цієї людини можуть і далі з’являтися в субтитрах. Виберіть «Додати мовця» й введіть те саме ім’я.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Великі літери не можуть відкритися поверх цього екрана. Спершу закінчіть тут, а потім спробуйте знову.",
   "Ocean": "Океан",

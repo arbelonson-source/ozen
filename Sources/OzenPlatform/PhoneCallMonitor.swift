@@ -3,11 +3,8 @@ import Foundation
 import CallKit
 #endif
 
-/// Whether a phone call is going on: a regular call, or one from an app
-/// that shows its calls like calls (WhatsApp and most others do). iOS may
-/// never say that the audio interruption a call caused is over; the end of
-/// the call itself is announced reliably, so this is how the app finds out
-/// it can take the microphone back.
+/// A call may end without an audio interruption notification. Ask the
+/// phone again even if the observer missed its own callback.
 @MainActor
 public final class PhoneCallMonitor {
     public private(set) var isCallInProgress = false
@@ -29,12 +26,18 @@ public final class PhoneCallMonitor {
         #endif
     }
 
+    public func refreshCalls() {
+        #if os(iOS)
+        refresh(using: CXCallObserver())
+        #endif
+    }
+
     #if os(iOS)
     /// Reads the calls again rather than trusting the callback's order: a
     /// call that starts and ends quickly reports twice, and the two hops
     /// here may not arrive in that order.
-    private func refresh() {
-        let inProgress = Self.anyCallInProgress(observer)
+    private func refresh(using snapshot: CXCallObserver? = nil) {
+        let inProgress = Self.anyCallInProgress(snapshot ?? observer)
         guard inProgress != isCallInProgress else { return }
         isCallInProgress = inProgress
         onChange?(inProgress)

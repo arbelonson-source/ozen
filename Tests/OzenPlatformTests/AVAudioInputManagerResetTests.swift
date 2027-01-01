@@ -34,6 +34,36 @@ private func preparedManager(_ activations: Activations) async throws -> AVAudio
 @Suite("AVAudioInputManager after the audio system starts over", .serialized)
 @MainActor
 struct AVAudioInputManagerResetTests {
+    @Test("A blocked activation cannot hold the next start", .timeLimit(.minutes(1)))
+    func activationDeadline() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let activations = Activations()
+        let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {
+            try activations.next()
+            if activations.total == 1 { _ = gate.wait(timeout: .now() + 6) }
+        })
+        defer { gate.signal() }
+        let start = ContinuousClock.now
+        await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
+        #expect(start.duration(to: .now) < .seconds(4))
+        try await manager.prepareSession(preferredInputUID: nil)
+        #expect(activations.total == 2)
+    }
+
+    @Test("A reset during a call waits for a free microphone before rebuilding")
+    func resetDuringCall() async throws {
+        let activations = Activations()
+        let manager = try await preparedManager(activations)
+        manager.mayRecover = { false }
+        manager.rebuildAfterMediaServicesReset()
+        #expect(!manager.isRecoveringSession)
+        #expect(await manager.reclaimSessionAfterInterruption() == false)
+        #expect(activations.total == 1)
+        manager.mayRecover = { true }
+        #expect(await manager.reclaimSessionAfterInterruption())
+        #expect(activations.total == 2)
+    }
+
     @Test("a reset sets the session up again and builds the engine again", .timeLimit(.minutes(1)))
     func resetRebuilds() async throws {
         let activations = Activations()
