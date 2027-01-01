@@ -9,6 +9,7 @@ import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SerialQueue
+import com.arbelonson.ozen.core.SettingsStore
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
@@ -76,6 +77,132 @@ class ConversationSaverTest {
         problemAudio = clips,
         forgetSound = { soundsForgotten += 1 },
     )
+
+    @Test
+    fun withdrawnSplitPrivacy() {
+        settings.saveHistory = true
+        start()
+        val random = kotlin.random.Random(145)
+        var leaks = 0
+        var missing = 0
+        repeat(32) { turn ->
+            say("head $turn")
+            lines[lines.lastIndex] = lines.last().copy(speakerClusterID = 1)
+            val owner = saver.currentId
+            val count = random.nextInt(1, 3)
+            repeat(count) { say("reply $turn $it") }
+            val original = lines.takeLast(count + 1).map { it.id }
+            saver.switchSaving(false)()
+            val early = random.nextBoolean()
+            if (early) saver.switchSaving(true)()
+            repeat(count) {
+                val index = lines.lastIndex
+                lines.removeAt(index)
+            }
+            if (!early) {
+                say("private $turn")
+                saver.switchSaving(true)()
+                saver.toggleLiveStar(lines.last().id)
+                assertNull(saver.savedConversation(lines.lastIndex))
+            }
+            say("public $turn")
+            assertEquals(saver.currentId, saver.savedConversation(lines.lastIndex))
+            names[1] = "Sam $turn"
+            if (random.nextBoolean()) saver.toggleLiveStar(lines.last().id)
+            saver.speakerLabelsChanged()
+            writer.waitUntilIdle()
+            val savedLines = store.load(owner)!!.segments
+            assertEquals(original, savedLines.map { it.id })
+            assertEquals(names[1], savedLines.first().speakerName)
+            val prior = savedLines.map { it.text }
+            if (prior.any { it.startsWith("private") }) leaks++
+            if (store.load(saver.currentId)?.segments?.none { it.text == "public $turn" } != false) missing++
+            saver.switchSaving(false)()
+            saver.switchSaving(true)()
+        }
+        val privateFiles = saved().count { file -> store.load(file.id)!!.segments.any { it.text.startsWith("private") } }
+        assertEquals(listOf(0, 0, 0), listOf(leaks, missing, privateFiles))
+    }
+
+    @Test
+    fun frozenWords() {
+        settings.saveHistory = true
+        start()
+        val random = kotlin.random.Random(1453)
+        val reopened = TranscriptHistoryWriter(TranscriptHistoryStore(folder))
+        val rules = SettingsLists(SettingsHolder(SettingsStore(File(folder, "settings.json")), writer = { it.run() }))
+        var changed = 0
+        var privateFiles = 0
+        repeat(2000) { turn ->
+            val owner = saver.currentId
+            say("The PIN is $turn")
+            val head = lines.first().id
+            lines[0] = lines[0].copy(speakerClusterID = 1)
+            repeat(random.nextInt(1, 4)) { say("okay PIN $it") }
+            lines[lines.lastIndex] = lines.last().copy(isCommitted = false)
+            val expected = lines.map { it.text }.toMutableList()
+            saver.switchSaving(false)()
+            if (random.nextBoolean()) saver.switchSaving(true)()
+            lines[0] = lines[0].copy(text = "private correction $turn")
+            repeat(random.nextInt(lines.size)) { lines.removeAt(lines.lastIndex) }
+            if (random.nextBoolean()) {
+                say("private replay")
+                saver.lineSplit(head, lines.last().id)
+            }
+            if (!settings.saveHistory) say("private speech")
+            saver.switchSaving(true)()
+            if (turn % 3 != 2) {
+                val fix = WordFix("PIN", "code")
+                if (turn % 3 == 0) {
+                    assertEquals(true, saver.fixFrozenLine(head, fix))
+                    assertEquals(false, saver.fixFrozenLine(head, WordFix("private", "unsafe")))
+                } else {
+                    saver.fixLineEverywhere(owner, head, fix) { _, _ -> error("private screen edited") }
+                }
+                if (turn % 20 == 0) {
+                    val saved = rules.saveWordFix(fix, everyTime = true)
+                    assertEquals("another code", WordFixes.apply(saved.fixes.orEmpty(), "another PIN"))
+                }
+                expected[0] = "The code is $turn"
+                assertEquals(WordFixResult.LineChanged, saver.fixLineEverywhere(owner, head, WordFix("private", "unsafe")) { _, _ -> true })
+            }
+            if (random.nextBoolean()) saver.toggleLiveStar(head)
+            names[1] = "Sam $turn"
+            saver.speakerLabelsChanged()
+            writer.waitUntilIdle()
+            if (random.nextBoolean()) saver.clear { lines.clear() }
+            writer.waitUntilIdle()
+            if (turn % 5 == 0) store.fixText(head, owner, "private after reopening")
+            if (turn % 3 == 2) {
+                reopened.fixTextNow(owner, head) { it.replace("PIN", "code") }
+                expected[0] = "The code is $turn"
+            }
+            val record = TranscriptHistoryStore(folder).load(owner)!!
+            val actual = record.segments.map { it.text }
+            if (turn % 20 == 0) {
+                val exported = TranscriptHistoryStore.exportAllText(listOf(record), { 0 }, false)!!
+                assertTrue(exported.contains("code") && !exported.contains("private"))
+            }
+            if (actual != expected) changed++
+            if (actual.any { it.contains("private") }) privateFiles++
+            saver.delete(owner)
+            if (lines.isNotEmpty()) saver.clear { lines.clear() }
+        }
+        assertEquals(listOf(0, 0), listOf(changed, privateFiles))
+    }
+
+    @Test
+    fun filterTime() {
+        settings.saveHistory = false
+        repeat(2500) { say("earlier") }
+        saver.switchSaving(true)()
+        repeat(2500) { say("current") }
+        val method = ConversationSaver::class.java.getDeclaredMethod("shownSince", List::class.java)
+        method.isAccessible = true
+        repeat(100) { method.invoke(saver, lines) }
+        val samples = List(500) { kotlin.system.measureNanoTime { method.invoke(saver, lines) } }.sorted()
+        println("COUNT filter ns median=${samples[250]} p95=${samples[475]} mean=${samples.average()}")
+    }
 
     @AfterTest
     fun removeFolder() {

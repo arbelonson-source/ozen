@@ -82,6 +82,91 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun insertedAnswers() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/split-answers.json")
+        for (row in Json.decodeFromString<List<List<String>>>(file.readText())) for (three in listOf(false, true)) {
+            val engine = FakeEngine()
+            val audio = FakeAudioCapturer()
+            val pipeline = captionPipeline(
+                audio = audio,
+                engineFactory = { engine },
+                now = { 1_000.0 },
+                embedder = object : SpeakerEmbedding {
+                    override val recommendedSimilarityThreshold = 0.75f
+                    override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? = when {
+                        samples[0] > 0.4f -> floatArrayOf(1f, 0f, 0f)
+                        samples[0] < -0.4f -> floatArrayOf(0f, 1f, 0f)
+                        else -> floatArrayOf(0f, 0f, 1f)
+                    }
+                },
+            )
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.say(id, if (three) "Hello" else row[0])
+            audio.window(voiceA)
+            val first = (if (three) "Hello " else "") + row[0]
+            if (three) {
+                engine.say(id, first)
+                repeat(2) { audio.window(voiceB) }
+            }
+            engine.say(id, first + " " + row[1])
+            repeat(2) { audio.window(if (three) 0.25f else voiceB) }
+            val expected = (if (three) listOf("Hello.") else emptyList()) + row.drop(2)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            assertEquals(expected.size, speakers.filterNotNull().distinct().size)
+            engine.say(id, expected.joinToString(" "), final = true)
+            assertEquals(expected, pipeline.segments.map { it.text })
+            assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun addedReplyWords() = runTest {
+        repeat(64) { seed ->
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            val question = listOf(
+                "Can you come", "Ready", "Need help", "Is the train here", "Can you come on Friday",
+                "Will it rain", "Did Jo call", "Is it 50",
+            )[seed / 8]
+            engine.say(id, question)
+            audio.window(voiceA)
+            engine.say(id, "$question sorry")
+            audio.window(voiceB)
+            audio.window(voiceB)
+            assertEquals(2, pipeline.segments.size)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            assertNotEquals(speakers[0], speakers[1])
+            val head = question + if (seed % 2 == 0) "?" else ""
+            val reply = listOf("No,", "No thanks,", "Not today,", "Well,")[seed / 2 % 4] + " sorry."
+            engine.say(id, "$head $reply", final = true)
+            assertEquals(listOf(head, reply), pipeline.segments.map { it.text })
+            assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun removedBeforeForcedCut() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })
+        val id = UUID.randomUUID()
+        engine.say(id, "show your boarding")
+        audio.window(voiceA)
+        val words = "show your boarding yes"
+        engine.say(id, words)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "show your boarding", final = true)
+        val next = UUID.randomUUID()
+        engine.emit(token(next, "pass please", true).copy(speakerClusterID = pipeline.segments.last().speakerClusterID, continuesAfterCut = id))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.keywordHits.map { it.segmentID })
+    }
+
+    @Test
     fun splitThenForcedCut() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })

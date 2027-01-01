@@ -2569,7 +2569,9 @@ class CaptionSession(
      * dialog then stays open and says so, and nothing is kept for next time.
      */
     fun fixLine(line: UUID, heard: String, written: String): Boolean {
-        val text = pipeline.correctWord(line, WordFix(heard, written)) ?: return false
+        val fix = WordFix(heard, written)
+        conversations.fixFrozenLine(line, fix)?.let { return it }
+        val text = pipeline.correctWord(line, fix) ?: return false
         conversations.fixLiveLine(line, text)
         return true
     }

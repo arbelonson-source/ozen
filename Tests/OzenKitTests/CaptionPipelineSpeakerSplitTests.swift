@@ -103,18 +103,87 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: texts, speakers: speakers)
     }
 
-    @Test func splitThenForcedCut() async throws {
+    @Test func insertedAnswers() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/split-answers.json")
+        for row in try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url)) {
+            for three in [false, true] {
+                let (pipeline, engine, audio) = await start()
+                defer { pipeline.stop() }
+                let id = await startLine(pipeline, engine, audio, text: three ? "Hello" : row[0], voice: voiceA)
+                let first = (three ? "Hello " : "") + row[0]
+                if three {
+                    pipeline.handle(token: token(id, first))
+                    audio.push(voiceB)
+                    audio.push(voiceB)
+                    try #require(await eventually { pipeline.segments.count == 2 })
+                }
+                pipeline.handle(token: token(id, first + " " + row[1]))
+                let last = three ? [Float](repeating: 0.25, count: 24_000) : voiceB
+                audio.push(last)
+                audio.push(last)
+                let expected = (three ? ["Hello."] : []) + [row[2], row[3]]
+                try #require(await eventually { pipeline.segments.count == expected.count })
+                let speakers = pipeline.segments.map(\.speakerClusterID)
+                #expect(Set(speakers.compactMap { $0 }).count == expected.count)
+                pipeline.handle(token: token(id, expected.joined(separator: " "), final: true))
+                try checkSaved(pipeline, texts: expected, speakers: speakers)
+            }
+        }
+    }
+
+    @Test func addedReplyWords() async throws {
+        for seed in 0..<64 {
+            let (pipeline, engine, audio) = await start()
+            defer { pipeline.stop() }
+            let question = ["Can you come", "Ready", "Need help", "Is the train here", "Can you come on Friday",
+                            "Will it rain", "Did Jo call", "Is it 50"][seed / 8]
+            let id = await startLine(pipeline, engine, audio, text: question, voice: voiceA)
+            pipeline.handle(token: token(id, question + " sorry"))
+            audio.push(voiceB)
+            audio.push(voiceB)
+            try #require(await eventually { pipeline.segments.count == 2 })
+            let speakers = pipeline.segments.map(\.speakerClusterID)
+            #expect(speakers[0] != speakers[1])
+            let head = question + (seed % 2 == 0 ? "?" : "")
+            let reply = ["No,", "No thanks,", "Not today,", "Well,"][seed / 2 % 4] + " sorry."
+            pipeline.handle(token: token(id, head + " " + reply, final: true))
+            try checkSaved(pipeline, texts: [head, reply], speakers: speakers)
+        }
+    }
+
+    @Test func announceCorrectedPrice() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let id = await startLine(pipeline, engine, audio, text: "price is 15", voice: voiceA)
+        pipeline.handle(token: token(id, "price is 15 yes"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        try #require(await eventually { pipeline.segments.count == 2 })
+        var reader = CaptionAnnouncer()
+        func spoken() -> [String]? {
+            reader.announcementPieces(for: pipeline.segments, speakerName: { _ in nil })?.filter(\.isCaption).map(\.text)
+        }
+        #expect(spoken() == ["price is 15"])
+        let before = pipeline.committedLineCount
+        pipeline.handle(token: token(id, "price is 50", final: true))
+        #expect(pipeline.committedLineCount > before)
+        #expect(spoken() == ["price is 50"])
+        #expect(spoken() == nil)
+    }
+
+    @Test(arguments: [false, true]) func splitThenForcedCut(remove: Bool) async throws {
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "boarding pass")]
         let (pipeline, engine, audio) = await start(settings: settings)
         defer { pipeline.stop() }
-        let id = await startLine(pipeline, engine, audio, text: "at the gate", voice: voiceA)
-        let words = "at the gate show your boarding"
+        let id = await startLine(pipeline, engine, audio, text: remove ? "show your boarding" : "at the gate", voice: voiceA)
+        let words = remove ? "show your boarding yes" : "at the gate show your boarding"
         pipeline.handle(token: token(id, words))
         audio.push(voiceB)
         audio.push(voiceB)
         try #require(await eventually { pipeline.segments.count == 2 })
-        pipeline.handle(token: token(id, words, final: true))
+        pipeline.handle(token: token(id, remove ? "show your boarding" : words, final: true))
         let next = UUID()
         pipeline.handle(token: TranscriptToken(utteranceID: next, text: "pass please", isFinal: true, timestamp: 1001,
                                                speakerClusterID: pipeline.segments.last?.speakerClusterID, continuesAfterCut: id))

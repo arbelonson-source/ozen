@@ -117,6 +117,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     /// stopped partway, or the end of the file could not be read. Records
     /// saved before this existed read as complete.
     public var cutShort: Bool
+    public var wordsFrozen = false
     /// Seconds east of UTC where the conversation took place when it
     /// started. Its clock times and its day follow it, not the zone the phone
     /// is in when it is read or shared. Records saved before this existed
@@ -255,7 +256,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, titleIsAutomatic, languageCode, fromRecording, cutShort, utcOffsetSeconds, timeZoneIdentifier
+        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, titleIsAutomatic, languageCode, fromRecording, cutShort, wordsFrozen, utcOffsetSeconds, timeZoneIdentifier
     }
 
     // Decoding is tolerant of missing keys on the fields a later build
@@ -279,6 +280,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         // A value the reader cannot make sense of reads as none.
         languageCode = container.lenient(String.self, forKey: .languageCode).flatMap(Self.plausibleLanguageCode)
         fromRecording = container.lenient(Bool.self, forKey: .fromRecording) ?? false
+        wordsFrozen = container.lenient(Bool.self, forKey: .wordsFrozen) ?? false
         cutShort = container.lenient(Bool.self, forKey: .cutShort) ?? false
         utcOffsetSeconds = container.lenient(Int.self, forKey: .utcOffsetSeconds).flatMap(Self.plausibleUTCOffset)
         timeZoneIdentifier = container.lenient(String.self, forKey: .timeZoneIdentifier)
@@ -1756,6 +1758,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// nothing about room on the phone (see `TranscriptHistoryWriter`).
     public func replaceText(segmentID: UUID, inSession id: UUID, with text: String, onTried tried: () -> Void = {}) throws {
         _ = try patchRecordFile(at: fileURL(for: id), throwIfUnreadable: true) { object in
+            guard object["wordsFrozen"] as? Bool != true else { return false }
             guard var entries = object["segments"] as? [Any],
                   let index = entries.firstIndex(where: { (($0 as? [String: Any])?["id"] as? String).flatMap(UUID.init(uuidString:)) == segmentID }),
                   var line = entries[index] as? [String: Any],

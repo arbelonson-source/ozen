@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -626,8 +627,18 @@ class CaptionPipeline(
                             // End the audio but keep the last reply for live captions.
                             finishing?.cancel()
                             finishing = active.second
-                            active.first.close()
                             origin = position
+                            active.first.close()
+                            if (engine.kind == TranscriptionEngineKind.AppleSpeech) {
+                                // Android needs the previous recognizer released first.
+                                // The fan-out holds 3,000 chunks (normally 25 in this wait).
+                                val previous = active.second
+                                if (withTimeoutOrNull(2_500L) { previous.join() } == null) {
+                                    // Pause already bounds both readers with one four-second deadline.
+                                    if (pausedRun == run) previous.join() else previous.cancelAndJoin()
+                                }
+                                finishing = null
+                            }
                             active = request(origin)
                         }
                         active.first.trySend(chunk)
@@ -3358,7 +3369,7 @@ class CaptionPipeline(
 
     // Align the entire draft, including the replies. A cut is a position in
     // the final, never a reason to keep words from an earlier pass.
-    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>): List<Int> {
+    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>, raw: List<String>): List<Int> {
         val m = draft.size
         val n = final.size
         if (m > 1_000_000 / maxOf(1, n)) return cuts.map { minOf(it, n) }
@@ -3390,13 +3401,21 @@ class CaptionPipeline(
                     j++
                 }
             }
-            // Extra words before the next speaker's unchanged opening
-            // complete the current line.
-            while (i == cut && j < n && draft[i] != final[j] && cost[i][j] == 1 + cost[i][j + 1] &&
-                cost[i][j] != 1 + cost[i + 1][j + 1]
-            ) {
-                j++
-            }
+            // Keep the aligned division unless the insertion completes
+            // a phrase on the left. A period may end a title or list marker.
+            if (j == 0 || j == n || i != cut || draft[i] == final[j] ||
+                cost[i][j] != 1 + cost[i][j + 1] || cost[i][j] == 1 + cost[i + 1][j + 1]
+            ) return@map j
+            val left = final[j - 1]
+            val added = final[j]
+            val period = raw[j - 1].last() == '.'
+            val title = period && left in listOf("mr", "mrs", "ms", "dr", "prof")
+            val marker = period && left.isNotEmpty() && left.all(Char::isDigit)
+            val number = left.any(Char::isDigit) || NumberWordProfile.isCountingWordInAnyLanguage(left)
+            val unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
+            val courtesy = left in listOf("yes", "no", "כן", "לא") && added in listOf("please", "thanks", "בבקשה", "תודה")
+            val ended = raw[j - 1].last() in ".!?؟。！？"
+            if (title || marker || (!ended && (unit || courtesy))) j++
             j
         }
     }
@@ -3405,7 +3424,7 @@ class CaptionPipeline(
         val raw = splitWords(text)
         val ids = listOf(id) + route.parts
         if (raw.isEmpty() || ids.any { visibility.withheld(it) || stabilizer.line(it) == null }) return null
-        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()))
+        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()), raw)
         var start = 0
         for ((line, end) in ids.zip(cuts + raw.size)) {
             val from = start
@@ -3415,6 +3434,13 @@ class CaptionPipeline(
             if (from == end) {
                 stabilizer.commit(line)
                 shownLines = ChunkedList.of(segments.filter { it.id != line })
+                val previous = splitSuccessors.entries.firstOrNull { it.value == line }?.key
+                if (previous != null) {
+                    val next = splitSuccessors.remove(line)
+                    if (next == null) splitSuccessors.remove(previous) else splitSuccessors[previous] = next
+                    if (keywordLine == line) keywordLine = previous
+                    if (cutBeforeKeywordLine == line) cutBeforeKeywordLine = previous
+                }
                 keywordHitSegmentIDs = keywordHitSegmentIDs - line
                 incomingText.remove(line)
                 statsData.hasOpenLine = stabilizer.hasOpenLine
