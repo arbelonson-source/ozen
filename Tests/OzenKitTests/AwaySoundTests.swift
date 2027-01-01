@@ -4,6 +4,26 @@ import Testing
 
 @Suite("AwaySound")
 struct AwaySoundTests {
+    @Test func uncertainBangSurvivesRestart() throws {
+        for id in ["gunshot_gunfire", "artillery_fire"] {
+            let event = try alert(id).event
+            for score in [0.6, 0.849, 0.85] {
+                let sound = SoundAlert(event: event, confidence: score, timestamp: 100)
+                let record = AwaySoundRecord.encode(AwaySound.Heard(alert: sound, at: 100))
+                let back = try #require(AwaySoundRecord.decode(record, now: 101))
+                var policy = BackgroundAlertPolicy()
+                let result = policy.notification(for: back.alert, appIsActive: false, now: 101)
+                let note = try #require(result)
+                #expect(back.alert.confidence == score)
+                #expect(SoundAlertSpeech.spoken(back.alert).contains(note.title))
+                if score < 0.85 { #expect(SoundAlertSpeech.spoken(back.alert).contains(note.body)) }
+                #expect(note.isUrgent)
+                #expect(note.title == (score < 0.85 ? tr("רעש חזק", "Loud bang") : event.name))
+                if score < 0.85 { #expect(note.body == tr("יכול להיות ירי או פיצוץ", "Could be a shot or an explosion")) }
+            }
+        }
+    }
+
     private func alert(_ identifier: String) throws -> SoundAlert {
         SoundAlert(event: try #require(SoundEventCatalog.event(for: identifier)), confidence: 0.9, timestamp: 0)
     }

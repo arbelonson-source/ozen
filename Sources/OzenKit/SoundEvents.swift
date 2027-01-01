@@ -183,8 +183,12 @@ public enum SoundEventCatalog {
         Set(events.map(\.identifier))
     }
 
+    private static let mechanicalSounds: Set<String> = [
+        "door", "door_slam", "air_conditioner", "mechanical_fan", "engine", "engine_starting", "engine_idling"
+    ]
+
     /// Turns one classifier window's raw candidates into `SoundObservation`s,
-    /// keeping every one this app tracks regardless of where it landed in
+    /// checking every sound this app tracks regardless of where it landed in
     /// the window's ranking. Apple's classifier reports ~300 labels; when
     /// family is talking or the TV is on, speech, music and chatter occupy
     /// the top of that ranking, and a doorbell or kettle heard at the same
@@ -202,8 +206,14 @@ public enum SoundEventCatalog {
         timestamp: TimeInterval
     ) -> [SoundObservation] {
         let known = identifiers
-        return candidates
-            .filter { known.contains($0.identifier) && $0.confidence >= minimumConfidence }
+        let window = candidates.filter { $0.confidence >= minimumConfidence }
+        let mechanical = window.filter { mechanicalSounds.contains($0.identifier) }.map { $0.confidence }.max() ?? 0
+        return window
+            .filter { known.contains($0.identifier) }
+            .filter { candidate in
+                let bang = candidate.identifier == "gunshot_gunfire" || candidate.identifier == "artillery_fire"
+                return !bang || candidate.confidence >= 0.85 || candidate.confidence >= mechanical
+            }
             .map { SoundObservation(identifier: $0.identifier, confidence: $0.confidence, timestamp: timestamp) }
             .sorted { lhs, rhs in
                 let left = event(for: lhs.identifier)?.importance ?? .low

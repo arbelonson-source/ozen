@@ -203,14 +203,21 @@ object SoundEventCatalog {
      * scored higher as an alarm clock sends one notification, the smoke
      * alarm's, instead of both.
      */
+    private val mechanicalSounds = setOf("door", "door_slam", "motor")
+
     fun matchingObservations(
         candidates: Iterable<Pair<String, Double>>,
         minimumConfidence: Double,
         timestamp: Double,
     ): List<SoundObservation> {
         val known = identifiers
-        return candidates
-            .filter { it.first in known && it.second >= minimumConfidence }
+        val window = candidates.filter { it.second >= minimumConfidence }
+        val mechanical = window.filter { it.first in mechanicalSounds }.maxOfOrNull { it.second } ?: 0.0
+        return window
+            .filter { it.first in known }
+            .filterNot { (id, score) ->
+                (id == "gunshot_gunfire" || id == "artillery_fire") && score < 0.85 && score < mechanical
+            }
             .map { SoundObservation(it.first, it.second, timestamp) }
             .sortedWith { lhs, rhs ->
                 val left = event(lhs.identifier)?.importance ?: SoundEvent.Importance.Low
@@ -230,6 +237,12 @@ data class SoundAlert(
     val confidence: Double,
     val timestamp: Double,
 ) {
+    val uncertainBang: Boolean
+        get() = confidence < 0.85 && (event.identifier == "gunshot_gunfire" || event.identifier == "artillery_fire")
+    val displayName: String get() = if (uncertainBang) tr("רעש חזק", "Loud bang") else event.name
+    val explanation: String? get() = if (uncertainBang) tr("יכול להיות ירי או פיצוץ", "Could be a shot or an explosion") else null
+    val spokenName: String get() = listOfNotNull(displayName, explanation).joinToString(". ")
+
     /**
      * How long the banner stays up. A critical one outlasts the policy's
      * cooldown, so a siren still sounding raises its next alert while the

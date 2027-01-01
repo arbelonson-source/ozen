@@ -204,7 +204,7 @@ object DiagnosticsReport {
      */
     fun nearMisses(misses: SoundNearMisses, zone: ZoneId = ZoneId.systemDefault()): List<Pair<String, String>> =
         misses.recentFirst.map { miss ->
-            (SoundEventCatalog.event(miss.identifier)?.name ?: miss.identifier) to "${(miss.bestConfidence * 100).roundToInt()}% · ${clockTime(miss.lastHeardAt, zone)}"
+            (SoundEventCatalog.event(miss.identifier)?.let { com.arbelonson.ozen.core.SoundAlert(event = it, confidence = miss.bestConfidence, timestamp = miss.lastHeardAt).spokenName } ?: miss.identifier) to "${(miss.bestConfidence * 100).roundToInt()}% · ${clockTime(miss.lastHeardAt, zone)}"
         }
 
     fun nearMissNote(alertConfidence: Double): String =

@@ -1014,6 +1014,7 @@ class CaptionSession(
         pipeline.onInputsChanged = ::publishInputs
         pipeline.onNetworkChanged = ::publish
         pipeline.onKeywordHits = ::wordsHeard
+        pipeline.onSoundLabelChanged = { CaptionState.sound(it) }
         pipeline.onSoundAlert = ::soundHeard
         replies.onSpeaking = CaptionState::speaking
         pipeline.onEvent = { journal.append(it.description, it.at) }
@@ -1663,6 +1664,7 @@ class CaptionSession(
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,
+            activeProvider = (pipeline.activeSettings ?: transcribing).cloudProvider,
             scoringEngine = transcribing.engine,
             scoringModel = transcribing.whisperModelVariant,
             starred = conversations::isStarred,
@@ -2501,7 +2503,7 @@ class CaptionSession(
         val missed = alerts.map { MissedSound(it, clockTime(it.timestamp)) }
         CaptionState.addMissedSounds(missed, live)
         if (missed.isNotEmpty() && ScreenReader.isOn(context)) {
-            announce(missed.joinToString(". ") { "${it.alert.event.name}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
+            announce(missed.joinToString(". ") { "${it.alert.spokenName}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
         }
     }
 
@@ -2523,7 +2525,7 @@ class CaptionSession(
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
-            if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))
+            if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert), SoundAlertSpeech.isUrgent(alert.event))
         }
         val now = System.currentTimeMillis() / 1_000.0
         val utcOffsetSeconds = TimeZone.getDefault().getOffset((now * 1_000).toLong()) / 1_000

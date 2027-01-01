@@ -7,6 +7,22 @@ import kotlin.test.assertTrue
 
 class YamnetSoundsTest {
     @Test
+    fun `a clearer door or motor outweighs only uncertain bangs`() {
+        for (rival in listOf("Door", "Slam", "Air conditioning", "Mechanical fan", "Engine", "Engine starting", "Idling")) {
+            for ((label, id) in listOf("Gunshot, gunfire" to "gunshot_gunfire", "Artillery fire" to "artillery_fire")) {
+                val indices = YamnetSounds.indices(listOf(label, rival))
+                fun keeps(score: Float, other: Float): Boolean {
+                    val candidates = YamnetSounds.candidates(floatArrayOf(score, other), indices)
+                    return SoundEventCatalog.matchingObservations(candidates, 0.3, 0.0).any { it.identifier == id }
+                }
+                assertFalse(keeps(0.626f, 0.718f))
+                assertTrue(keeps(0.7f, 0.7f))
+                assertTrue(keeps(0.85f, 0.95f))
+            }
+        }
+    }
+
+    @Test
     fun `every sound Ozen alerts for has labels of its own in the model`() {
         assertEquals(SoundEventCatalog.identifiers - SoundEventCatalog.beatOnlyIdentifiers, YamnetSounds.labels.keys)
         val names = YamnetSounds.labels.values.flatten()

@@ -100,6 +100,9 @@ private struct AlertOverlay: ViewModifier {
             .overlay {
                 AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz)
             }
+            .onChange(of: viewModel.bannerSoundAlert) { _, updated in
+                if let updated, updated.id == shown?.id { shown = updated }
+            }
             .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
                 guard let alert = viewModel.currentScreenSoundAlert, alert.takesBanner(from: shown) else { return }
                 withAnimation(reduceMotion ? nil : .default) { shown = alert }

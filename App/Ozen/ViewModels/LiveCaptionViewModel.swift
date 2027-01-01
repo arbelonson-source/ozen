@@ -238,7 +238,13 @@ public final class LiveCaptionViewModel {
     }
 
     public var showsAwayAlertsWarning: Bool {
-        awayAlertsBlocked || (notifyWhenInBackground && notificationReach?.limitedDelivery == true)
+        !settings.awayNoteDismissed && (awayAlertsBlocked || (notifyWhenInBackground && notificationReach?.limitedDelivery == true))
+    }
+
+    public func dismissAwayAlertsWarning() {
+        settings.closedAwayNote = awayAlertsBlocked ? .blocked : .limited
+        observeWarnings()
+        persist()
     }
 
     /// Which home computers last said they run an Ozen older than this app needs.
@@ -291,6 +297,15 @@ public final class LiveCaptionViewModel {
             let reach = await readNotificationReach()
             guard generation == notificationsRefreshGeneration else { return }
             notificationReach = reach
+            if let closed = settings.closedAwayNote {
+                if reach == .full || (closed == .limited && reach.allowed == false) {
+                    settings.closedAwayNote = nil
+                    persist()
+                } else if closed == .blocked && reach.limitedDelivery {
+                    settings.closedAwayNote = .limited
+                    persist()
+                }
+            }
             observeWarnings()
         }
     }
@@ -1264,6 +1279,7 @@ public final class LiveCaptionViewModel {
         get { settings.notifyWhenInBackground }
         set {
             settings.notifyWhenInBackground = newValue
+            if !newValue { settings.closedAwayNote = nil }
             backgroundAlerts.isEnabled = newValue
             observeWarnings()
             persist()

@@ -735,6 +735,22 @@ struct CaptionPipelineAlertTests {
 @Suite("CaptionPipeline alert hooks")
 @MainActor
 struct CaptionPipelineAlertHookTests {
+    @Test func clearerBangReusesBanner() async {
+        let detector = FakeSoundDetector()
+        let (pipeline, _, _) = makePipeline(soundDetector: detector)
+        defer { pipeline.stop() }
+        var raised = 0
+        pipeline.onSoundAlert = { _ in raised += 1 }
+        await pipeline.start(settings: .default)
+        detector.push(SoundObservation(identifier: "gunshot_gunfire", confidence: 0.7, timestamp: 1000))
+        #expect(await eventually { pipeline.bannerSoundAlert != nil })
+        let id = pipeline.bannerSoundAlert?.id
+        detector.push(SoundObservation(identifier: "gunshot_gunfire", confidence: 0.9, timestamp: 1001))
+        #expect(await eventually { pipeline.bannerSoundAlert?.confidence == 0.9 })
+        #expect(pipeline.bannerSoundAlert?.id == id)
+        #expect(raised == 1)
+    }
+
     @Test("a keyword heard in a line calls the hook once with the line")
     func keywordHook() async {
         let engine = FakeEngine()

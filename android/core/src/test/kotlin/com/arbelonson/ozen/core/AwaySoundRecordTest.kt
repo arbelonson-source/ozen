@@ -7,6 +7,22 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class AwaySoundRecordTest {
+    @Test fun uncertainBangSurvivesRestart() {
+        for (id in listOf("gunshot_gunfire", "artillery_fire")) {
+            for (score in listOf(0.6, 0.849, 0.85)) {
+                val sound = alert(id, 100.0).copy(confidence = score)
+                val back = assertNotNull(AwaySoundRecord.decode(AwaySoundRecord.encode(sound), 101.0))
+                val note = assertNotNull(BackgroundAlertPolicy().notification(back, false, 101.0))
+                assertEquals(score, back.confidence)
+                assertEquals(true, SoundAlertSpeech.spoken(back).contains(note.title))
+                if (score < 0.85) assertEquals(true, SoundAlertSpeech.spoken(back).contains(note.body))
+                assertEquals(true, note.isUrgent)
+                assertEquals(if (score < 0.85) tr("רעש חזק", "Loud bang") else sound.event.name, note.title)
+                if (score < 0.85) assertEquals(tr("יכול להיות ירי או פיצוץ", "Could be a shot or an explosion"), note.body)
+            }
+        }
+    }
+
     private fun alert(identifier: String, at: Double) =
         SoundAlert(event = assertNotNull(SoundEventCatalog.event(identifier)), confidence = 0.9, timestamp = at)
 

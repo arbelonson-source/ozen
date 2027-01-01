@@ -364,6 +364,9 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
     public var appLanguage: AppLanguage
     /// Doorbell, siren or her name while the app isn't on screen (pocket,
     /// locked phone) also becomes a phone notification.
+    public enum ClosedAwayNote: String, Codable, Sendable { case blocked, limited }
+    public var closedAwayNote: ClosedAwayNote?
+    public var awayNoteDismissed: Bool { closedAwayNote != nil }
     public var notifyWhenInBackground: Bool
     /// Speech models may download over cellular data or in Low Data Mode.
     /// Off by default: a model is hundreds of megabytes.
@@ -684,7 +687,7 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
         case hapticOnSpeechResume, speakerSimilarityThreshold, speakerThresholdScale
         case keywordAlerts, soundAlerts, saveHistory
         case quickPhrases, speechRate, vocabulary, wordFixes, hasCompletedOnboarding, appLanguage
-        case notifyWhenInBackground, allowCellularModelDownload, storedHistoryRetention = "historyRetention"
+        case closedAwayNote, notifyWhenInBackground, allowCellularModelDownload, storedHistoryRetention = "historyRetention"
         case quietHours
         case nameAlertOfferDismissed, betterModelOfferDeclines, betterModelOfferSnoozedUntil, deviceModelCheck, modelFitOfferDismissed, helperPhone
     }
@@ -734,6 +737,7 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
         wordFixes = WordFixes.normalized(container.lenientArray(of: WordFix.self, forKey: .wordFixes) ?? [])
         hasCompletedOnboarding = container.lenient(Bool.self, forKey: .hasCompletedOnboarding) ?? false
         appLanguage = container.lenient(AppLanguage.self, forKey: .appLanguage) ?? defaults.appLanguage
+        closedAwayNote = container.lenient(ClosedAwayNote.self, forKey: .closedAwayNote)
         notifyWhenInBackground = container.lenient(Bool.self, forKey: .notifyWhenInBackground) ?? defaults.notifyWhenInBackground
         allowCellularModelDownload = container.lenient(Bool.self, forKey: .allowCellularModelDownload) ?? defaults.allowCellularModelDownload
         storedHistoryRetention = container.kept(forKey: .storedHistoryRetention, standIn: defaults.historyRetention)
