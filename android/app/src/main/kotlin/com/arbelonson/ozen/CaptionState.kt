@@ -123,6 +123,7 @@ data class CaptionScreenState(
     val routedElsewhere: RoutedElsewhere? = null,
     /** The system ended the sharing of the phone's own sound and the microphone is back; said until she puts it away. */
     val phoneSoundStopped: Boolean = false,
+    val needsCaptionSource: Boolean = false,
     /** Sound alerts are on but the classifier can't be made to work; said for as long as that lasts. */
     val soundAlertsNotWorking: Boolean = false,
     /** With [soundAlertsNotWorking]: the microphone sends only silence, which the banner says. */
@@ -571,9 +572,11 @@ object CaptionState {
         dropped: AudioInputDescriptor? = null,
         inUse: AudioInputDescriptor? = null,
         routedElsewhere: RoutedElsewhere? = null,
+        needsCaptionSource: Boolean = false,
     ) {
         state.value = state.value.copy(
             inputs = available,
+            needsCaptionSource = needsCaptionSource,
             selectedInput = available.firstOrNull { it.uid == selected },
             dropped = dropped,
             inputInUse = inUse,

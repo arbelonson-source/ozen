@@ -38,6 +38,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 
 /**
@@ -52,8 +53,8 @@ import kotlinx.coroutines.flow.map
  *
  * On Android 10 and later the phone's own sound is one more input, after
  * the microphones: what other apps play, heard once she has agreed in the
- * system's sharing dialog. It is never the saved choice, and it ends with
- * the captions or when the system stops the sharing.
+ * system's sharing dialog. Sharing ends with the captions. Only the need to choose
+ * again survives, never the permission to record playback.
  */
 class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -92,6 +93,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private var deviceIds: List<Pair<Int, AudioInputDescriptor>> = emptyList()
     private var listening = false
     private val phoneSound = PhoneSoundListening()
+    private val captionSource = PreferencesOpening.aside(context, "ozen-caption-source", PLAYBACK)
+
+    // Android cannot restore a projection after killing the process. Record
+    // the choice before accepting playback, even if the service never stops.
+    override val needsCaptionSource: Boolean
+        get() = !phoneSound.active && captionSource.preferences.getBoolean(PLAYBACK, false)
+
     @Volatile
     private var projection: MediaProjection? = null
 
@@ -99,11 +107,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     @Volatile
     private var sourceVersion = 0
 
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            main.post { projectionEnded() }
-        }
-    }
+    private var projectionCallback: MediaProjection.Callback? = null
 
     // Only the main thread changes the attempt budget. A reader takes
     // the identity and the clean report together, before it asks for audio.
@@ -387,11 +391,17 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (query > appliedInputQuery) applyInputs(query, found)
     }
 
-    override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
+    override fun startCapture(): Flow<FloatArray> = capture().map { it.samples }
+
+    // A recorder swap can take several reads. Never feed a leftover
+    // microphone chunk to captions while switching to or losing playback.
+    override fun startTaggedCapture(): Flow<CapturedChunk> = capture().filter {
+        !needsCaptionSource && it.playback == phoneSound.active
+    }
 
     private val stream = AtomicInteger()
 
-    override fun startTaggedCapture(): Flow<CapturedChunk> = flow {
+    private fun capture(): Flow<CapturedChunk> = flow {
         stopCapture()
         val id = stream.get()
         var restart = interruption?.reopening
@@ -420,6 +430,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 if (id == stream.get()) {
                     main.post {
                         if (parked.get() !== resume) return@post
+                        if (phoneSound.active) {
+                            resume.complete(Restart.Tap)
+                            return@post
+                        }
                         if (!silenced) silencedChanged(true)
                         // An unopened recorder did not use up an attempt.
                         if (reason == Restart.Automatic) interruption?.let {
@@ -541,6 +555,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         devices[uid] ?: throw IllegalArgumentException("no input $uid")
         if (phoneSound.active) leavePhoneSound()
+        captionSource.preferences.edit().remove(PLAYBACK).remove(MIC_NOTICE).commit()
         preferredInputUID = uid
         selectedInputUID = uid
         selection++
@@ -573,16 +588,46 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     /** She agreed in the system's dialog: [granted] is the sharing, and the phone's sound is heard from now on. */
-    fun startPhoneSound(granted: MediaProjection) {
+    fun startPhoneSound(granted: MediaProjection): Boolean {
+        if (!captionSource.preferences.edit().putBoolean(PLAYBACK, true).remove(MIC_NOTICE).commit()) {
+            granted.stop()
+            return false
+        }
         if (phoneSound.active) leavePhoneSound()
         if (silenced) silencedChanged(false)
         phoneSound.begin(selectedInputUID)
         selectedInputUID = PhoneSound.UID
+        inputInUse = null
         projection = granted
-        granted.registerCallback(projectionCallback, main)
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (projection === granted) projectionEnded()
+            }
+        }
+        projectionCallback = callback
+        granted.registerCallback(callback, main)
         refreshInputs()
         sourceVersion++
+        parked.get()?.complete(Restart.Tap)
         onInputsChanged?.invoke()
+        return true
+    }
+
+    // Only an explicit stop or pause authorizes a later microphone start.
+    // Finish the recorder before lifting the block on microphone chunks.
+    internal fun stoppedByHand() {
+        endPhoneSound()
+        if (needsCaptionSource) {
+            captionSource.preferences.edit().remove(PLAYBACK).putBoolean(MIC_NOTICE, true).commit()
+            onInputsChanged?.invoke()
+        }
+    }
+
+    internal fun takeMicrophoneNotice(): Boolean {
+        val saved = captionSource.preferences
+        if (!saved.getBoolean(MIC_NOTICE, false)) return false
+        saved.edit().remove(MIC_NOTICE).apply()
+        return true
     }
 
     /** The captions ended, or the app is closing: the microphone again, nothing said. */
@@ -595,6 +640,8 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     internal fun projectionEnded() {
+        if (!phoneSound.active) return
+        stopCapture()
         val stop = phoneSound.projectionStopped() ?: return
         releaseProjection()
         selectedInputUID = stop.returnTo
@@ -614,7 +661,8 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     private fun releaseProjection() {
         val ended = projection ?: return
         projection = null
-        runCatching { ended.unregisterCallback(projectionCallback) }
+        projectionCallback?.let { runCatching { ended.unregisterCallback(it) } }
+        projectionCallback = null
         runCatching { ended.stop() }
     }
 
@@ -702,11 +750,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     /** What a recording opened now would hear through: the sharing while the phone's sound is on, else the microphone (null). */
     private fun wantedSharing(): MediaProjection? = projection.takeIf { phoneSound.active }
 
-    /**
-     * A failed phone-sound open hands back to the microphone right away, with the usual
-     * "back to the microphone" notice, so captions keep running: a projection that fails to
-     * open is rarely transient. Only the session that failed ([generation]) is ended.
-     */
+    /** A failed playback open ends only that sharing session and waits for a new choice. */
     private fun openFailed(generation: Int): Source? {
         if (phoneSound.active) main.post { if (generation == sourceVersion) projectionEnded() }
         return null
@@ -756,6 +800,8 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     companion object {
+        private const val PLAYBACK = "playback"
+        private const val MIC_NOTICE = "microphone-notice"
         const val RATE = 16_000
         const val CHUNK = 1_600
         internal const val CALL_CHECK_MS = 1_000L

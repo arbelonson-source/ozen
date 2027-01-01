@@ -164,6 +164,18 @@ internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Bo
     ) { BannerClose(tr("סגירה", "Close"), LocalContentColor.current, onDismiss) }
 }
 
+@Composable
+internal fun CaptionSourceBanner(onChoose: () -> Unit) {
+    NoticeBanner(
+        Icons.Rounded.MicOff,
+        NoticeTone.Warning,
+        PhoneSound.chooseAgain,
+        "",
+        Modifier.clickable(onClickLabel = tr("בחירת מיקרופון", "Choose microphone"), role = Role.Button, onClick = onChoose)
+            .politeAfterAlerts(PhoneSound.chooseAgain, mergeDescendants = true),
+    )
+}
+
 /** The system ended the sharing of the phone's sound; the microphone is back, and the close button puts this away. */
 @Composable
 internal fun PhoneSoundStoppedBanner(onDismiss: () -> Unit) {

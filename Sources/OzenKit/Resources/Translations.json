@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "የጽሑፍ ትርጉሞች ለጊዜው ቆመዋል። የስልኩን ድምፅ እንደገና ለማጋራት ወይም ማይክሮፎን ለመምረጥ ይንኩ።",
   "Another app still has the microphone": "ሌላ መተግበሪያ አሁንም ማይክሮፎኑን እየተጠቀመ ነው",
   "End the call or close that app, then tap again.": "ጥሪውን ያቋርጡ ወይም መተግበሪያውን ይዝጉና እንደገና ይንኩ።",
   "Close Ozen completely, then open it again.": "Ozenን ሙሉ በሙሉ ዘግተው እንደገና ይክፈቱት።",
@@ -1326,6 +1327,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "توقّف عرض النص مؤقتًا. اضغطوا لمشاركة صوت الهاتف من جديد أو لاختيار ميكروفون.",
   "Another app still has the microphone": "لا يزال تطبيق آخر يستخدم الميكروفون",
   "End the call or close that app, then tap again.": "يمكن إنهاء المكالمة أو إغلاق ذلك التطبيق ثم النقر مجددًا.",
   "Close Ozen completely, then open it again.": "يمكن إغلاق Ozen تمامًا ثم فتحه مجددًا.",
@@ -2652,6 +2654,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "字幕已暂停。轻点此处重新共享手机声音或选择麦克风。",
   "Another app still has the microphone": "其他应用仍在使用麦克风",
   "End the call or close that app, then tap again.": "请结束通话或关闭该应用，然后再次轻点。",
   "Close Ozen completely, then open it again.": "请完全关闭 Ozen，然后重新打开。",
@@ -3978,6 +3981,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Sous-titres en pause. Touchez ici pour partager à nouveau le son du téléphone ou choisir un micro.",
   "Another app still has the microphone": "Une autre appli utilise encore le micro",
   "End the call or close that app, then tap again.": "Terminez l’appel ou fermez cette appli, puis touchez à nouveau.",
   "Close Ozen completely, then open it again.": "Fermez complètement Ozen, puis rouvrez-le.",
@@ -5304,6 +5308,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Untertitel pausiert. Tippen Sie hier, um den Ton des Telefons erneut zu teilen oder ein Mikrofon auszuwählen.",
   "Another app still has the microphone": "Eine andere App nutzt noch das Mikrofon",
   "End the call or close that app, then tap again.": "Anruf beenden oder die App schließen und erneut tippen.",
   "Close Ozen completely, then open it again.": "Ozen vollständig schließen und erneut öffnen.",
@@ -6630,6 +6635,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "कैप्शन रुके हुए हैं। फ़ोन की आवाज़ फिर से शेयर करने या माइक्रोफ़ोन चुनने के लिए टैप करें।",
   "Another app still has the microphone": "कोई दूसरा ऐप अभी भी माइक्रोफ़ोन का इस्तेमाल कर रहा है",
   "End the call or close that app, then tap again.": "कॉल खत्म करें या वह ऐप बंद करें, फिर दोबारा टैप करें।",
   "Close Ozen completely, then open it again.": "Ozen को पूरी तरह बंद करें, फिर दोबारा खोलें।",
@@ -7956,6 +7962,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Legendas em pausa. Toque para voltar a partilhar o som do telemóvel ou escolher um microfone.",
   "Another app still has the microphone": "Outra aplicação ainda usa o microfone",
   "End the call or close that app, then tap again.": "Termine a chamada ou feche essa aplicação e volte a tocar.",
   "Close Ozen completely, then open it again.": "Feche completamente o Ozen e volte a abri-lo.",
@@ -9282,6 +9289,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Субтитры приостановлены. Нажмите, чтобы снова поделиться звуком телефона или выбрать микрофон.",
   "Another app still has the microphone": "Другое приложение всё ещё использует микрофон",
   "End the call or close that app, then tap again.": "Завершите звонок или закройте приложение и нажмите ещё раз.",
   "Close Ozen completely, then open it again.": "Полностью закройте Ozen и откройте снова.",
@@ -10608,6 +10616,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Subtítulos en pausa. Toca para volver a compartir el sonido del teléfono o elegir un micrófono.",
   "Another app still has the microphone": "Otra aplicación sigue usando el micrófono",
   "End the call or close that app, then tap again.": "Finaliza la llamada o cierra esa aplicación y vuelve a tocar.",
   "Close Ozen completely, then open it again.": "Cierra Ozen por completo y vuelve a abrirlo.",
@@ -11934,6 +11943,7 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Captions paused. Tap to share phone sound again or choose a microphone.": "Субтитри призупинено. Торкніться, щоб знову поділитися звуком телефона або вибрати мікрофон.",
   "Another app still has the microphone": "Інший застосунок досі використовує мікрофон",
   "End the call or close that app, then tap again.": "Завершіть дзвінок або закрийте застосунок і натисніть ще раз.",
   "Close Ozen completely, then open it again.": "Повністю закрийте Ozen і відкрийте знову.",

@@ -17,6 +17,7 @@ interface AudioCapturing {
 
     val inputInUse: AudioInputDescriptor? get() = null
 
+    val needsCaptionSource: Boolean get() = false
     val capturingPlayback: Boolean get() = false
     val inputLevel: Float
 
