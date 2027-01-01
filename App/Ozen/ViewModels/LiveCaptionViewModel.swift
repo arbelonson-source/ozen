@@ -422,7 +422,7 @@ public final class LiveCaptionViewModel {
                 case .homeServer:
                     return HomeServerEngine(
                         address: settings.homeServerAddress,
-                        token: { HomeServerCodeStore.read() },
+                        token: { [settings] in HomeServerCodeStore.read(for: settings) },
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
@@ -2028,7 +2028,7 @@ public final class LiveCaptionViewModel {
         }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            stored.codeSaved = saveHomeServerCode(trimmed)
+            stored.codeSaved = (saveHomeServerCode ?? HomeServerCodeStore.save)(trimmed)
             stored.codeFailed = !stored.codeSaved
         }
         if stored.codeSaved {
@@ -2068,7 +2068,7 @@ public final class LiveCaptionViewModel {
     /// so, the "Connect" she tapped looked like it worked while captions
     /// stayed where they were.
     public var pairingSaveFailed = false
-    @ObservationIgnored var saveHomeServerCode: (String) -> Bool = HomeServerCodeStore.save
+    @ObservationIgnored var saveHomeServerCode: ((String) -> Bool)?
 
     /// A pairing link arrived damaged (a copy-paste cut it short, or the
     /// scan misread it): before, nothing at all happened.
@@ -2102,14 +2102,28 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func accept(_ pairing: HomeServerPairing) async -> Bool {
         pendingPairing = nil
-        guard saveHomeServerCode(pairing.code) else {
+        let before = settings
+        let finish: ((Bool) -> Void)?
+        if let saveHomeServerCode {
+            finish = saveHomeServerCode(pairing.code) ? { _ in } : nil
+        } else {
+            finish = HomeServerCodeStore.stage(pairing, replacing: before)
+        }
+        guard let finish else {
             pairingSaveFailed = true
             return false
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
         adoptFittingBackupSelection()
-        persist()
+        let written = persist()
+        finish(written)
+        guard written else {
+            settings = before
+            refreshPreviewDemand()
+            pairingSaveFailed = true
+            return false
+        }
         backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
             status: backupModelStatus,
             wantedVariant: settings.whisperModelVariant,
@@ -2131,7 +2145,7 @@ public final class LiveCaptionViewModel {
 
     /// Whether a report can go straight to the home computer: it is set up.
     public var canSendReportToHomeServer: Bool {
-        HomeServer.url(from: settings.homeServerAddress) != nil && HomeServerCodeStore.read() != nil
+        HomeServer.url(from: settings.homeServerAddress) != nil && HomeServerCodeStore.read(for: settings) != nil
     }
 
     /// Sends the diagnostics report to the home computer, which keeps it
@@ -2139,7 +2153,7 @@ public final class LiveCaptionViewModel {
     public func sendReportToHomeServer(_ text: String) async -> Bool {
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
-            token: { HomeServerCodeStore.read() },
+            token: { [settings] in HomeServerCodeStore.read(for: settings) },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin
@@ -2153,7 +2167,7 @@ public final class LiveCaptionViewModel {
         let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
-            token: { HomeServerCodeStore.read() },
+            token: { [settings] in HomeServerCodeStore.read(for: settings) },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin,
