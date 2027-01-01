@@ -44,9 +44,19 @@ struct OzenButtonStyle: ButtonStyle {
     var labelColor: Color?
     var wide = false
     var height: CGFloat = 44
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.ozenDisplay) private var preference
+
+    func normalBackground(in scheme: ColorScheme) -> Color {
+        switch kind {
+        case .primaryAction: scheme == .light ? Color(uiColor: .secondarySystemBackground) : OzenPalette.grey
+        case .grey: OzenPalette.grey
+        case .main: OzenPalette.ink
+        case .bar, .row, .word, .toolbar, .uncertainty: .clear
+        }
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         let strong = preference.usesHighContrastButtons(system: contrast == .increased)
@@ -73,7 +83,7 @@ struct OzenButtonStyle: ButtonStyle {
             .padding(.horizontal, row ? 0 : strong ? 12 : (word ? 2 : 10))
             .padding(.vertical, strong && !row ? 8 : 0)
             .frame(minWidth: 44, maxWidth: wide || row ? .infinity : nil, minHeight: height, alignment: row ? .leading : .center)
-            .background(filled ? ink : (word || strong ? Color.clear : OzenPalette.grey), in: shape)
+            .background(filled ? ink : (strong ? .clear : normalBackground(in: scheme)), in: shape)
             .overlay {
                 if strong && !row && !filled && kind != .toolbar {
                     shape.strokeBorder(ink, lineWidth: 2).allowsHitTesting(false)

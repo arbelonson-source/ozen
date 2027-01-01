@@ -120,3 +120,42 @@ extension OzenScreenshotUITests {
         }
     }
 }
+
+extension OzenScreenshotUITests {
+    func testLandscapePauseSharesTheBarRow() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        for strong in [false, true] {
+            let app = XCUIApplication()
+            device.orientation = .landscapeLeft
+            app.launchArguments = ["-uiTestScreenshots", "hebrewDefault", "-uiTestCaptionGallery", "-uiTestDelayBarRehide"]
+            if strong { app.launchArguments.append("-uiTestPlainStrong") }
+            app.launch()
+            defer { app.terminate() }
+            let pause = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "השהיה")).firstMatch
+            XCTAssertTrue(pause.waitForExistence(timeout: 12))
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            XCTAssertGreaterThanOrEqual(pause.frame.height, 60)
+            for id in ["settingsButton", "typeToSpeakButton", "historyButton", "clearButton"] {
+                let button = app.buttons[id].firstMatch
+                XCTAssertTrue(button.isHittable)
+                XCTAssertEqual(button.frame.height, pause.frame.height, accuracy: 0.5)
+                XCTAssertEqual(button.frame.midY, pause.frame.midY, accuracy: 0.5)
+            }
+        }
+    }
+
+    func testAlarmKeepsNotificationWarningInset() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "galleryLight", "-uiTestUILanguage", "english", "-uiTestAwaySound", "smoke_detector", "-uiTestPlainStrong"]
+        app.launch()
+        defer { app.terminate() }
+        let warning = app.buttons["awayAlertsBlockedBanner"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 12))
+        let alarm = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Smoke detector")).firstMatch
+        XCTAssertTrue(alarm.waitForExistence(timeout: 5))
+        XCTAssertEqual(alarm.frame.width, app.frame.width, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(warning.frame.minX - app.frame.minX, 16)
+        XCTAssertGreaterThanOrEqual(app.frame.maxX - warning.frame.maxX, 16)
+    }
+}

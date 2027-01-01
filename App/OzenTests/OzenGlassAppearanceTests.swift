@@ -21,6 +21,16 @@ struct OzenGlassAppearanceTests {
         }
     }
 
+    @Test func plainBarUsesBareWordsAndLightPause() {
+        let words = OzenButtonStyle(kind: .bar)
+        let pause = OzenButtonStyle(kind: .primaryAction)
+        for scheme in [ColorScheme.light, .dark] {
+            #expect(words.normalBackground(in: scheme) == Color.clear)
+        }
+        #expect(pause.normalBackground(in: .light) == Color(uiColor: .secondarySystemBackground))
+        #expect(pause.normalBackground(in: .dark) == OzenPalette.grey)
+    }
+
     @Test func barWordsOnSmallPhone() {
         for language in UILanguage.allCases {
             Localization.$override.withValue(language) {

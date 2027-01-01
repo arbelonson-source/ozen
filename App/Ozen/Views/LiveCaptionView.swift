@@ -458,6 +458,7 @@ struct LiveCaptionView: View {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
+                .padding(.horizontal, alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             // The one warning that a smoke alarm may go unheard: first after
@@ -483,6 +484,7 @@ struct LiveCaptionView: View {
                         viewModel.closeAwaySound(id: away.alert.id)
                     }
                 }
+                .padding(.horizontal, away.alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsAwayAlertsWarning, let reach = viewModel.notificationReach {
@@ -556,7 +558,7 @@ struct LiveCaptionView: View {
             }
             awayJumpButton
         }
-        .padding(.horizontal, dangerSoundShown ? 0 : 16)
+        .padding(.horizontal, 16)
         .padding(.top, hasTopBanner ? 8 : 0)
         .padding(.bottom, hasTopBanner ? 4 : 0)
         .animation(reduceMotion ? nil : .default, value: battery.notice)
@@ -1931,25 +1933,30 @@ struct LiveCaptionView: View {
 
     // MARK: - Control bar
 
-    /// One glass group: the bar and its buttons are drawn together, so the
-    /// buttons' glass takes its look from the bar under it.
     private var controlBar: some View {
         let sideways = wideLandscape || verticalSizeClass == .compact
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
-        return layout {
-            if !sideways { Divider() }
-            statusControl
-                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : primaryStatusMaximumSize))
-                .frame(width: sideways ? 156 : nil)
-                .accessibilitySortPriority(1)
-            CaptionBarLayout(sideways: sideways) {
-                settingsButton
-                typeToSpeakButton
-                historyButton
-                clearButton
+        return VStack(spacing: sideways ? 3 : 5) {
+            if sideways {
+                statusNotes(presentation, sideways: true)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
+            } else {
+                Divider()
             }
-            .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
-            .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
+            layout {
+                statusControl(sideways: sideways)
+                    .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : primaryStatusMaximumSize))
+                    .frame(width: sideways ? 156 : nil)
+                    .accessibilitySortPriority(1)
+                CaptionBarLayout(sideways: sideways) {
+                    settingsButton
+                    typeToSpeakButton
+                    historyButton
+                    clearButton
+                }
+                .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
+                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlBar")
@@ -2007,12 +2014,12 @@ struct LiveCaptionView: View {
         return input.portName
     }
 
-    private var statusControl: some View {
-        let current = presentation
+    private func statusNotes(_ current: PhasePresentation, sideways: Bool) -> some View {
         let showTitle = current.actionLabel != nil || current.action == .retry
         let reason = failureReason(current)
         let detail = reason.isEmpty ? current.detail : reason
-        return VStack(spacing: 3) {
+        let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))
+        return layout {
             if showTitle || externalInput != nil {
                 HStack(spacing: 4) {
                     if showTitle {
@@ -2030,6 +2037,17 @@ struct LiveCaptionView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
+        }
+        .font(.subheadline)
+        .foregroundStyle(current.warningInk)
+        .multilineTextAlignment(.center)
+    }
+
+    private func statusControl(sideways: Bool) -> some View {
+        let current = presentation
+        let reason = failureReason(current)
+        return VStack(spacing: 3) {
+            if !sideways { statusNotes(current, sideways: false) }
             if current.action == .none {
                 HStack {
                     if current.isBusy && current.progress == nil && !reduceMotion { ProgressView() }
@@ -2041,7 +2059,7 @@ struct LiveCaptionView: View {
                 .accessibilityHint(current.stateDetail ?? "")
             } else {
                 Button { perform(current.action) } label: {
-                    Text(current.actionWord).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    Text(current.actionWord).font(sideways ? .body : .title3).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 }
                     .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
                     .accessibilityLabel(current.spokenAction)
