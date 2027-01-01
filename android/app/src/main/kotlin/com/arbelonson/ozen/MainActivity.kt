@@ -318,8 +318,11 @@ class MainActivity : ComponentActivity() {
         if (notes.contains("important") && AlertNotifier.importantChannelImportance(this) != android.app.NotificationManager.IMPORTANCE_NONE) {
             clearChannelNote(this, "important")
         }
-        if (notes.contains("emergency") && AlertNotifier.emergencyWarning(this, true, false) == EmergencyChannelNotice.Warning.None) {
-            clearChannelNote(this, "emergency")
+        if (notes.contains("emergency")) {
+            val warning = AlertNotifier.emergencyWarning(this, true, false)
+            val saved = notes.all["emergency"] as? String
+            if (!EmergencyChannelNotice.keepClosed(saved, warning)) clearChannelNote(this, "emergency")
+            else if (saved != warning.name) notes.edit().putString("emergency", warning.name).apply()
         }
     }
 
@@ -1166,7 +1169,9 @@ private fun CaptionScreen(
         notificationsAllowed = AlertNotifier.allowed(context)
         val closed = context.getSharedPreferences("closedNotificationNotes", 0).getBoolean("away", false)
         if (!awayAlertsOn || (closed && !AwayAlertsNotice.keepDismissed(closed, awayAlertsOn, notificationsAllowed))) clearChannelNote(context, "away")
-        emergencyWarning = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
+        val next = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
+        if (emergencyWarning != EmergencyChannelNotice.Warning.None && next.severity > emergencyWarning.severity) ScreenReader.forgetSaid("channel-emergency")
+        emergencyWarning = next
         if (emergencyWarning == EmergencyChannelNotice.Warning.None && notificationsAllowed) clearChannelNote(context, "emergency")
         onPauseOrDispose { }
     }

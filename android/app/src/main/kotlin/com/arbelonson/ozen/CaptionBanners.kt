@@ -244,7 +244,7 @@ internal fun StartRefusedBanner() {
 @Composable
 internal fun EmergencyChannelBanner(warning: EmergencyChannelNotice.Warning, onOpenSettings: () -> Unit) {
     ChannelNote("emergency", EmergencyChannelNotice.title(warning), onOpenSettings,
-        tr("פתחו את הגדרות החירום", "Open the Emergency settings"))
+        tr("פתחו את הגדרות החירום", "Open the Emergency settings"), warning = warning)
 }
 
 @Composable
@@ -265,13 +265,17 @@ internal fun ChannelNote(
     open: () -> Unit,
     hint: String = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"),
     examples: String? = null,
+    warning: EmergencyChannelNotice.Warning? = null,
 ) {
     val context = LocalContext.current
     val notes = remember(context) { context.getSharedPreferences("closedNotificationNotes", 0) }
-    var closed by remember(key) { mutableStateOf(notes.getBoolean(key, false)) }
+    var closed by remember(key, warning) {
+        mutableStateOf(if (warning == null) notes.getBoolean(key, false)
+        else EmergencyChannelNotice.keepClosed(notes.all[key] as? String, warning))
+    }
     if (closed) return
     val readerOn = ScreenReader.isOn(context)
-    val announce = remember(key, readerOn) { ScreenReader.claimLiveRegion("channel-$key", readerOn) }
+    val announce = remember(key, readerOn, warning) { ScreenReader.claimLiveRegion("channel-$key", readerOn) }
     androidx.compose.material3.Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -290,7 +294,8 @@ internal fun ChannelNote(
             }
             BannerClose(tr("סגירה", "Close"), LocalContentColor.current) {
                 closed = true
-                notes.edit().putBoolean(key, true).apply()
+                if (warning == null) notes.edit().putBoolean(key, true).apply()
+                else notes.edit().putString(key, warning.name).apply()
             }
         }
     }
