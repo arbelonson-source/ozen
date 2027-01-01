@@ -346,6 +346,7 @@ public final class LiveCaptionViewModel {
     /// screen, so a star added to one of those lines goes to the right
     /// saved conversation.
     private var closedHistorySessions: [ClosedHistorySession] = []
+    @ObservationIgnored private var deletingConversations: Set<UUID> = []
 
     private struct ClosedHistorySession {
         let id: UUID
@@ -1748,7 +1749,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func saveClosed(_ session: ClosedHistorySession) {
-        guard settings.saveHistory else { return }
+        guard settings.saveHistory, !deletingConversations.contains(session.id) else { return }
         let segments = pipeline.segments
         let lines = session.lines.clamped(to: segments.indices)
         let record = TranscriptSessionRecord.make(
@@ -3669,18 +3670,33 @@ public final class LiveCaptionViewModel {
     /// captioned, the lines already on screen stay there but are no longer
     /// saved: the next words start a new conversation, so the autosave
     /// can't quietly bring the deleted one back.
-    public func deleteConversation(id: UUID) throws {
-        // Disk first: if the delete fails, the conversation on screen keeps
-        // saving to the record that is still there. Nothing can queue an
-        // autosave in between, since this runs on the main actor.
-        try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
+    public func deleteConversation(id: UUID) async throws {
+        guard deletingConversations.insert(id).inserted else { return }
+        defer { deletingConversations.remove(id) }
+        // Give new words their own record before yielding. Earlier saves
+        // are already on the writer's queue ahead of the deletion.
+        let live = id == historySessionID
+        let previous = (historySegmentOffset, historySessionStartedAt)
+        let unsaved = live ? historyRecord(ended: false) : nil
+        if live { forgetCurrentConversation() }
+        let next = historySessionID
+        do {
+            try await Task.detached(priority: .userInitiated) { [historyWriter, journal, problemAudio] in
+                try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
+            }.value
+        } catch {
+            if live, historySessionID == next, historySegmentOffset == pipeline.segments.count {
+                historySessionID = id
+                (historySegmentOffset, historySessionStartedAt) = previous
+            } else if historySessionID == next, settings.saveHistory, let unsaved {
+                saveInBackground(making: unsaved)
+            }
+            throw error
+        }
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
-        if id == historySessionID {
-            forgetCurrentConversation()
-        }
         // Deleting the conversation that couldn't be written ends its
         // warning in the writer; the banner follows now, not at a save that
         // may never come.
