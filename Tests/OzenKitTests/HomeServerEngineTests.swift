@@ -2686,3 +2686,93 @@ struct HomeServerCoverTests {
         #expect(try JSONDecoder().decode(AppSettings.self, from: oldData).homeServerAddress == "")
     }
 }
+
+private actor PauseConnector: HomeServerConnecting {
+    let live: ScriptedSocket
+    var checked = false
+
+    init(_ live: ScriptedSocket) { self.live = live }
+
+    func open(_ url: URL) async throws -> any HomeServerSocket {
+        defer { checked = true }
+        return checked ? live : ScriptedSocket(helloReply: ready)
+    }
+}
+
+@MainActor
+struct PauseAnswerTests {
+    @Test func pauseKeepsBothReplies() async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/pause-answer.json")
+        let words = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: words.enumerated().map { text($0.offset, $0.element, final: true) })
+        let home = HomeServerEngine(address: "10.0.0.5", token: { "1234" }, connector: PauseConnector(socket))
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in home }, embedder: FakeEmbedder())
+        var settings = AppSettings.default
+        settings.engine = .homeServer
+        await pipeline.start(settings: settings)
+        for _ in 0..<2 { audio.push([Float](repeating: 0.2, count: 16_000)) }
+        await socket.until { $0.sentBytes == 64_000 }
+        try #require(await socket.sentBytes == 64_000)
+        pipeline.pause()
+        #expect(!audio.isCapturing)
+        #expect(pipeline.phase == .paused)
+        audio.push([Float](repeating: 0.3, count: 16_000))
+        await socket.until { $0.isClosed }
+        _ = await eventually(within: .seconds(3)) { pipeline.segments.count == 2 }
+        #expect(pipeline.segments.filter(\.isSettled).map(\.text) == words)
+        #expect(await socket.sentBytes == 64_000)
+        #expect(pipeline.phase == .paused)
+    }
+
+    @Test(arguments: [true, false])
+    func clearAndResumeRejectAnOldReply(clear: Bool) async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        audio.push([Float](repeating: 0.2, count: 16_000))
+        try #require(await eventually { !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Old answer", isFinal: true, timestamp: 1_000))
+        if clear { pipeline.clearTranscript() } else { await pipeline.resume() }
+        await Task.yield()
+        #expect(pipeline.segments.isEmpty)
+    }
+
+    @Test(arguments: [TranscriptionEngineKind.cloud, .whisperKit, .appleSpeech])
+    func lastPassUpdatesTheQuestionInPlace(kind: TranscriptionEngineKind) async throws {
+        let engine = FakeEngine(kind: kind)
+        let (pipeline, audio, _) = makePipeline(engines: [kind: engine])
+        defer { pipeline.stop() }
+        var settings = AppSettings.default
+        settings.engine = kind
+        await pipeline.start(settings: settings)
+        let question = UUID()
+        audio.push([Float](repeating: 0.2, count: 16_000))
+        engine.emit(TranscriptToken(utteranceID: question, text: "Is it", isFinal: false, timestamp: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 && !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        engine.emit(TranscriptToken(utteranceID: question, text: "Is it Monday?", isFinal: true, timestamp: 1_000))
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "No, Tuesday.", isFinal: true, timestamp: 1_001))
+        engine.endStream()
+        #expect(await eventually(within: .seconds(3)) { pipeline.segments.count == 2 })
+        #expect(pipeline.segments.map(\.text) == ["Is it Monday?", "No, Tuesday."])
+    }
+
+    @Test func slowReplyLeavesOneGap() async throws {
+        let engine = FakeEngine()
+        let (pipeline, audio, _) = makePipeline(engines: [.whisperKit: engine])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        audio.push((0..<16_000).map { $0 % 2 == 0 ? 0.2 : -0.2 })
+        try #require(await eventually { !engine.samplesSeen.isEmpty })
+        pipeline.pause(releasingAudio: true)
+        #expect(await eventually(within: .seconds(6)) { !pipeline.segments.isEmpty })
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Too late", isFinal: true, timestamp: 1_000))
+        await Task.yield()
+        #expect(pipeline.segments.map(\.text) == [CaptionStabilizer.cutOffMark])
+        #expect(pipeline.phase == .paused)
+    }
+}

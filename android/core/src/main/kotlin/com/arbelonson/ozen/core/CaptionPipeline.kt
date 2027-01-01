@@ -614,6 +614,9 @@ class CaptionPipeline(
     private val incomingText = HashMap<UUID, String>()
     private var fanOut: FlowAudioFanOut? = null
     private var streamTask: Job? = null
+    private var pausedRun: UUID? = null
+    private var pauseDeadline: Job? = null
+    var onPauseFinished: (() -> Unit)? = null
     private var embeddingTask: Job? = null
     private var soundTask: Job? = null
 
@@ -1137,6 +1140,7 @@ class CaptionPipeline(
     suspend fun start(settings: AppSettings) = startSession(settings, changingModel = false)
 
     private suspend fun startSession(settings: AppSettings, changingModel: Boolean) {
+        cancelPausedReply()
         val restartedByCover = coverRestartPending
         coverRestartPending = false
         if (!restartedByCover && (phase.isListening || phase.isTransitioning)) return
@@ -1527,7 +1531,7 @@ class CaptionPipeline(
             var knownFailure: EngineUnavailability? = null
             var stopReason: String? = null
             try {
-                tokens.takeWhile { runID == run }.collect { token ->
+                tokens.takeWhile { runID == run || pausedRun == run }.collect { token ->
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
@@ -1544,6 +1548,10 @@ class CaptionPipeline(
                 stopReason = error.detail
             } catch (error: Exception) {
                 stopReason = describe(error)
+            }
+            if (pausedRun == run) {
+                finishPause(missing = stopReason != null)
+                return@launch
             }
             // Reaching here while still "listening" means the engine gave up
             // on its own (recognizer error, model crash) while audio is
@@ -1666,6 +1674,7 @@ class CaptionPipeline(
 
     /** Gives the loaded speech model back while captions are not running, so a recording can be transcribed with its own copy. */
     fun releaseModels() {
+        cancelPausedReply()
         if (!phase.isListening && !phase.isTransitioning) {
             dropEngines()
             releaseVoiceModel()
@@ -1736,6 +1745,7 @@ class CaptionPipeline(
      * again then would miss the first words of the answer.
      */
     fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
+        cancelPausedReply()
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
         val notRunning = when {
@@ -1790,9 +1800,33 @@ class CaptionPipeline(
         if (!phase.isListening) return
         pauseCount += 1
         listeningSince = null
-        saveFitMeasurements()
-        tearDownSession()
+        if ((fanOut?.engineSamples ?: 0L) > 0 && streamTask != null) {
+            // Only the token reader may outlive capture.
+            val run = runID
+            pausedRun = run
+            stopCapture()
+            if (visibility.pending) settleOpenLines()
+            pauseDeadline = scope.launch {
+                delay(4000)
+                if (pausedRun == run) finishPause(missing = true)
+            }
+        } else {
+            tearDownSession()
+        }
         phase = PipelinePhase.Paused
+        saveFitMeasurements()
+    }
+
+    fun cancelPausedReply() {
+        if (pausedRun != null) finishRecognition()
+    }
+
+    private fun finishPause(missing: Boolean) {
+        if (missing && !stabilizer.hasOpenLine) {
+            handleToken(TranscriptToken(UUID.randomUUID(), CaptionStabilizer.CUT_OFF_MARK, true, now()))
+        }
+        finishRecognition()
+        onPauseFinished?.invoke()
     }
 
     /** The engines stay loaded through a stop or a pause, so the timing of the counted passes is handed over now. */
@@ -1809,6 +1843,7 @@ class CaptionPipeline(
      * whatever was in effect before the pause.
      */
     suspend fun resume(settings: AppSettings? = null) {
+        cancelPausedReply()
         if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
         // A pause is not a new start: the phone's model that was covering
@@ -1879,6 +1914,7 @@ class CaptionPipeline(
      * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
+        cancelPausedReply()
         if (phase != PipelinePhase.Paused) return
         cellularApproval = null
         restartCount += 1
@@ -2067,6 +2103,7 @@ class CaptionPipeline(
     }
 
     fun clearTranscript() {
+        cancelPausedReply()
         shownLines = ChunkedList.empty()
         discardReplay()
         if (earlyCaptureRun == runID) {
@@ -2964,6 +3001,7 @@ class CaptionPipeline(
      * record of which finished line belongs to whom is let go.
      */
     fun startNewConversation() {
+        cancelPausedReply()
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = null
@@ -6166,19 +6204,16 @@ class CaptionPipeline(
     }
 
     private fun tearDownSession() {
+        stopCapture()
+        finishRecognition()
+    }
+
+    private fun stopCapture() {
         waitingForModelPause = null
-        homeSilentUntil.clear()
         runID = UUID.randomUUID()
         meanwhileRestartTask?.cancel()
         meanwhileRestartTask = null
         statsData.soundDetectionRunning = false
-        currentEngine = null
-        recentSpeechCluster = null
-        lineSplits.clear()
-        lineSplitOwners.clear()
-        splitSuccessors.clear()
-        streamTask?.cancel()
-        streamTask = null
         embeddingTask?.cancel()
         embeddingTask = null
         soundTask?.cancel()
@@ -6193,11 +6228,29 @@ class CaptionPipeline(
         staleCommitTask?.cancel()
         staleCommitTask = null
         fanOut?.cancel()
-        fanOut = null
         audio.stopCapture()
+    }
+
+    private fun settleOpenLines() {
         if (visibility.pending) visibility.finishing()
         finishOpenLines()
         if (visibility.pending) releaseCaptions(ending = true)
+    }
+
+    private fun finishRecognition() {
+        pausedRun = null
+        pauseDeadline?.cancel()
+        pauseDeadline = null
+        settleOpenLines()
+        fanOut = null
+        homeSilentUntil.clear()
+        currentEngine = null
+        recentSpeechCluster = null
+        lineSplits.clear()
+        lineSplitOwners.clear()
+        splitSuccessors.clear()
+        streamTask?.cancel()
+        streamTask = null
         resetVisibility()
         hiddenUntil = emptyMap()
         bufferedThrough = null

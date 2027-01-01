@@ -330,7 +330,10 @@ public final class LiveCaptionViewModel {
     /// end was never announced; true when it worked.
     private let reclaimAudioSession: (@MainActor () async -> Bool)?
     private var historySessionID = UUID() {
-        didSet { pipeline.forgetRecentSound() }
+        didSet {
+            pipeline.cancelPausedReply()
+            pipeline.forgetRecentSound()
+        }
     }
     private var historySessionStartedAt: TimeInterval?
     /// When the last stop ended the saved conversation, for the saves that
@@ -634,6 +637,9 @@ public final class LiveCaptionViewModel {
                 self?.withdrawNotification?(LockScreenCaptions.endedNotice.identifier)
             }
         }
+        pipeline.onPauseFinished = { [weak self] in
+            self?.persistHistory(ended: true, inBackground: true)
+        }
         pipeline.onCaptionsChanged = { [weak self] in
             self?.refreshLockScreen()
         }
@@ -768,6 +774,7 @@ public final class LiveCaptionViewModel {
             note(isActive ? "app back on screen" : "app left the screen (phase \(pipeline.phase.isListening ? "listening" : "not listening"))")
             if !isActive { journal?.flush() }
         }
+        if !isActive { pipeline.cancelPausedReply() }
         isAppActive = isActive
         openingChoice?.saveAgain()
         pipeline.watched = isActive
@@ -1054,6 +1061,7 @@ public final class LiveCaptionViewModel {
 
     /// The app is being ended on purpose, not cut off.
     public func appWillTerminate() {
+        pipeline.cancelPausedReply()
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         autosaveTask?.cancel()
@@ -1681,9 +1689,9 @@ public final class LiveCaptionViewModel {
             if !forRecording { forgetHandPause() }
             await pipeline.resume(settings: settings)
         } else if pipeline.phase.isListening {
-            await saveFitMeasurementIfReady()
             pipeline.pause(releasingAudio: true)
             if !forRecording { pauseByHand() }
+            await saveFitMeasurementIfReady()
         } else if pipeline.phase == .idle {
             if !forRecording { forgetHandPause() }
             await pipeline.start(settings: settings)

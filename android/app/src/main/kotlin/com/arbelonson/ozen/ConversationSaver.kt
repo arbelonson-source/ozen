@@ -134,6 +134,10 @@ class ConversationSaver(
         return if (privateLineIDs.isEmpty()) shown else shown.filterNot { it.id in privateLineIDs }
     }
 
+    fun saveAfterPause() {
+        writeInTurn(ended = true, endedAt = null)?.let { whenWritten(it.second) }
+    }
+
     fun listeningChanged() {
         val listening = isListening()
         if (listening == sawListening) return
@@ -159,7 +163,7 @@ class ConversationSaver(
         } else {
             autosave?.cancel()
             autosave = null
-            writeInTurn(ended = true, endedAt = null)?.let { whenWritten(it.second) }
+            saveAfterPause()
         }
     }
 
