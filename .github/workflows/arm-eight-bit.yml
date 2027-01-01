@@ -1,0 +1,57 @@
+name: ARM caption timings
+on:
+  push:
+    branches: [exp/arm-eight-bit]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        kernels: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          export JAVA_HOME="${JAVA_HOME_21_ARM64:-$JAVA_HOME}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash scripts/arm-eight/build.sh "${{ matrix.kernels }}" &
+          native=$!
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          OZEN_WER_CLIPS="$PWD/clips" bash scripts/device-tests/provision-wer-clips.sh
+          bash scripts/arm-eight/jvm.sh
+          mkdir classes deps
+          for item in $(tr : ' ' <classpath); do
+            if test -d "$item"; then cp -r "$item"/. classes/; elif test -f "$item"; then cp "$item" deps/; fi
+          done
+          wait "$native"
+          tar czf arm.tar.gz lib classes deps clips/*.wav clips/refs.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arm-${{ matrix.kernels }}
+          path: arm.tar.gz
+          retention-days: 1
+  measure:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        kernels: ['OFF', 'ON']
+        trial: ['small all', 'small wer', 'turbo 4', 'turbo 2', 'turbo 6', 'turbo wer-a3-q5_0', 'turbo wer-turbo-q5_0', 'turbo wer-turbo-q8_0']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: arm-${{ matrix.kernels }}
+      - run: |
+          tar xzf arm.tar.gz
+          bash scripts/arm-eight/run.sh ${{ matrix.trial }}
