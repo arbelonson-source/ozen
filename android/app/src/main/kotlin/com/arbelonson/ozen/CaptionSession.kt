@@ -810,10 +810,7 @@ class CaptionSession(
             conversations.deleteAll()
             forgetSharedCopy()
             try {
-                problemAudio.deleteAll()
-            } catch (error: IOException) {
-                historyWriter.retryLater(problemAudio, journal)
-                throw error
+                problemAudio.finishDeleteAll()
             } finally {
                 lastRead = null
                 onMainThread {

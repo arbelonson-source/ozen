@@ -5,79 +5,132 @@ import Testing
 @Suite("Marked audio deletion shared cases")
 struct MarkedAudioDeletionSharedCasesTests {
     private static let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/logic/marked-audio-deletion.json")
+    nonisolated(unsafe) private static let table = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    nonisolated(unsafe) private static let cases = table["cases"] as! [[String: Any]]
     private let temporary = TemporaryFolder("ozen-marked-audio")
     private let day: TimeInterval = 86_400
     private let now: TimeInterval = 2_000_000_000
 
-    @Test("a deleted conversation takes the sound its marked problems kept, as in the shared table")
-    func sharedTable() throws {
-        let table = try JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as! [String: Any]
-        let cases = table["cases"] as! [[String: Any]]
-        #expect(cases.count > 8)
-        #expect(table["retentionDays"] as? Int == HistoryRetention.month.days)
-        for item in cases { try check(item) }
+    private func record(_ id: UUID, from: TimeInterval, to: TimeInterval, starred: Bool) -> TranscriptSessionRecord {
+        TranscriptSessionRecord(
+            id: id, startedAt: from, endedAt: to, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "Words", speakerName: nil, speakerClusterID: nil, startTimestamp: from, isCommitted: true, isStarred: starred)]
+        )
     }
 
-    private func check(_ item: [String: Any]) throws {
-        let note = item["note"] as! String
+    /// Gives or takes the rights on a folder and, when giving, on those inside it.
+    private func setRights(_ rights: Int, on folder: URL) throws {
+        let files = FileManager.default
+        try files.setAttributes([.posixPermissions: rights], ofItemAtPath: folder.path)
+        guard rights == 0o700 else { return }
+        for name in try files.contentsOfDirectory(atPath: folder.path) {
+            let inside = folder.appendingPathComponent(name)
+            let type = try files.attributesOfItem(atPath: inside.path)[.type] as? FileAttributeType
+            if type == .typeDirectory { try setRights(rights, on: inside) }
+        }
+    }
+
+    @Test("a deleted conversation takes the sound its marked problems kept, as in the shared table", arguments: cases.indices)
+    func sharedTable(index: Int) throws {
+        let item = Self.cases[index]
+        let note = Comment(rawValue: item["note"] as! String)
+        #expect(Self.cases.count > 15 && Self.table["retentionDays"] as? Int == HistoryRetention.month.days)
         let files = FileManager.default
         let folder = temporary.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let history = folder.appendingPathComponent("history", isDirectory: true)
-        let store = TranscriptHistoryStore(directoryURL: history)
-        let writer = TranscriptHistoryWriter(store: store)
+        let sound = folder.appendingPathComponent("clips", isDirectory: true)
         let journal = SessionJournal(fileURL: folder.appendingPathComponent("journal.log"))
-        let clips = ProblemAudioStore(directory: folder.appendingPathComponent("clips", isDirectory: true), keep: 10)
-        var ids: [String: UUID] = [:]
+        func open() -> (TranscriptHistoryStore, TranscriptHistoryWriter, ProblemAudioStore) {
+            let store = TranscriptHistoryStore(directoryURL: history)
+            return (store, TranscriptHistoryWriter(store: store), ProblemAudioStore(directory: sound, keep: 10))
+        }
+        var (store, writer, clips) = open()
+        defer { try? setRights(0o700, on: sound) }
+
+        var ids = ["N": UUID()]
         for conversation in item["conversations"] as! [[String: Any]] {
-            let started = now - (conversation["startedDaysAgo"] as! NSNumber).doubleValue * day
+            let id = UUID()
+            ids[conversation["name"] as! String] = id
             let ended = now - (conversation["endedDaysAgo"] as! NSNumber).doubleValue * day
-            let record = TranscriptSessionRecord(
-                id: UUID(), startedAt: started, endedAt: ended, engine: .whisperKit, modelVariant: nil, inputName: nil,
-                segments: [SavedSegment(id: UUID(), text: "Words", speakerName: nil, speakerClusterID: nil, startTimestamp: started, isCommitted: true, isStarred: conversation["starred"] as! Bool)]
-            )
-            try store.save(record)
-            ids[conversation["name"] as! String] = record.id
+            try store.save(record(id, from: now - (conversation["startedDaysAgo"] as! NSNumber).doubleValue * day, to: ended, starred: conversation["starred"] as! Bool))
         }
-        func save(_ clip: [String: Any], sound: Float) -> URL? {
+        func save(_ clip: [String: Any], _ level: Float) -> URL? {
             let at = Date(timeIntervalSince1970: now - (clip["daysAgo"] as! NSNumber).doubleValue * day)
-            return clips.save([sound, -sound], sampleRate: 16_000, at: at, conversation: (clip["of"] as? String).map { ids[$0]! })
+            return clips.save([level, -level], sampleRate: 16_000, at: at, conversation: (clip["of"] as? String).map { ids[$0]! })
         }
-        let saved = try (item["clips"] as! [[String: Any]]).enumerated().map { try #require(save($1, sound: Float($0 + 1) / 16)) }
-        let sounds = try saved.map { try Data(contentsOf: $0) }
-        let blocked = (item["blocked"] as? [Int] ?? []).map { saved[$0] }
-        for clip in blocked {
-            try files.removeItem(at: clip)
-            try files.createDirectory(at: clip.appendingPathComponent("inside"), withIntermediateDirectories: true)
+        let marked = item["clips"] as! [[String: Any]]
+        let saved = try marked.enumerated().map { try #require(save($1, Float($0 + 1) / 32), note) }
+        func beside(_ name: Any?) -> URL? {
+            marked.firstIndex { $0["of"] as? String == name as? String }.map { saved[$0].deletingLastPathComponent() }
         }
+        let copy = (item["cutShort"] as? String).flatMap { beside($0)?.appendingPathComponent(".dat.nosync1f2e.a1B2c3") }
+        if let copy { try Data([1]).write(to: copy) }
+        if let waiting = item["waiting"] as? String {
+            try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: history.path)
+            writer.saveNow(record(ids[waiting]!, from: now - 31 * day, to: now - day, starred: true))
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: history.path)
+            try #require(writer.lastFailure != nil, note)
+        }
+        let blocked = item["blocked"] as? String
+        if let blocked { try setRights(0o500, on: #require(beside(blocked))) }
+        let unreadable = item["unreadable"] as? Bool == true
+        var all = zip(saved, try saved.map { try Data(contentsOf: $0) }).map { ($0, $1) }
+        if unreadable { try setRights(0, on: sound) }
 
-        switch item["action"] as! String {
-        case "delete": try writer.deleteNow(id: ids[item["delete"] as! String]!, journal: journal, clips: clips)
-        case "expire": #expect(writer.deleteExpiredNow(retention: .month, now: now, protecting: [], journal: journal, clips: clips) == (note.contains("star") ? 0 : 1), "\(note)")
-        default:
-            try writer.deleteAllNow()
-            if !clips.deleteAll() { writer.retryLater(clips, journal: journal) }
+        let action = item["action"] as! String
+        func act() throws {
+            switch action {
+            case "delete": try writer.deleteNow(id: ids[item["delete"] as! String]!, journal: journal, clips: clips)
+            case "expire": writer.deleteExpiredNow(retention: .month, now: now, protecting: [], journal: journal, clips: clips)
+            default:
+                try writer.deleteAllNow(clips: clips)
+                if item["ended"] == nil { _ = clips.deleteAll() }
+            }
         }
-        for clip in item["held"] as! [[String: Any]] { #expect(save(clip, sound: 0.9) == nil, "\(note): written after its conversation went") }
+        if unreadable, action == "delete" {
+            #expect(throws: (any Error).self, note) { try act() }
+        } else {
+            try act()
+        }
+        if item["ended"] != nil {
+            (store, writer, clips) = open()
+            writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
+        }
+        for clip in item["held"] as? [[String: Any]] ?? [] {
+            #expect(save(clip, 0.9) == nil, "\(note): written after its conversation went")
+            #expect(!files.fileExists(atPath: sound.appendingPathComponent(ids[clip["of"] as! String]!.uuidString).path), note)
+        }
+        var left = item["left"] as! [Int]
+        for clip in item["during"] as? [[String: Any]] ?? [] {
+            let url = try #require(save(clip, 0.8), note)
+            left.append(all.count)
+            all.append((url, try Data(contentsOf: url)))
+        }
+        func check(_ step: String, left: [Int], words: [String], warning: Bool) {
+            #expect(clips.clips().map(\.path).sorted() == left.map { all[$0].0.path }.sorted(), "\(note): \(step)")
+            for index in left { #expect((try? Data(contentsOf: all[index].0)) == all[index].1, "\(note): \(step), sound \(index)") }
+            #expect(Set(store.listSummaries().map(\.id)) == Set(words.map { ids[$0]! }), "\(note): \(step), words")
+            #expect(store.lastAutomaticExpiryFailed == warning, "\(note): \(step), warning")
+            if let copy { #expect(!files.fileExists(atPath: copy.path), "\(note): \(step), copy") }
+        }
+        let words = item["words"] as! [String]
+        let warning = item["warning"] as! Bool
+        check("after it", left: unreadable ? [] : left, words: words, warning: warning)
+        if item["waiting"] != nil {
+            writer.saveNow(record(ids["B"]!, from: now - 1.5 * day, to: now - day, starred: false))
+            check("once there is room", left: left, words: words, warning: false)
+        }
+        guard blocked != nil || unreadable else { return }
 
-        let left = item["left"] as! [Int]
-        func checkLeft(_ step: String) throws {
-            #expect(clips.clips().map(\.lastPathComponent).sorted() == left.map { saved[$0].lastPathComponent }.sorted(), "\(note)\(step)")
-            for index in left { #expect((try? Data(contentsOf: saved[index])) == sounds[index], "\(note)\(step): sound \(index)") }
-        }
-        try checkLeft("")
-        #expect(store.lastAutomaticExpiryFailed == (item["warning"] as! Bool), "\(note)")
-        guard !blocked.isEmpty else { return }
-
-        let reopened = TranscriptHistoryStore(directoryURL: history)
-        let sweep = TranscriptHistoryWriter(store: reopened)
-        sweep.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
-        #expect(reopened.lastAutomaticExpiryFailed, "\(note): still blocked")
-        for clip in blocked {
-            try files.removeItem(at: clip)
-            try Data([1]).write(to: clip)
-        }
-        sweep.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
-        try checkLeft(", after the retry")
-        #expect(!reopened.lastAutomaticExpiryFailed, "\(note): after the retry")
+        (store, writer, clips) = open()
+        writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
+        #expect(store.lastAutomaticExpiryFailed, "\(note): still blocked")
+        try setRights(0o700, on: sound)
+        writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
+        check("with its rights back", left: left, words: words, warning: false)
+        #expect(try Set(files.contentsOfDirectory(atPath: sound.path).filter { $0.hasPrefix("deleted-") }).isEmpty, note)
+        guard unreadable, action != "all" else { return }
+        try act()
+        check("done again", left: [1], words: ["B"], warning: false)
     }
 }

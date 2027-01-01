@@ -17,12 +17,10 @@ struct PendingCaptionRemovals {
     private let url: URL
     private let recovery: URL
     private let pending: [Target]
-    private let journal: SessionJournal?
-    private let clips: ProblemAudioStore?
+    private let journal: SessionJournal
 
-    init(directory: URL, journal: SessionJournal?, clips: ProblemAudioStore?, adding targets: [Target], retryFile: URL? = nil, endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
+    init(directory: URL, journal: SessionJournal, adding targets: [Target], retryFile: URL? = nil, endForOpenWindow: (TimeInterval) -> TimeInterval) throws {
         self.journal = journal
-        self.clips = clips
         url = retryFile ?? directory.appendingPathComponent(".pending-caption-removals")
         recovery = url.appendingPathExtension("recovery")
         let saved: [Target]
@@ -56,20 +54,18 @@ struct PendingCaptionRemovals {
         }
     }
 
-    static func clean(_ targets: [Target], in journal: SessionJournal?, clips: ProblemAudioStore?, checkOnlyBefore cutoff: TimeInterval? = nil) -> Bool {
+    static func clean(_ targets: [Target], in journal: SessionJournal, checkOnlyBefore cutoff: TimeInterval? = nil) -> Bool {
         let ids = Set(targets.compactMap { UUID(uuidString: $0.stem) })
         var windows = targets.compactMap { target in target.start.map { (start: $0, end: target.end) } }
         if let cutoff, windows.count < targets.count {
             windows.append((start: -.infinity, end: cutoff))
         }
-        let linesGone = journal?.removeCaptionLines(ids: ids, windows: windows, checkOnly: cutoff != nil) ?? true
-        guard let clips else { return linesGone }
-        return (cutoff == nil ? clips.deleteClips(of: ids) : !clips.hasClips(of: ids)) && linesGone
+        return journal.removeCaptionLines(ids: ids, windows: windows, checkOnly: cutoff != nil)
     }
 
     @discardableResult
     func finish(deleted: [Target], log: (String) -> Void) -> Bool {
-        if Self.clean(pending + deleted, in: journal, clips: clips) {
+        if Self.clean(pending + deleted, in: journal) {
             _ = unlink(recovery.path)
             try? FileManager.default.removeItem(at: url)
             return true

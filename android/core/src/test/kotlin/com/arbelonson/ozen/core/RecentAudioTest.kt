@@ -236,6 +236,52 @@ class RecentAudioTest {
     }
 
     @Test
+    fun `the newest few are kept and listed newest first across conversations and older loose clips, each named by its time alone`() {
+        val store = ProblemAudioStore(newClipDirectory(), keep = 3)
+        val first = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        val clips = listOf(null, first, null, second, first).mapIndexed { index, owner ->
+            assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0 + index), owner))
+        }
+        assertEquals(clips.takeLast(3).reversed(), store.clips())
+        assertTrue(clips.all { Regex("problem-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}\\.wav").matches(it.name) })
+        store.remove(clips[3])
+        assertEquals(listOf(clips[4], clips[2]), store.clips())
+        assertFalse(clips[3].parentFile.exists())
+        assertEquals(1, store.deleteClips(olderThan = 1_790_000_003.0))
+        assertEquals(listOf(clips[4]), store.clips())
+    }
+
+    @Test
+    fun `only folders of deleted conversations are swept, and a link in one is never followed`() {
+        val directory = newClipDirectory()
+        val store = ProblemAudioStore(directory)
+        val outside = File(directory.parentFile, "outside")
+        val trash = File(directory, "deleted-${UUID.randomUUID()}")
+        val other = File(directory, "deleted-things")
+        for (folder in listOf(outside, trash, other)) {
+            assertTrue(folder.mkdirs())
+            File(folder, "file").writeText("kept")
+        }
+        Files.createSymbolicLink(File(trash, "link").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(directory, "deleted-${UUID.randomUUID()}").toPath(), outside.toPath())
+        assertTrue(store.emptyTrash())
+        assertEquals(listOf("deleted-things"), directory.list()?.toList())
+        for (folder in listOf(outside, other)) assertEquals("kept", File(folder, "file").readText())
+    }
+
+    @Test
+    fun `a copy left by a write that was cut short is gone after the next mark`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val clip = assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0), UUID.randomUUID()))
+        val copies = listOf(store.directory, clip.parentFile).map { File(it, "private-9.tmp") }
+        for (copy in copies) copy.writeText("sound")
+        assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_001.0), UUID.randomUUID()))
+        for (copy in copies) assertFalse(copy.exists())
+        assertEquals(2, store.clips().size)
+    }
+
+    @Test
     fun `clips older than the chosen keep-for time are deleted, newer ones stay`() {
         val store = ProblemAudioStore(newClipDirectory(), keep = 5)
         val now = 1_790_000_000.0

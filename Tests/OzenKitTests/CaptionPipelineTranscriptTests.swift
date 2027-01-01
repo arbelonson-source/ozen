@@ -120,8 +120,8 @@ struct CaptionPipelineTokenTests {
         #expect(pipeline.recentAudioSamples.isEmpty)
     }
 
-    @Test("sound heard before the screen was cleared stays out of the next marked problem, which gets what is heard after")
-    func clearingStartsTheMarkedSoundAfresh() async {
+    @Test("sound heard before the next conversation began stays out of a problem marked in it, which gets what is heard after")
+    func nextConversationStartsTheMarkedSoundAfresh() async {
         let audio = FakeAudioCapturer()
         let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: FakeEngine()])
         defer { pipeline.stop() }
@@ -129,7 +129,7 @@ struct CaptionPipelineTokenTests {
         #expect(await eventually { pipeline.phase == .listening })
         audio.push([0.25, -0.5, 0.75])
         #expect(await eventually { pipeline.recentAudioSamples == [0.25, -0.5, 0.75] })
-        pipeline.clearTranscript()
+        pipeline.forgetRecentSound()
         #expect(pipeline.recentAudioSamples.isEmpty)
         audio.push([0.125, 0.5])
         #expect(await eventually { pipeline.recentAudioSamples == [0.125, 0.5] })

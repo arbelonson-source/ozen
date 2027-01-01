@@ -723,28 +723,19 @@ class TranscriptHistoryStore(
 
     private val sweepPending = AtomicBoolean(!sweepsOnOpen)
 
+    /** What deletions left behind: conversations that should have expired, and the marked lines and sound of deleted ones. Each ends only when its own step works. */
+    private data class Leftovers(val expired: Boolean = false, val lines: Boolean = false, val sound: Boolean = false)
+
+    private var left = Leftovers()
+        set(value) {
+            field = value
+            lastExpiryFailed.value = value != Leftovers()
+        }
+
     private val lastExpiryFailed = MutableStateFlow(false)
 
-    /** Whether automatic deletion last left behind something it should have removed, or a deletion by hand left marked lines or sound. */
+    /** Whether a deletion left behind something it should have removed. */
     internal val expiryFailed: Boolean get() = lastExpiryFailed.value
-
-    private var onlyCleanupLeft = false
-
-    private fun expiryEnded(failed: Boolean) {
-        lastExpiryFailed.value = failed
-        onlyCleanupLeft = false
-    }
-
-    // A conversation went but not all it left in the journal and the clips.
-    // When that was the only failure, finishing it ends the notice.
-    private fun cleanupFinished(finished: Boolean) {
-        if (!finished && !expiryFailed) {
-            lastExpiryFailed.value = true
-            onlyCleanupLeft = true
-        } else if (finished && onlyCleanupLeft) {
-            expiryEnded(failed = false)
-        }
-    }
 
     init {
         if (sweepsOnOpen) sweepStrayTemporaries()
@@ -1512,15 +1503,9 @@ class TranscriptHistoryStore(
         return windows
     }
 
-    /** The clips of conversations with no file left: any that can't go now waits for a retry with the other unfinished deletions. */
-    internal fun deleteClips(clips: ProblemAudioStore, of: Set<UUID>, journal: SessionJournal?, log: (String) -> Unit): Unit = synchronized(lock) {
-        if (clips.deleteClips(of)) return
-        try {
-            pendingCleanup(journal, clips, of.map { PendingCaptionRemovals.Target(historyUuidText(it), null) }, log)
-        } catch (_: Exception) {
-            log("could not prepare clip cleanup")
-        }
-        cleanupFinished(false)
+    /** Removes the sound of deleted conversations. What can't go shows as a failed deletion and is tried again at the next sweep. */
+    internal fun removeSound(clips: ProblemAudioStore) = synchronized(lock) {
+        left = left.copy(sound = !clips.emptyTrash())
     }
 
     internal fun delete(id: UUID, journal: SessionJournal?, deletedAt: Double, clips: ProblemAudioStore? = null, log: (String) -> Unit): Unit = synchronized(lock) {
@@ -1537,15 +1522,7 @@ class TranscriptHistoryStore(
         forget(id)
         encodedLines.forget(id)
         removeCaches(file)
-        if (!exists) {
-            if (clips != null) deleteClips(clips, setOf(id), journal, log)
-            return
-        }
-        if (journal == null && clips == null) {
-            Files.delete(file.toPath())
-            clearExpiryFailureIfEmpty()
-            return
-        }
+        if (!exists && clips == null) return
         // The queue may include an earlier expiry that had no next
         // conversation at the time. Bound that one too before retrying.
         fun bounded(start: Double, owner: UUID? = null): TranscriptSessionSummary.JournalWindow? {
@@ -1559,22 +1536,30 @@ class TranscriptHistoryStore(
         val target = PendingCaptionRemovals.Target(file.nameWithoutExtension, window)
         // As with expiry, reserve the retry before removing the record.
         // A broken queue or a full disk must leave an item the user can retry.
-        val pending = try {
-            PendingCaptionRemovals(directory, journal, clips, listOf(target)) { start -> bounded(start) }
+        val pending = if (journal == null || !exists) null else try {
+            PendingCaptionRemovals(directory, journal, listOf(target)) { start -> bounded(start) }
         } catch (error: Exception) {
             throw IOException("Could not prepare journal cleanup", error)
         }
-        Files.delete(file.toPath())
-        val finished = pending.finish(listOf(target), log)
-        cleanupFinished(finished)
-        if (finished) clearExpiryFailureIfEmpty()
+        if (clips?.discard(id) == false) throw IOException("Could not set the marked sound aside")
+        if (exists) {
+            try {
+                Files.delete(file.toPath())
+            } catch (error: IOException) {
+                clips?.restore(id)
+                throw error
+            }
+        }
+        if (pending != null) left = left.copy(lines = !pending.finish(listOf(target), log))
+        if (clips != null) removeSound(clips)
+        if (exists) clearExpiryFailureIfEmpty()
     }
 
     private fun clearExpiryFailureIfEmpty() {
-        if (!expiryFailed) return
+        if (!left.expired && !left.lines) return
         val files = directory.listFiles() ?: return
         if (files.none { it.extension == "json" || it.name == ".pending-caption-removals" || it.name == ".pending-expiry-removals" }) {
-            expiryEnded(failed = false)
+            left = left.copy(expired = false, lines = false)
         }
     }
 
@@ -1641,14 +1626,13 @@ class TranscriptHistoryStore(
     }
 
     internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, clips: ProblemAudioStore?, log: (String) -> Unit): Int = synchronized(lock) {
-        clips?.deleteClips(olderThan = cutoff)
-        var failed = clips?.clips(olderThan = cutoff).orEmpty().isNotEmpty()
         var deleted = 0
+        var failed = false
         val files = retentionFiles(protecting, cutoff, log)
         var expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
         var leftInJournal = false
-        val pending = if (journal == null && clips == null) null else {
+        val pending = journal?.let {
             // A shared hundredth gives neither conversation an exclusive time window.
             val starts = files.mapNotNull { it.summary?.journalWindow(false)?.start }.sorted()
             // An unreadable neighbour could start inside any inferred window.
@@ -1666,16 +1650,16 @@ class TranscriptHistoryStore(
             // Reserve the retry record before deleting anything, even when
             // there may not be room for a second copy of the journal.
             try {
-                pendingCleanup(journal, clips, targets.values.toList(), log) { leftInJournal = true }
+                pendingCleanup(journal, targets.values.toList(), log) { leftInJournal = true }
             } catch (_: Exception) {
                 // Without room for a retry, only unmarked conversations can safely go.
                 log("could not prepare journal cleanup")
-                if (!PendingCaptionRemovals.clean(targets.values, journal, clips, checkOnlyBefore = cutoff)) {
+                if (!PendingCaptionRemovals.clean(targets.values, journal, checkOnlyBefore = cutoff)) {
                     log("journal cleanup blocked expiry")
-                    leftInJournal = true
+                    failed = true
                     expired = expired.filter { entry ->
                         val target = targets[entry.file] ?: return@filter true
-                        PendingCaptionRemovals.clean(listOf(target), journal, clips, checkOnlyBefore = cutoff)
+                        PendingCaptionRemovals.clean(listOf(target), journal, checkOnlyBefore = cutoff)
                     }
                 }
                 null
@@ -1684,6 +1668,11 @@ class TranscriptHistoryStore(
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
         for (entry in expired) {
             val file = entry.file
+            if (entry.id != null && clips?.discard(entry.id) == false) {
+                failed = true
+                log("marked sound could not be set aside: ${file.name}")
+                continue
+            }
             try {
                 Files.delete(file.toPath())
                 deleted += 1
@@ -1695,16 +1684,25 @@ class TranscriptHistoryStore(
                 removeCaches(file)
             } catch (_: Exception) {
                 failed = true
+                entry.id?.let { clips?.restore(it) }
                 log("delete failed: ${file.name}")
             }
         }
-        // A sweep limited to damaged files cannot clear a previous expiry failure.
         if (pending?.finish(removed, log) == false) leftInJournal = true
-        if (!onlyDamaged) expiryEnded(failed || leftInJournal)
+        // A sweep limited to damaged files cannot clear a previous expiry failure.
+        if (onlyDamaged) return deleted
+        // Without a readable record an earlier cleanup is still unfinished.
+        val linesLeft = if (journal == null || pending != null) leftInJournal else left.lines
+        var soundLeft = left.sound
+        if (clips != null) {
+            clips.deleteClips(olderThan = cutoff)
+            soundLeft = !clips.emptyTrash() || clips.clips(olderThan = cutoff).isNotEmpty()
+        }
+        left = Leftovers(failed, linesLeft, soundLeft)
         deleted
     }
 
-    private fun pendingCleanup(journal: SessionJournal?, clips: ProblemAudioStore?, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit, leftBehind: () -> Unit = {}): PendingCaptionRemovals {
+    private fun pendingCleanup(journal: SessionJournal, adding: List<PendingCaptionRemovals.Target>, log: (String) -> Unit, leftBehind: () -> Unit = {}): PendingCaptionRemovals {
         // Only a legacy open window needs a scan. Without a reliable successor use the ID alone.
         val starts by lazy { manualJournalWindows().values.map { it.start } }
         fun bound(start: Double) = starts.asSequence().filter { it >= start }.minOrNull()?.let {
@@ -1712,29 +1710,31 @@ class TranscriptHistoryStore(
         }
         val alternate = File(directory, ".pending-expiry-removals")
         val primary = try {
-            PendingCaptionRemovals(directory, journal, clips, adding, boundOpenWindow = ::bound)
+            PendingCaptionRemovals(directory, journal, adding, boundOpenWindow = ::bound)
         } catch (_: Exception) {
             log("using a separate expiry record")
-            return PendingCaptionRemovals(directory, journal, clips, adding, alternate, ::bound)
+            if (left.lines) leftBehind()
+            return PendingCaptionRemovals(directory, journal, adding, alternate, ::bound)
         }
         // Retry any unfinished work even if the original record is usable again.
         if (alternate.exists()) {
             try {
-                if (!PendingCaptionRemovals(directory, journal, clips, emptyList(), alternate, ::bound).finish(emptyList(), log)) leftBehind()
+                if (!PendingCaptionRemovals(directory, journal, emptyList(), alternate, ::bound).finish(emptyList(), log)) leftBehind()
             } catch (_: Exception) {
                 log("could not read pending expiry")
+                if (left.lines) leftBehind()
             }
         }
         return primary
     }
 
-    internal fun retryJournalCleanup(journal: SessionJournal?, clips: ProblemAudioStore? = null, log: (String) -> Unit) = synchronized(lock) {
+    internal fun retryJournalCleanup(journal: SessionJournal, log: (String) -> Unit) = synchronized(lock) {
         try {
             var leftBehind = false
-            val pending = pendingCleanup(journal, clips, emptyList(), log) { leftBehind = true }
-            expiryEnded(!pending.finish(emptyList(), log) || leftBehind)
+            val pending = pendingCleanup(journal, emptyList(), log) { leftBehind = true }
+            left = Leftovers(lines = !pending.finish(emptyList(), log) || leftBehind, sound = left.sound)
         } catch (_: Exception) {
-            expiryEnded(failed = false)
+            left = left.copy(expired = false)
             log("could not read pending journal cleanup")
         }
     }
@@ -1755,7 +1755,7 @@ class TranscriptHistoryStore(
             System.err.println("History cache delete failed: ${summariesDirectory.name}")
             for (entry in summariesDirectory.listFiles() ?: emptyArray()) removeCache(entry)
         }
-        expiryEnded(failed = false)
+        left = Leftovers()
     }
 
     /**

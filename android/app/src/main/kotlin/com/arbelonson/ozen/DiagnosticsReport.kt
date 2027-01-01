@@ -9,7 +9,6 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.NetworkConditions
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.PipelineStats
-import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.ScheduledRetry
 import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.SoundEventPolicy
@@ -274,7 +273,7 @@ object DiagnosticsReport {
 
     /** A kept sound's file name read back as its moment, in her language: "Oct 11, 2026, 1:05:07 PM". */
     fun clipTitle(name: String): String {
-        val stamp = ProblemAudioStore.stamp(name)
+        val stamp = name.removeSuffix(".wav").removePrefix("problem-")
         val at = try {
             LocalDateTime.parse(stamp, DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.ROOT))
         } catch (_: DateTimeParseException) {

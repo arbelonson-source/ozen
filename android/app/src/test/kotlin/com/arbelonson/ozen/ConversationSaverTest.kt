@@ -36,6 +36,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1519,14 +1520,63 @@ class ConversationSaverTest {
         saver.delete(first)
         assertNull(held())
         assertEquals(setOf(older, second), clipNames())
-        assertEquals(0, soundsForgotten)
 
         saver.delete(saver.currentId)
         assertEquals(setOf(older), clipNames())
-        assertEquals(1, soundsForgotten)
         assertTrue(saved().isEmpty())
-        saver.deleteAll()
-        assertEquals(2, soundsForgotten)
+    }
+
+    @Test
+    fun `the sound a mark may keep starts again with every next conversation, and only then`() {
+        start()
+        say("First")
+        saver.save(ended = false)
+        assertEquals(0, soundsForgotten)
+        fun starts(next: () -> Unit) {
+            val before = saver.currentId
+            soundsForgotten = 0
+            next()
+            assertNotEquals(before, saver.currentId)
+            assertEquals(1, soundsForgotten)
+        }
+        clock += 30 * 60
+        starts { assertTrue(saver.checkForConversationBreak()) }
+        starts { saver.switchSaving(false)() }
+        starts { saver.switchSaving(true)() }
+        starts { saver.clear { lines.clear() } }
+        starts { saver.delete(saver.currentId) }
+        starts { saver.deleteAll() }
+    }
+
+    @Test
+    fun `a problem marked as delete all begins keeps its sound, and everything older goes`() {
+        val older = clipAt(clock - 3_600)
+        var next: File? = null
+        lateinit var deleting: ConversationSaver
+        deleting = ConversationSaver(
+            writer = writer, lines = { lines.toList() }, isListening = { listening }, settings = { settings }, transcribing = { settings },
+            speakerName = { null }, inputName = { null }, startNewConversation = {}, scope = scope, now = { clock }, io = EmptyCoroutineContext,
+            problemAudio = clips,
+            // The person marks a problem while History's thread waits for the words to go.
+            onMainThread = { step ->
+                step()
+                next = clips.pendingSave(floatArrayOf(0.3f), 16_000, Instant.ofEpochMilli((clock * 1_000).toLong()), deleting.currentId)()
+            },
+        )
+        listening = true
+        deleting.listeningChanged()
+        say("First")
+        deleting.save(ended = false)
+        clips.pendingSave(floatArrayOf(0.1f), 16_000, Instant.ofEpochMilli(((clock - 60) * 1_000).toLong()), deleting.currentId)()
+        assertEquals(2, clipNames().size)
+        deleting.deleteAll()
+        clips.finishDeleteAll()
+        assertEquals(listOf(assertNotNull(next)), clips.clips())
+        assertFalse(older in clipNames())
+        assertTrue(saved().isEmpty())
+        saver.deleteExpiredIfDue()
+        scope.runCurrent()
+        assertEquals(1, clipNames().size)
     }
 
     @Test

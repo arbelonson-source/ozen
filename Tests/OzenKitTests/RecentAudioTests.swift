@@ -162,6 +162,9 @@ struct RecentAudioTests {
         let store = ProblemAudioStore(directory: directory)
         try #require(store.save([0.1], sampleRate: 16_000, at: Date()))
         #expect(store.isExcludedFromBackup)
+        let clip = try #require(store.save([0.1], sampleRate: 16_000, at: Date(), conversation: UUID()))
+        let values = try clip.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
     }
     #endif
 
@@ -183,6 +186,53 @@ struct RecentAudioTests {
         writer.deleteExpiredNow(retention: .month, now: now, protecting: [], clips: store)
         #expect(store.clips().map(\.lastPathComponent) == [recent.lastPathComponent])
         #expect(!history.lastAutomaticExpiryFailed)
+    }
+
+    @Test("the newest few are kept and listed newest first across conversations and older loose clips, each named by its time alone")
+    func clipsAcrossFolders() throws {
+        let folder = TemporaryFolder("ozen-clip-folders")
+        let store = ProblemAudioStore(directory: folder.url, keep: 3)
+        let (first, second) = (UUID(), UUID())
+        let clips = try [nil, first, nil, second, first].enumerated().map { index, owner in
+            try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000 + Double(index)), conversation: owner))
+        }
+        #expect(store.clips().map(\.path) == clips.suffix(3).reversed().map(\.path))
+        #expect(!FileManager.default.fileExists(atPath: clips[0].path) && !FileManager.default.fileExists(atPath: clips[1].path))
+        #expect(clips.allSatisfy { $0.lastPathComponent.wholeMatch(of: /problem-\d{4}-\d{2}-\d{2}-\d{6}\.wav/) != nil })
+        store.remove(clips[3])
+        #expect(store.clips().map(\.path) == [clips[4].path, clips[2].path])
+        #expect(!FileManager.default.fileExists(atPath: clips[3].deletingLastPathComponent().path))
+        #expect(store.deleteClips(olderThan: 1_790_000_003) == 1)
+        #expect(store.clips().map(\.path) == [clips[4].path])
+    }
+
+    @Test("only folders of deleted conversations are swept, and a link in one is never followed")
+    func sweepsOnlyItsOwn() throws {
+        let folder = TemporaryFolder("ozen-clip-sweep")
+        let files = FileManager.default
+        let store = ProblemAudioStore(directory: folder.url.appendingPathComponent("clips", isDirectory: true))
+        let outside = folder.url.appendingPathComponent("outside", isDirectory: true)
+        let trash = store.directory.appendingPathComponent("deleted-\(UUID().uuidString)", isDirectory: true)
+        let other = store.directory.appendingPathComponent("deleted-things", isDirectory: true)
+        for made in [outside, trash, other] { try files.createDirectory(at: made, withIntermediateDirectories: true) }
+        for made in [outside, trash, other] { try Data([1]).write(to: made.appendingPathComponent("file")) }
+        try files.createSymbolicLink(at: trash.appendingPathComponent("link"), withDestinationURL: outside)
+        try files.createSymbolicLink(at: store.directory.appendingPathComponent("deleted-\(UUID().uuidString)"), withDestinationURL: outside)
+        #expect(store.emptyTrash())
+        #expect(try files.contentsOfDirectory(atPath: store.directory.path) == ["deleted-things"])
+        for kept in [outside, other] { #expect(files.fileExists(atPath: kept.appendingPathComponent("file").path)) }
+    }
+
+    @Test("a copy left by a write that was cut short is gone after the next mark")
+    func abandonedCopies() throws {
+        let folder = TemporaryFolder("ozen-clip-copies")
+        let store = ProblemAudioStore(directory: folder.url)
+        let clip = try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000), conversation: UUID()))
+        let copies = [folder.url, clip.deletingLastPathComponent()].map { $0.appendingPathComponent(".dat.nosync0a1b.Xy12Zq") }
+        for copy in copies { try Data([1]).write(to: copy) }
+        #expect(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_001), conversation: UUID()) != nil)
+        for copy in copies { #expect(!FileManager.default.fileExists(atPath: copy.path)) }
+        #expect(store.clips().count == 2)
     }
 
     @Test("clips older than the chosen keep-for time are deleted; newer ones stay")

@@ -27,7 +27,7 @@ struct DiagnosticsReportTests {
         let kept = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: .current, year: 2026, month: 11, day: 10, hour: 13, minute: 22, second: 5).date!
         let keptAt = kept.formatted(inAppLanguage: .abbreviated, time: .standard)
         #expect(dated == tr("הקלטה מ־%1", "Recording from %1", args: ["\(keptAt)"]))
-        #expect(DiagnosticsView.clipTitle(URL(fileURLWithPath: "/clips/problem-2026-11-10-132205-\(UUID().uuidString).wav")) == dated)
+        #expect(DiagnosticsView.clipTitle(URL(fileURLWithPath: "/clips/\(UUID().uuidString)/problem-2026-11-10-132205.wav")) == dated)
     }
 
     @Test("Local checks are visible while sharing waits for a report")

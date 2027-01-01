@@ -95,10 +95,14 @@ class ConversationSaver(
     /** Told of an autosave that failed; the autosave goes on with the next one. */
     private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
     private val pendingLineIDs: () -> Set<UUID> = { emptySet() },
-    /** Runs on the main thread as the conversation being captioned is deleted: a problem marked next must not keep its sound. */
+    /** Runs on the main thread as the next conversation begins: a problem marked in it must not keep sound of the one before. */
     private val forgetSound: () -> Unit = {},
 ) {
     private var id = UUID.randomUUID()
+        set(value) {
+            field = value
+            forgetSound()
+        }
     private var startedAt: Double? = null
     private var end: Pair<UUID, Double>? = null
     private var offset = 0
@@ -439,10 +443,7 @@ class ConversationSaver(
             deletedAt = now()
             closed.remove(id)
             closedLines = null
-            if (id == this.id) {
-                forgetCurrent()
-                forgetSound()
-            }
+            if (id == this.id) forgetCurrent()
         }
         writer.deleteNow(id, journal, deletedAt, problemAudio)
         journalChanged()
@@ -531,8 +532,8 @@ class ConversationSaver(
             closed.clear()
             closedLines = null
             forgetCurrent()
-            forgetSound()
-            deleted = writer.deleteAllInTurn()
+            problemAudio?.startOver()
+            deleted = writer.deleteAllInTurn(problemAudio)
         }
         deleted()
     }

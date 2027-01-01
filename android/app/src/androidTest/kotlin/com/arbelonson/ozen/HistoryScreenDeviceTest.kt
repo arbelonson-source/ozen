@@ -1540,7 +1540,7 @@ class HistoryScreenDeviceTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText(line, substring = true).fetchSemanticsNodes().isEmpty() }
         }
         try {
-            assertTrue(refused.delete() && File(refused, "inside").mkdirs())
+            assertTrue(refused.parentFile!!.setWritable(false))
             compose.onNodeWithText("History").performClick()
             delete("Marked sound test deleted")
             compose.waitUntil(5_000) { !marked.exists() }
@@ -1550,13 +1550,16 @@ class HistoryScreenDeviceTest {
             waitFor("Deletion failed")
             assertEquals(listOf(other.name, older.name), clips.clips().map { it.name })
 
-            assertTrue(refused.deleteRecursively() && refused.createNewFile())
+            val leftFolder = clips.directory.listFiles()!!.single { it.name.startsWith("deleted-") }
+            assertTrue(leftFolder.setWritable(true))
             delete("Marked sound test other")
-            compose.waitUntil(5_000) { !refused.exists() && !other.exists() }
+            compose.waitUntil(5_000) { !leftFolder.exists() && !other.exists() }
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Deletion failed").fetchSemanticsNodes().isEmpty() }
             assertEquals(listOf(older.name), clips.clips().map { it.name })
         } finally {
-            for (file in listOf(marked, refused, other, older)) file.deleteRecursively()
+            clips.directory.walk().filter { it.isDirectory }.forEach { it.setWritable(true) }
+            for (file in listOf(marked, refused, other)) file.parentFile!!.deleteRecursively()
+            older.delete()
         }
     }
 

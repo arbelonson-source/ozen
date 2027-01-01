@@ -261,7 +261,6 @@ class DiagnosticsReportTest {
             val shown = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Localization.locale).format(LocalDateTime.of(2026, 10, 11, 13, 5, 7))
             assertTrue(shown.contains("2026") && shown.contains("1:05:07"), shown)
             assertEquals(shown, DiagnosticsReport.clipTitle("problem-2026-10-11-130507.wav"))
-            assertEquals(shown, DiagnosticsReport.clipTitle("problem-2026-10-11-130507-6F9619FF-8B86-4D01-B42D-00CF4FC964FF.wav"))
             assertEquals("not-a-moment", DiagnosticsReport.clipTitle("problem-not-a-moment.wav"))
         }
     }

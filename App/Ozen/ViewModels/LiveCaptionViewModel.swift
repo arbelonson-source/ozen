@@ -329,7 +329,9 @@ public final class LiveCaptionViewModel {
     /// Tries to take the audio session back after an interruption whose
     /// end was never announced; true when it worked.
     private let reclaimAudioSession: (@MainActor () async -> Bool)?
-    private var historySessionID = UUID()
+    private var historySessionID = UUID() {
+        didSet { pipeline.forgetRecentSound() }
+    }
     private var historySessionStartedAt: TimeInterval?
     /// When the last stop ended the saved conversation, for the saves that
     /// come after it.
@@ -3663,12 +3665,11 @@ public final class LiveCaptionViewModel {
         let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
         // Keep History available for a retry if the journal cannot be cleared.
         guard deleteMarkedCaptionLines() else { throw CocoaError(.fileWriteUnknown) }
-        try historyWriter.deleteAllNow()
+        try historyWriter.deleteAllNow(clips: problemAudio)
         ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         let audioDeletionFailed = problemAudio?.deleteAll() == false
-        if audioDeletionFailed, let problemAudio { historyWriter.retryLater(problemAudio, journal: journal) }
         closedHistorySessions = []
         forgetCurrentConversation()
         refreshSavingTrouble()
@@ -3689,7 +3690,6 @@ public final class LiveCaptionViewModel {
     }
 
     private func forgetCurrentConversation() {
-        pipeline.forgetRecentSound()
         historySessionID = UUID()
         historySegmentOffset = pipeline.segments.count
         historySessionStartedAt = nil

@@ -118,68 +118,82 @@ public final class SharedRecentAudio: @unchecked Sendable {
     }
 }
 
-/// The conversations deleted since the app opened. Writing a clip and
-/// deleting a conversation's clips take turns here: a write still waiting
-/// when its conversation went must not bring the sound back.
-private final class DeletedConversations: @unchecked Sendable {
-    private let lock = NSLock()
-    private var ids: Set<UUID> = []
+/// Shared by every copy of one store: one change to the folder at a time,
+/// and the conversations deleted since the app opened. A write still
+/// waiting when its conversation went must not bring the sound back.
+private final class ProblemAudioGate: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    var deleted: Set<UUID> = []
+    var deletingAll = false
 
-    func withLock<T>(_ body: (inout Set<UUID>) -> T) -> T {
-        lock.withLock { body(&ids) }
-    }
+    func inTurn<T>(_ body: () -> T) -> T { lock.withLock(body) }
 }
 
+/// The sound kept with marked problems. Each conversation's clips lie in a
+/// folder named by its ID. Clips of older versions lie loose beside those
+/// folders and keep only their own deletion.
+///
+/// Before a conversation's words are removed, its folder is renamed to
+/// `deleted-…`. What lies in such a folder is nobody's: it goes at once, or
+/// at a later sweep when the phone refused or the app was ended.
+///
+/// Delete all never waits for the sound: should the folder be unreadable,
+/// the words go and `unfinished` keeps the request. Until it is carried out
+/// no clip is written, so whatever lies here then is from before it.
 public struct ProblemAudioStore: Sendable {
     public let directory: URL
     public let keep: Int
-    private let deleted = DeletedConversations()
+    private let gate = ProblemAudioGate()
 
     public init(directory: URL, keep: Int = 5) {
         self.directory = directory
         self.keep = keep
     }
 
-    /// `conversation` is the one the sound was heard in. The clip carries it
-    /// in its name, so it goes when that conversation is deleted. Clips of
-    /// older versions name none and keep only their own deletion.
+    /// `conversation` is the one the sound was heard in.
     @discardableResult
     public func save(_ samples: [Float], sampleRate: Int, at date: Date, conversation: UUID? = nil) -> URL? {
         guard !samples.isEmpty else { return nil }
-        return deleted.withLock { gone in
-            if let conversation, gone.contains(conversation) { return nil }
-            return write(samples, sampleRate: sampleRate, at: date, conversation: conversation)
+        return gate.inTurn {
+            if let conversation, gate.deleted.contains(conversation) { return nil }
+            guard !isDeletingAll || setAside() else { return nil }
+            emptyTrash()
+            let folder = conversation.map(folder(of:)) ?? directory
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            excludeFromBackup(directory)
+            if conversation != nil { excludeFromBackup(folder) }
+            let url = folder.appendingPathComponent("problem-\(Self.nameFormatter().string(from: date)).wav")
+            do {
+                try WAVFile.pcm16(samples, sampleRate: sampleRate).write(to: url, options: .privateFile)
+            } catch {
+                return nil
+            }
+            // Never the clip just written: names follow the local clock, and one
+            // set back (daylight saving ending, a flight west) names it oldest.
+            for old in clips().filter({ $0.path != url.path }).dropFirst(max(keep - 1, 0)) {
+                _ = deleteClip(old)
+            }
+            return url
         }
     }
 
-    private func write(_ samples: [Float], sampleRate: Int, at date: Date, conversation: UUID?) -> URL? {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        excludeFromBackup()
-        let owner = conversation.map { "-\($0.uuidString)" } ?? ""
-        let url = directory.appendingPathComponent("problem-\(Self.nameFormatter().string(from: date))\(owner).wav")
-        do {
-            try WAVFile.pcm16(samples, sampleRate: sampleRate).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch {
-            return nil
-        }
-        // Never the clip just written: names follow the local clock, and one
-        // set back (daylight saving ending, a flight west) names it oldest.
-        for old in clips().filter({ $0.lastPathComponent != url.lastPathComponent }).dropFirst(max(keep - 1, 0)) {
-            _ = deleteClip(old)
-        }
-        return url
+    private func folder(of conversation: UUID) -> URL {
+        directory.appendingPathComponent(conversation.uuidString, isDirectory: true)
     }
+
+    private static func isClip(_ name: String) -> Bool { name.hasPrefix("problem-") && name.hasSuffix(".wav") }
+    private static func isConversation(_ name: String) -> Bool { UUID(uuidString: name) != nil }
+    private static func isTrash(_ name: String) -> Bool { name.hasPrefix("deleted-") && isConversation(String(name.dropFirst(8))) }
+    /// The copy an atomic write leaves when the app is ended before it is moved into place.
+    private static func isAbandonedCopy(_ name: String) -> Bool { name.hasPrefix(".dat.nosync") }
 
     // A missing folder is empty. An unreadable one must still offer a retry.
-    private func clipCandidates() -> [URL]? {
+    private func names(in folder: URL) -> [String]? {
         let files = FileManager.default
         do {
-            let attributes = try files.attributesOfItem(atPath: directory.path)
+            let attributes = try files.attributesOfItem(atPath: folder.path)
             guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
-            return try files.contentsOfDirectory(atPath: directory.path)
-                .filter { $0.hasPrefix("problem-") && $0.hasSuffix(".wav") }
-                .sorted(by: >)
-                .map { directory.appendingPathComponent($0, isDirectory: false) }
+            return try files.contentsOfDirectory(atPath: folder.path)
         } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
             return []
         } catch {
@@ -187,8 +201,17 @@ public struct ProblemAudioStore: Sendable {
         }
     }
 
+    private func conversationFolders(_ names: [String]) -> [URL] {
+        names.filter(Self.isConversation).map { directory.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    /// Newest first.
     public func clips() -> [URL] {
-        (clipCandidates() ?? []).filter { (try? isRegularClip($0)) == true }
+        ([directory] + conversationFolders(names(in: directory) ?? [])).flatMap { folder in
+            (names(in: folder) ?? []).filter(Self.isClip).map { folder.appendingPathComponent($0, isDirectory: false) }
+        }
+        .filter { (try? isRegularClip($0)) == true }
+        .sorted { ($0.lastPathComponent, $0.path) > ($1.lastPathComponent, $1.path) }
     }
 
     private func isRegularClip(_ url: URL) throws -> Bool {
@@ -197,7 +220,7 @@ public struct ProblemAudioStore: Sendable {
     }
 
     public func remove(_ url: URL) {
-        guard clipCandidates()?.contains(url) == true else { return }
+        guard clips().contains(url) else { return }
         _ = deleteClip(url)
     }
 
@@ -205,10 +228,14 @@ public struct ProblemAudioStore: Sendable {
         do {
             guard try isRegularClip(url) else { return false }
             // Never recurse, even if a folder replaces the clip after the check.
-            return url.withUnsafeFileSystemRepresentation { path in
+            let gone = url.withUnsafeFileSystemRepresentation { path in
                 guard let path else { return false }
                 return unlink(path) == 0 || errno == ENOENT
             }
+            // Only a conversation's folder that is empty now goes with it.
+            let folder = url.deletingLastPathComponent()
+            if Self.isConversation(folder.lastPathComponent) { rmdir(folder.path) }
+            return gone
         } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
             return true
         } catch {
@@ -216,48 +243,87 @@ public struct ProblemAudioStore: Sendable {
         }
     }
 
-    private static func nameParts(_ clip: URL) -> (stamp: String, conversation: UUID?) {
-        let name = String(clip.deletingPathExtension().lastPathComponent.dropFirst("problem-".count))
-        guard name.count == 54, name.dropFirst(17).first == "-", let id = UUID(uuidString: String(name.suffix(36))) else { return (name, nil) }
-        return (String(name.prefix(17)), id)
+    /// Takes a conversation's sound out of use before its words go. False
+    /// when it can't be moved: then the words must stay too.
+    func discard(_ conversation: UUID) -> Bool {
+        gate.inTurn {
+            guard moveToTrash(folder(of: conversation)) else { return false }
+            gate.deleted.insert(conversation)
+            return true
+        }
     }
 
-    /// The moment in a clip's name, without the conversation it belongs to.
-    public static func stamp(of clip: URL) -> String { nameParts(clip).stamp }
-
-    /// The conversations that still have a clip here.
-    func conversations() -> Set<UUID> {
-        Set((clipCandidates() ?? []).compactMap { Self.nameParts($0).conversation })
+    /// Its words could not be removed after all, so it can be marked again.
+    func restore(_ conversation: UUID) {
+        gate.inTurn { _ = gate.deleted.remove(conversation) }
     }
 
-    private func clips(of conversations: Set<UUID>) -> [URL]? {
-        clipCandidates()?.filter { Self.nameParts($0).conversation.map(conversations.contains) == true }
+    private func moveToTrash(_ folder: URL) -> Bool {
+        let trash = directory.appendingPathComponent("deleted-\(UUID().uuidString)", isDirectory: true)
+        return rename(folder.path, trash.path) == 0 || errno == ENOENT || errno == ENOTDIR
     }
 
-    func hasClips(of conversations: Set<UUID>) -> Bool {
-        clips(of: conversations)?.isEmpty != true
-    }
-
-    /// Takes the clips of deleted conversations, and refuses any still
-    /// waiting to be written. False when one could not go.
-    func deleteClips(of conversations: Set<UUID>) -> Bool {
-        guard !conversations.isEmpty else { return true }
-        return deleted.withLock { gone in
-            gone.formUnion(conversations)
-            return clips(of: conversations)?.filter { !deleteClip($0) }.isEmpty == true
+    /// Removes what is nobody's any more: the sound of deleted conversations
+    /// and copies of writes that were cut short. False when some of it stays.
+    @discardableResult
+    func emptyTrash() -> Bool {
+        gate.inTurn {
+            guard !isDeletingAll || setAside(), let names = names(in: directory) else { return false }
+            var empty = true
+            for name in names where Self.isTrash(name) {
+                do { try FileManager.default.removeItem(at: directory.appendingPathComponent(name)) } catch { empty = false }
+            }
+            for folder in [directory] + conversationFolders(names) {
+                for name in self.names(in: folder) ?? [] where Self.isAbandonedCopy(name) {
+                    if !deleteClip(folder.appendingPathComponent(name)) { empty = false }
+                }
+            }
+            return empty
         }
     }
 
     public func hasPendingDeletion() -> Bool {
-        clipCandidates()?.isEmpty != true
+        isDeletingAll || names(in: directory)?.contains { Self.isClip($0) || Self.isConversation($0) || Self.isTrash($0) || Self.isAbandonedCopy($0) } != false
+    }
+
+    private var unfinished: URL {
+        directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".delete-all", isDirectory: false)
+    }
+
+    private var isDeletingAll: Bool { gate.deletingAll || FileManager.default.fileExists(atPath: unfinished.path) }
+
+    /// The first step of Delete all, before any words go. What can't be
+    /// moved now is moved before anything else is done here.
+    @discardableResult
+    func setAside() -> Bool {
+        gate.inTurn {
+            let names = names(in: directory)
+            for name in names ?? [] where Self.isClip(name) { _ = deleteClip(directory.appendingPathComponent(name)) }
+            var moved = names != nil
+            for folder in conversationFolders(names ?? []) {
+                if moveToTrash(folder) {
+                    _ = UUID(uuidString: folder.lastPathComponent).map { gate.deleted.insert($0) }
+                } else {
+                    moved = false
+                }
+            }
+            gate.deletingAll = !moved
+            if moved {
+                unlink(unfinished.path)
+            } else {
+                try? Data().write(to: unfinished)
+            }
+            return moved
+        }
     }
 
     @discardableResult
     public func deleteAll() -> Bool {
-        guard let candidates = clipCandidates() else { return false }
-        var success = true
-        for clip in candidates where !deleteClip(clip) { success = false }
-        return success && !hasPendingDeletion()
+        gate.inTurn {
+            setAside()
+            emptyTrash()
+            return !hasPendingDeletion()
+        }
     }
 
     /// The screen says clips stay on the phone only; an iCloud or computer
@@ -270,11 +336,11 @@ public struct ProblemAudioStore: Sendable {
         #endif
     }
 
-    private func excludeFromBackup() {
+    private func excludeFromBackup(_ folder: URL) {
         #if canImport(Darwin)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        var url = directory
+        var url = folder
         try? url.setResourceValues(values)
         #endif
     }
@@ -289,7 +355,8 @@ public struct ProblemAudioStore: Sendable {
     func clips(olderThan cutoff: TimeInterval) -> [URL] {
         let formatter = Self.nameFormatter()
         return clips().filter { clip in
-            formatter.date(from: Self.stamp(of: clip)).map { $0.timeIntervalSince1970 < cutoff } ?? false
+            let stamp = clip.deletingPathExtension().lastPathComponent.dropFirst("problem-".count)
+            return formatter.date(from: String(stamp)).map { $0.timeIntervalSince1970 < cutoff } ?? false
         }
     }
 

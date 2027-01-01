@@ -433,7 +433,7 @@ class CaptionPipeline(
     val recentAudioSamples: FloatArray get() = recentAudio.tail(markedSoundStart, Int.MAX_VALUE)
     private var markedSoundStart = 0L
 
-    /** The sound so far belongs to a conversation that was deleted or cleared from the screen: a problem marked next keeps none of it. */
+    /** The sound so far belongs to the conversation before: a problem marked in the next one keeps none of it. */
     fun forgetRecentSound() {
         markedSoundStart = recentAudio.totalAppended
     }
@@ -2041,7 +2041,6 @@ class CaptionPipeline(
     }
 
     fun clearTranscript() {
-        forgetRecentSound()
         shownLines = ChunkedList.empty()
         discardReplay()
         if (earlyCaptureRun == runID) {

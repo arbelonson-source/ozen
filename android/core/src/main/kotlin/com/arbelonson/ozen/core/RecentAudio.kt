@@ -2,8 +2,12 @@ package com.arbelonson.ozen.core
 
 import java.io.File
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -11,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The last stretch of sound, newest samples kept and oldest dropped, so a
@@ -70,99 +75,110 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
 }
 
 /**
- * Saved clips of a marked problem. The iOS app also excludes the folder from
- * cloud and computer backups; on Android the app must keep [directory] out of
- * backups itself (a no-backup directory or backup rules).
+ * Saved clips of marked problems. Each conversation's clips lie in a folder
+ * named by its ID. Clips of older versions lie loose beside those folders
+ * and keep only their own deletion. The iOS app also excludes the folder
+ * from cloud and computer backups; on Android the app must keep [directory]
+ * out of backups itself (a no-backup directory or backup rules).
+ *
+ * Before a conversation's words are removed, its folder is renamed to
+ * `deleted-…`. What lies in such a folder is nobody's: it goes at once, or
+ * at a later sweep when the phone refused or the app was ended.
+ *
+ * Delete all never waits for the sound: should the folder be unreadable, the
+ * words go and [unfinished] keeps the request. Until it is carried out no
+ * clip is written, so whatever lies here then is from before it.
  */
 class ProblemAudioStore(val directory: File, val keep: Int = 5) {
-    @Volatile private var deletions = 0L
+    private val starts = AtomicLong()
+    private var setAsideFor = 0L
 
     /** The conversations deleted since the app opened: a clip still waiting to be written must not bring the sound of one back. */
     private val deleted = HashSet<UUID>()
+
+    /**
+     * Delete all begins: what was marked until now goes, and what is marked
+     * from now on stays. For the main thread, as the next conversation
+     * starts, so it only counts. [setAside] does the work.
+     */
+    fun startOver() {
+        starts.incrementAndGet()
+    }
 
     // Mark on the UI thread, write on the worker. Delete all either removes
     // a completed write or prevents an older mark from recreating the clip.
     fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): () -> File? {
         if (samples.isEmpty()) return { null }
-        val atMark = deletions
+        val atMark = starts.get()
         return {
             synchronized(this) {
-                if (atMark == deletions) save(samples, sampleRate, at, conversation) else null
+                if (atMark == starts.get()) save(samples, sampleRate, at, conversation) else null
             }
         }
     }
 
-    /**
-     * [conversation] is the one the sound was heard in. The clip carries it
-     * in its name, so it goes when that conversation is deleted. Clips of
-     * older versions name none and keep only their own deletion.
-     */
+    /** [conversation] is the one the sound was heard in. */
     @Synchronized
     fun save(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): File? {
-        if (samples.isEmpty() || conversation in deleted) return null
-        val owner = conversation?.let { "-${it.toString().uppercase(Locale.ROOT)}" }.orEmpty()
-        val file = File(directory, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}$owner.wav")
+        if (samples.isEmpty() || conversation in deleted || !setAside()) return null
+        emptyTrash()
+        val folder = conversation?.let { File(directory, it.toString().uppercase(Locale.ROOT)) } ?: directory
+        val file = File(folder, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}.wav")
         try {
-            directory.mkdirs()
+            folder.mkdirs()
             PrivateFileWrites.write(file, WAVFile.pcm16(samples, sampleRate))
         } catch (_: IOException) {
             return null
         }
         // Never the clip just written: names follow the local clock, and one
         // set back (daylight saving ending, a flight west) names it oldest.
-        for (old in clips().filter { it.name != file.name }.drop(maxOf(keep - 1, 0))) {
-            old.delete()
-        }
+        for (old in clips().filter { it != file }.drop(maxOf(keep - 1, 0))) remove(old)
         return file
     }
 
-    private fun isClip(name: String): Boolean = name.startsWith("problem-") && name.endsWith(".wav")
+    private fun isClip(file: File): Boolean = file.name.startsWith("problem-") && file.name.endsWith(".wav")
 
-    fun clips(): List<File> {
-        if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return emptyList()
-        val names = directory.list()?.toList() ?: emptyList()
-        return names.filter(::isClip)
-            .sortedDescending()
-            .map { File(directory, it) }
-            .filter { Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
+    private fun isConversation(file: File): Boolean = isId(file.name)
+
+    private fun isTrash(file: File): Boolean = file.name.startsWith(TRASH) && isId(file.name.removePrefix(TRASH))
+
+    private fun isId(name: String): Boolean = name.length == 36 && try {
+        UUID.fromString(name)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
     }
 
-    fun remove(file: File) {
-        file.delete()
-    }
-
-    // An unreadable folder must leave Delete all available for another try.
-    fun hasPendingDeletion(): Boolean = deletionTargets()?.isNotEmpty() ?: true
-
-    private fun deletionTargets(): List<File>? = try {
-        val folder = directory.toPath()
+    // A missing folder is empty. An unreadable one must still offer a retry.
+    private fun entries(folder: File): List<File>? = try {
+        val path = folder.toPath()
         when {
-            Files.notExists(folder, NOFOLLOW_LINKS) -> emptyList()
-            !Files.isDirectory(folder, NOFOLLOW_LINKS) -> null
-            else -> directory.listFiles()?.filter { file ->
-                isClip(file.name) || (file.name.startsWith("private-") && file.name.endsWith(".tmp"))
-            }
+            Files.notExists(path, NOFOLLOW_LINKS) -> emptyList()
+            !Files.isDirectory(path, NOFOLLOW_LINKS) -> null
+            else -> folder.listFiles()?.toList()
         }
     } catch (_: SecurityException) {
         null
     }
 
-    /**
-     * Every clip, for "delete all saved conversations": a clip is her
-     * voice, and deleting everything must not leave it behind - nor the
-     * copy a save the system cut short left in the folder.
-     */
-    @Synchronized
-    fun deleteAll() {
-        deletions++
-        val files = deletionTargets() ?: throw IOException("Could not list problem clips")
-        if (files.count { !deleteFile(it) } > 0) throw IOException("Could not delete all problem clips")
+    /** Newest first. */
+    fun clips(): List<File> {
+        val loose = entries(directory).orEmpty()
+        return (loose + loose.filter(::isConversation).flatMap { entries(it).orEmpty() })
+            .filter { isClip(it) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
+            .sortedWith(compareByDescending<File> { it.name }.thenByDescending { it.path })
+    }
+
+    fun remove(file: File) {
+        deleteFile(file)
     }
 
     private fun deleteFile(file: File): Boolean = try {
         val path = file.toPath()
         if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
             Files.deleteIfExists(path)
+            // Only a conversation's folder that is empty now goes with it.
+            file.parentFile?.takeIf(::isConversation)?.delete()
             true
         } else {
             Files.notExists(path, NOFOLLOW_LINKS)
@@ -173,19 +189,93 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
         false
     }
 
-    /** The conversations that still have a clip here. */
-    internal fun conversations(): Set<UUID> = deletionTargets().orEmpty().mapNotNullTo(HashSet()) { conversation(it.name) }
-
-    private fun clips(of: Set<UUID>): List<File>? = deletionTargets()?.filter { file -> conversation(file.name)?.let { it in of } == true }
-
-    internal fun hasClips(of: Set<UUID>): Boolean = clips(of)?.isNotEmpty() ?: true
-
-    /** Takes the clips of deleted conversations, and refuses any still waiting to be written. False when one could not go. */
+    /** Takes a conversation's sound out of use before its words go. False when it can't be moved: then the words must stay too. */
     @Synchronized
-    internal fun deleteClips(of: Set<UUID>): Boolean {
-        if (of.isEmpty()) return true
-        deleted += of
-        return clips(of)?.count { !deleteFile(it) } == 0
+    internal fun discard(conversation: UUID): Boolean {
+        if (!moveToTrash(File(directory, conversation.toString().uppercase(Locale.ROOT)))) return false
+        deleted += conversation
+        return true
+    }
+
+    /** Its words could not be removed after all, so it can be marked again. */
+    @Synchronized
+    internal fun restore(conversation: UUID) {
+        deleted -= conversation
+    }
+
+    private fun moveToTrash(folder: File): Boolean = try {
+        if (Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) {
+            Files.move(folder.toPath(), File(directory, TRASH + UUID.randomUUID()).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        }
+        true
+    } catch (_: NoSuchFileException) {
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** Removes what is nobody's any more: the sound of deleted conversations and copies of writes that were cut short. False when some of it stays. */
+    @Synchronized
+    internal fun emptyTrash(): Boolean {
+        if (!setAside()) return false
+        val entries = entries(directory) ?: return false
+        val copies = (listOf(directory) + entries.filter(::isConversation)).flatMap(PrivateFileWrites::leftovers)
+        return (entries.filter(::isTrash).map(::deleteTree) + copies.map(::deleteFile)).all { it }
+    }
+
+    private fun deleteTree(folder: File): Boolean = try {
+        // Without FOLLOW_LINKS a link is removed itself, never what it leads to.
+        val paths = Files.walk(folder.toPath()).use { found -> found.toArray().map { it as Path } }
+        paths.asReversed().map { path -> runCatching { Files.delete(path) }.isSuccess }.all { it }
+    } catch (_: IOException) {
+        false
+    } catch (_: UncheckedIOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    // An unreadable folder must leave Delete all available for another try.
+    fun hasPendingDeletion(): Boolean {
+        val entries = entries(directory) ?: return true
+        return unfinished.exists() || entries.any { isClip(it) || isConversation(it) || isTrash(it) } || PrivateFileWrites.leftovers(directory).isNotEmpty()
+    }
+
+    private val unfinished = File(directory.absoluteFile.parentFile, "${directory.name}.delete-all")
+
+    /** The first step of Delete all, before any words go. What can't be moved now is moved before anything else is done here. */
+    @Synchronized
+    internal fun setAside(): Boolean {
+        val start = starts.get()
+        if (setAsideFor == start && !unfinished.exists()) return true
+        val entries = entries(directory)
+        entries.orEmpty().filter(::isClip).forEach(::deleteFile)
+        val moved = entries != null && entries.filter(::isConversation).map(::moveToTrash).all { it }
+        try {
+            if (moved) unfinished.delete() else unfinished.createNewFile()
+        } catch (_: IOException) {
+        }
+        if (moved) setAsideFor = start
+        return moved
+    }
+
+    /**
+     * Every clip, for "delete all saved conversations": a clip is her
+     * voice, and deleting everything must not leave it behind - nor the
+     * copy a save the system cut short left in the folder.
+     */
+    @Synchronized
+    fun deleteAll() {
+        startOver()
+        finishDeleteAll()
+    }
+
+    /** The last step of Delete all. What was marked since it began stays. Throws when something older is left. */
+    @Synchronized
+    fun finishDeleteAll() {
+        if (!emptyTrash() || entries(directory).orEmpty().any(::isClip)) throw IOException("Could not delete all problem clips")
     }
 
     /**
@@ -193,13 +283,14 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
      * her saved conversations instead of staying on the phone for good.
      * [olderThan] is a cutoff in seconds since 1970.
      */
-    fun deleteClips(olderThan: Double): Int = clips(olderThan).count { it.delete() }
+    fun deleteClips(olderThan: Double): Int = clips(olderThan).count(::deleteFile)
 
     internal fun clips(olderThan: Double): List<File> {
         val formatter = nameFormatter()
         return clips().filter { clip ->
             try {
-                LocalDateTime.parse(stamp(clip.name), formatter).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() / 1000.0 < olderThan
+                val at = LocalDateTime.parse(clip.name.removeSuffix(".wav").removePrefix("problem-"), formatter)
+                at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() / 1000.0 < olderThan
             } catch (_: DateTimeParseException) {
                 false
             }
@@ -208,21 +299,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
 
     private fun nameFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.ROOT)
 
-    companion object {
-        /** The moment in a clip's name, without the conversation it belongs to. */
-        fun stamp(name: String): String {
-            val text = name.removeSuffix(".wav").removePrefix("problem-")
-            return if (conversation(name) == null) text else text.take(17)
-        }
-
-        private fun conversation(name: String): UUID? {
-            val text = name.removeSuffix(".wav").removePrefix("problem-")
-            if (text.length != 54 || text[17] != '-') return null
-            return try {
-                UUID.fromString(text.substring(18))
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-        }
+    private companion object {
+        const val TRASH = "deleted-"
     }
 }

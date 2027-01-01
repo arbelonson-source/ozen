@@ -266,8 +266,14 @@ object HistoryTexts {
             )
         }
         if (retention == HistoryRetention.Forever) return base
-        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.")
+        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.") + " " + clipsExpireNote()
     }
+
+    /** Follows the promise to keep starred and named conversations. */
+    fun clipsExpireNote(): String = tr(
+        "קטעי קול שנשמרו בסימון בעיה נמחקים אחרי הזמן הזה, גם בשיחות האלה.",
+        "Sound clips from marked problems are deleted after this time, even in those conversations.",
+    )
 
     fun expiryWarning(count: Int): String = when (count) {
         1 -> tr("שיחה ישנה אחת תימחק עכשיו", "1 old conversation will be deleted now")

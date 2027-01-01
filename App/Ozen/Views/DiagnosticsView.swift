@@ -27,7 +27,7 @@ struct DiagnosticsView: View {
     @State private var builtInRecognition: String?
 
     static func clipTitle(_ clip: URL) -> String {
-        let stamp = ProblemAudioStore.stamp(of: clip)
+        let stamp = clip.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "problem-", with: "")
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
         parser.dateFormat = "yyyy-MM-dd-HHmmss"
