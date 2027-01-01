@@ -494,6 +494,7 @@ class PhasePresentation private constructor(
                 )
             }
             if (offerBackup && failure.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable &&
+                failure.engineUnavailability?.detail != HomeServer.WAITING_APPROVAL &&
                 !HomeServer.refusedPlainAddress(failure.engineUnavailability) &&
                 !HomeServer.missingAddress(failure.engineUnavailability)
             ) {
@@ -777,7 +778,9 @@ class PhasePresentation private constructor(
                 // The phone itself refuses a plain ws:// address out on the
                 // internet, before asking: the computer may well be on, and
                 // only the address in Settings can change that.
-                EngineUnavailability.Kind.HomeServerUnreachable -> if (HomeServer.missingAddress(engineFailure)) {
+                EngineUnavailability.Kind.HomeServerUnreachable -> if (engineFailure.detail == HomeServer.WAITING_APPROVAL) {
+                    PhasePresentation(title = HomeServer.waitingText(), detail = null, systemImage = "desktopcomputer", tint = PhaseTint.Attention, action = Action.OpenEngineSettings)
+                } else if (HomeServer.missingAddress(engineFailure)) {
                     PhasePresentation(
                         title = HomeServer.rejectionTitle(engineFailure.detail),
                         detail = tr("בקשו ממי שהגדיר את הטלפון לסרוק שוב את קוד ה־QR · הקישו כדי לפתוח את ההגדרות", "Ask whoever set up the phone to scan the QR code again · Tap for Settings"),

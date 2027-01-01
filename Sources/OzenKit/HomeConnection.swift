@@ -1,6 +1,23 @@
 import Foundation
 
+enum HomeQuestion: Error {
+    case waiting, declined
+    @TaskLocal static var starting = false
+}
+
+extension TranscriptionEngine {
+    func prepareForCaptions(
+        languageCode: String, progress: @escaping @Sendable (EnginePreparationProgress) -> Void
+    ) async -> EngineAvailability {
+        guard self is HomeServerEngine else { return await prepare(languageCode: languageCode, progress: progress) }
+        return await HomeQuestion.$starting.withValue(true) {
+            await prepare(languageCode: languageCode, progress: progress)
+        }
+    }
+}
+
 public struct HomeConnection: HomeServerConnecting {
+    private let approved: @Sendable () async -> Bool
     private let base: any HomeServerConnecting
     private let discover: @Sendable (URL) async -> String?
     private let allowPlain: @Sendable () async -> Bool
@@ -10,10 +27,12 @@ public struct HomeConnection: HomeServerConnecting {
     public init(
         base: any HomeServerConnecting,
         discover: @escaping @Sendable (URL) async -> String?,
+        approved: @escaping @Sendable () async -> Bool = { false },
         allowPlain: @escaping @Sendable () async -> Bool,
         remember: @escaping @Sendable (URL, String) async -> Bool,
         savedPin: @escaping @Sendable (URL) async throws -> String? = { _ in nil }
     ) {
+        self.approved = approved
         self.base = base
         self.discover = discover
         self.allowPlain = allowPlain
@@ -42,7 +61,8 @@ public struct HomeConnection: HomeServerConnecting {
         try Task.checkCancellation()
         if let pin = try await savedPin(secure) { return try await base.open(secure, pinnedTo: pin) }
         guard let found else {
-            guard await allowPlain() else { throw URLError(.cancelled) }
+            if HomeQuestion.starting, !(await approved()) { throw HomeQuestion.waiting }
+            guard await allowPlain() else { throw HomeQuestion.declined }
             try Task.checkCancellation()
             return try await base.open(url)
         }

@@ -1367,7 +1367,7 @@ class CaptionPipeline(
             // download that began on Wi-Fi went on over the phone plan when
             // Wi-Fi dropped between two of the model's files.
             engine.setCellularDownloadAllowed(allowCellular)
-            engine.prepare(settings.languageCode) { progress ->
+            engine.prepareForCaptions(settings.languageCode) { progress ->
                 scope.launch {
                     // Abandoned, with a later start waiting for it to finish.
                     if (runID != run && showToWaitingStart(progress)) return@launch
@@ -4620,7 +4620,9 @@ class CaptionPipeline(
             var answered = 0
             var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                if (checkStarted != null || coverDetail != HomeServer.WAITING_APPROVAL) {
+                    delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                }
                 checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
@@ -4633,6 +4635,13 @@ class CaptionPipeline(
                 (server as? HomeServerEngine)?.forgetVerified()
                 val answer = server.checkAvailability(chosen.languageCode)
                 val covered = coveredSettings
+                if (coverDetail == HomeServer.WAITING_APPROVAL && isActive && isCoveringForCloud &&
+                    covered != null && engineCacheKey(covered) == engineCacheKey(chosen) &&
+                    answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable
+                ) {
+                    coverDetail = answer.unavailability?.detail
+                    onCaptionsChanged?.invoke()
+                }
                 if (refusedAfterWaiting(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
                     isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
                 ) {
@@ -5535,6 +5544,7 @@ class CaptionPipeline(
         listeningSince = null
         cancelScheduledRetry()
         if (systemInterrupted) return null
+        if (failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL) return null
         val delaySeconds = recovery.nextDelay(failure) ?: return null
         scheduledRetry = ScheduledRetry(now() + delaySeconds, recovery.attempts)
         return delaySeconds
@@ -5983,9 +5993,11 @@ class CaptionPipeline(
             retryWait.whileDue {
                 val pace = WaitingPace(homeServerWaitSeconds, alreadyWaited = outageWaited)
                 var seen = nudgedAtFailure
+                var askNow = failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL
                 var heldRefusal: Pair<String, EngineAvailability>? = null
                 while (isActive) {
-                    nextCheckWait(pace, seen, "the home computer")
+                    if (!askNow) nextCheckWait(pace, seen, "the home computer")
+                    askNow = false
                     seen = retryWait.nudged
                     val current = phase
                     if (!isActive || current !is PipelinePhase.Failed || current.reason != failure) return@launch
@@ -6004,7 +6016,9 @@ class CaptionPipeline(
                     if (heldRefusal?.first != key) heldRefusal = null
                     val answer = heldRefusal?.second ?: cachedEngine(chosen).checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive &&
+                    val answeredQuestion = failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL &&
+                        answer is EngineAvailability.Unavailable
+                    if ((answeredQuestion || refusedAfterWaiting(failure.engineUnavailability, answer)) && isActive &&
                         !systemInterrupted && !isRecordingVoice && still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         if (settingsInUse?.let { engineCacheKey(it) } != key) continue
@@ -6012,7 +6026,7 @@ class CaptionPipeline(
                             heldRefusal = key to answer
                             continue
                         }
-                        logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
+                        if (!answeredQuestion) logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
                         showRefusal(answer)
                         return@launch

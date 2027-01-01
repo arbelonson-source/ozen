@@ -1,5 +1,7 @@
 {
  "amharic": {
+  "Waiting for your approval to connect to the home computer without encryption.": "ከቤት ኮምፒዩተር ጋር ያለ ምስጠራ ለመገናኘት የእርስዎን ፈቃድ በመጠበቅ ላይ።",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "ግንኙነቱ አልተመሰጠረም። የQR ኮዱን እንደገና ይቃኙ ወይም በኮምፒዩተሩ ላይ Ozenን ያዘምኑ።",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "ያለ ምስጠራ ይገናኝ? በሌሎች አውታረ መረቦችም ቢሆን በ%1 አድራሻ ያለ ማንኛውም ኮምፒዩተር የውይይቶችዎን ድምፅ ሊቀበል ይችላል። በደህና ለመገናኘት በኮምፒዩተርዎ ላይ ያለውን የQR ኮድ ይቃኙ።",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "ይህን ድምፅ መለየት አልተቻለም። የሚናገሩት ቃላት አሁንም ሊታዩ ይችላሉ። “ተናጋሪ መጨመር” ይምረጡና ተመሳሳዩን ስም ይጠቀሙ።",
   "Big letters can’t open over this screen. Finish here first, then try again.": "ትላልቅ ፊደላት በዚህ ስክሪን ላይ ሊከፈቱ አይችሉም። መጀመሪያ እዚህ ይጨርሱ፣ ከዚያ እንደገና ይሞክሩ።",
@@ -1317,6 +1319,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Waiting for your approval to connect to the home computer without encryption.": "بانتظار موافقتكم على الاتصال بكمبيوتر البيت دون تشفير.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "الاتصال غير مشفّر. امسحوا رمز QR مجددًا أو حدّثوا Ozen على الكمبيوتر.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "الاتصال دون تشفير؟ قد يتلقى أي كمبيوتر يحمل العنوان %1 صوت محادثاتكم، حتى على شبكات أخرى. للاتصال بأمان، امسحوا رمز QR الظاهر على الكمبيوتر الخاص بكم.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "يتعذر التعرّف على هذا الصوت. قد يستمر ظهور كلام هذا الشخص. اختاروا «إضافة متحدث» واستخدموا الاسم نفسه.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "لا يمكن فتح الحروف الكبيرة فوق هذه الشاشة. أنهوا هنا أولًا، ثم حاولوا مرة أخرى.",
@@ -2634,6 +2638,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Waiting for your approval to connect to the home computer without encryption.": "正在等待您同意在不加密的情况下连接家里的电脑。",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "连接未加密。请重新扫描二维码或更新电脑上的 Ozen。",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "要在不加密的情况下连接吗？即使在其他网络上，地址为 %1 的任何电脑都可能收到你的谈话声音。安全的连接方式是扫描你电脑上的二维码。",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "无法识别此声音。此人说的话仍可能显示在字幕中。请选择“添加说话人”并使用相同的名字。",
   "Big letters can’t open over this screen. Finish here first, then try again.": "无法在此页面上打开大字体。请先完成这里的操作，然后再试一次。",
@@ -3951,6 +3957,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Waiting for your approval to connect to the home computer without encryption.": "En attente de votre accord pour se connecter à l’ordinateur de la maison sans chiffrement.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "La connexion n’est pas chiffrée. Scannez à nouveau le code QR ou mettez à jour Ozen sur l’ordinateur.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "Se connecter sans chiffrement ? Tout ordinateur à l’adresse %1 pourrait recevoir le son de vos conversations, même sur d’autres réseaux. Pour vous connecter en toute sécurité, scannez le code QR sur votre ordinateur.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Cette voix n’est pas reconnue. Les paroles de cette personne peuvent encore apparaître. Choisissez « Ajouter un interlocuteur » et utilisez le même nom.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Les grandes lettres ne peuvent pas s’ouvrir par-dessus cet écran. Terminez d’abord ici, puis réessayez.",
@@ -5268,6 +5276,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Waiting for your approval to connect to the home computer without encryption.": "Warten auf Ihre Zustimmung zur unverschlüsselten Verbindung mit dem Heimcomputer.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "Die Verbindung ist nicht verschlüsselt. Scannen Sie den QR-Code erneut oder aktualisieren Sie Ozen auf dem Computer.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "Ohne Verschlüsselung verbinden? Jeder Computer mit der Adresse %1 könnte den Ton Ihrer Gespräche empfangen, auch in anderen Netzwerken. Für eine sichere Verbindung scannen Sie den QR-Code auf Ihrem Computer.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Diese Stimme wird nicht erkannt. Die Worte dieser Person können weiterhin erscheinen. Wählen Sie „Sprecher hinzufügen“ und verwenden Sie denselben Namen.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Die großen Buchstaben können sich nicht über diesem Bildschirm öffnen. Schließen Sie zuerst hier ab und versuchen Sie es dann erneut.",
@@ -6585,6 +6595,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Waiting for your approval to connect to the home computer without encryption.": "बिना एन्क्रिप्शन के घर के कंप्यूटर से जुड़ने के लिए आपकी मंज़ूरी का इंतज़ार है।",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "कनेक्शन एन्क्रिप्ट नहीं है। QR कोड फिर से स्कैन करें या कंप्यूटर पर Ozen अपडेट करें।",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "बिना एन्क्रिप्शन के कनेक्ट करें? %1 पते वाले किसी भी कंप्यूटर को आपकी बातचीत की आवाज़ मिल सकती है, दूसरे नेटवर्क पर भी। सुरक्षित तरीके से कनेक्ट करने के लिए अपने कंप्यूटर पर दिख रहा QR कोड स्कैन करें।",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "इस आवाज़ को पहचाना नहीं जा सकता। इस व्यक्ति की बातें अब भी दिखाई दे सकती हैं। “बोलने वाला जोड़ें” चुनें और उसी नाम का इस्तेमाल करें।",
   "Big letters can’t open over this screen. Finish here first, then try again.": "बड़े अक्षर इस स्क्रीन के ऊपर नहीं खुल सकते। पहले यहाँ का काम पूरा करें, फिर दोबारा कोशिश करें।",
@@ -7902,6 +7914,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Waiting for your approval to connect to the home computer without encryption.": "A aguardar a sua autorização para ligar ao computador de casa sem encriptação.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "A ligação não está encriptada. Volte a ler o código QR ou atualize o Ozen no computador.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "Ligar sem encriptação? Qualquer computador com o endereço %1 poderá receber o som das suas conversas, mesmo noutras redes. Para estabelecer uma ligação segura, leia o código QR no seu computador.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Não é possível reconhecer esta voz. As palavras desta pessoa podem continuar a aparecer. Escolha «Adicionar orador» e use o mesmo nome.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "As letras grandes não podem abrir por cima deste ecrã. Termine primeiro aqui e depois tente de novo.",
@@ -9219,6 +9233,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Waiting for your approval to connect to the home computer without encryption.": "Ждём вашего согласия на подключение к домашнему компьютеру без шифрования.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "Соединение не зашифровано. Снова отсканируйте QR-код или обновите Ozen на компьютере.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "Подключиться без шифрования? Любой компьютер с адресом %1 может получить звук ваших разговоров даже в других сетях. Для безопасного подключения отсканируйте QR-код на своём компьютере.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Этот голос не удаётся распознать. Слова этого человека могут по-прежнему появляться в субтитрах. Выберите «Добавить говорящего» и введите то же имя.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Крупные буквы не могут открыться поверх этого экрана. Сначала закончите здесь, затем попробуйте снова.",
@@ -10536,6 +10552,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Waiting for your approval to connect to the home computer without encryption.": "Esperando su autorización para conectar con el ordenador de casa sin cifrado.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "La conexión no está cifrada. Vuelva a escanear el código QR o actualice Ozen en el ordenador.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "¿Conectar sin cifrado? Cualquier ordenador con la dirección %1 podría recibir el audio de sus conversaciones, incluso en otras redes. Para conectarse de forma segura, escanee el código QR de su ordenador.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "No se puede reconocer esta voz. Las palabras de esta persona aún pueden aparecer. Elige «Añadir interlocutor» y usa el mismo nombre.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Las letras grandes no se pueden abrir encima de esta pantalla. Termina primero aquí y vuelve a intentarlo.",
@@ -11853,6 +11871,8 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Waiting for your approval to connect to the home computer without encryption.": "Чекаємо на вашу згоду на підключення до домашнього комп’ютера без шифрування.",
+  "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.": "З’єднання не зашифроване. Ще раз відскануйте QR-код або оновіть Ozen на комп’ютері.",
   "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.": "Підключитися без шифрування? Будь-який комп’ютер з адресою %1 може отримати звук ваших розмов навіть в інших мережах. Для безпечного підключення відскануйте QR-код на своєму комп’ютері.",
   "This voice cannot be recognized. Their words may still appear. Choose “Add speaker” and use the same name.": "Не вдається розпізнати цей голос. Слова цієї людини можуть і далі з’являтися в субтитрах. Виберіть «Додати мовця» й введіть те саме ім’я.",
   "Big letters can’t open over this screen. Finish here first, then try again.": "Великі літери не можуть відкритися поверх цього екрана. Спершу закінчіть тут, а потім спробуйте знову.",

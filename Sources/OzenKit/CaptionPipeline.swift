@@ -1201,7 +1201,7 @@ public final class CaptionPipeline {
         // download that began on Wi-Fi went on over the phone plan when
         // Wi-Fi dropped between two of the model's files.
         await engine.setCellularDownloadAllowed(allowCellular)
-        let availability = await engine.prepare(languageCode: settings.languageCode) { [weak self] progress in
+        let availability = await engine.prepareForCaptions(languageCode: settings.languageCode) { [weak self] progress in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Abandoned, with a later start waiting for it to finish.
@@ -5132,7 +5132,7 @@ public final class CaptionPipeline {
                     sinceFallBack: ready.duration(to: self?.homeClock() ?? .now), sinceLastStart: checkStarted?.duration(to: .now), answered: answered
                 ) else { return }
                 guard let sleep = self?.homeServerCheckSleep else { return }
-                await sleep(wait)
+                if checkStarted != nil || self?.coverDetail != HomeServer.waitingApproval { await sleep(wait) }
                 checkStarted = .now
                 guard !Task.isCancelled, let self, self.isCoveringForCloud,
                       let chosen = self.coveredSettings, chosen.engine == .homeServer
@@ -5144,6 +5144,12 @@ public final class CaptionPipeline {
                 // memory of the last one, not from the computer.
                 await server.forgetApproval()
                 let answer = await server.checkAvailability(languageCode: chosen.languageCode)
+                if self.coverDetail == HomeServer.waitingApproval, !Task.isCancelled, self.isCoveringForCloud,
+                   let covered = self.coveredSettings, self.engineCacheKey(covered) == self.engineCacheKey(chosen),
+                   answer.unavailability?.kind == .homeServerUnreachable {
+                    self.coverDetail = answer.unavailability?.detail
+                    self.onCaptionsChanged?()
+                }
                 let waitingFor = self.coverReason.map { EngineUnavailability(kind: $0, detail: self.coverDetail ?? "") }
                 if Self.refusedAfterWaiting(waitingFor, answer: answer), !Task.isCancelled, self.isCoveringForCloud,
                    let covered = self.coveredSettings, self.engineCacheKey(covered) == self.engineCacheKey(chosen) {
@@ -5890,7 +5896,8 @@ public final class CaptionPipeline {
         listeningSince = nil
         cancelScheduledRetry()
         guard !systemInterrupted, failure.silentInput != .externalOrUnknown else { return }
-        guard let delay = recovery.nextDelay(for: failure) else {
+        guard failure.engineUnavailability?.detail != HomeServer.waitingApproval,
+              let delay = recovery.nextDelay(for: failure) else {
             coverOnceRetriesRunOut(after: failure)
             let kind = failure.engineUnavailability?.kind
             let phoneWrites = activeSettings.map { PhoneModelLanguage.anyModelWrites($0.spokenLanguage) } ?? true
@@ -6307,11 +6314,15 @@ public final class CaptionPipeline {
         homeServerRecheck = Task { [weak self] in
             guard var pace = self?.waitingPace(from: self?.homeServerWaitSeconds) else { return }
             var seen = nudgedAtFailure
+            var askNow = failure.engineUnavailability?.detail == HomeServer.waitingApproval
             var heldRefusal: (key: String, answer: EngineAvailability)?
             while !Task.isCancelled {
-                guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
-                await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
-                self?.startOverIfCutShort(&pace, since: seen, asking: "the home computer")
+                if !askNow {
+                    guard let sleep = self?.sleepBeforeNextCheck(&pace, since: seen) else { return }
+                    await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+                    self?.startOverIfCutShort(&pace, since: seen, asking: "the home computer")
+                }
+                askNow = false
                 seen = self?.waitNudges ?? seen
                 guard !Task.isCancelled, let self, case .failed(let current) = self.phase, current == failure else { return }
                 // Read again on every pass: a backup model picked, a name
@@ -6332,7 +6343,9 @@ public final class CaptionPipeline {
                     heldRefusal = nil
                     answer = await self.cachedEngine(for: chosen).checkAvailability(languageCode: chosen.languageCode)
                 }
-                if Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer), let refusal = answer.unavailability,
+                let answeredQuestion = failure.engineUnavailability?.detail == HomeServer.waitingApproval && answer.unavailability != nil
+                if answeredQuestion || Self.refusedAfterWaiting(failure.engineUnavailability, answer: answer),
+                   let refusal = answer.unavailability,
                    !Task.isCancelled, !self.systemInterrupted, !self.isRecordingVoice,
                    case .failed(let still) = self.phase, still == failure {
                     guard let latest = self.activeSettings, self.engineCacheKey(latest) == key else { continue }
@@ -6342,7 +6355,7 @@ public final class CaptionPipeline {
                         heldRefusal = (key, answer)
                         continue
                     }
-                    self.logEvent(.note("the home computer answers again but refuses the pairing, showing it"))
+                    if !answeredQuestion { self.logEvent(.note("the home computer answers again but refuses the pairing, showing it")) }
                     self.homeServerRecheck = nil
                     self.fail(.engineUnavailable, detail: refusal.detail, engineUnavailability: refusal)
                     return

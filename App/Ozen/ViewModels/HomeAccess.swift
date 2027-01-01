@@ -11,7 +11,8 @@ final class HomeAccess {
     private var declined = false
     private var generation = UUID()
     private var expiry: Task<Void, Never>?
-    private var waiting: [CheckedContinuation<Bool, Never>] = []
+    private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    var waiterCount: Int { waiting.count }
     private let preference = "allowedPlainHomeAddress"
 
     private let defaults: UserDefaults
@@ -36,7 +37,7 @@ final class HomeAccess {
         let allowed = yes && owner?.settings.homeServerAddress == question
         if allowed { defaults.set(question, forKey: preference) }
         declined = !allowed
-        let requests = waiting
+        let requests = waiting.values
         waiting.removeAll()
         for request in requests { request.resume(returning: allowed) }
     }
@@ -44,17 +45,37 @@ final class HomeAccess {
     private func allowed(_ address: String, _ id: UUID, explicit: Bool) async -> Bool {
         guard let owner, generation == id, owner.settings.homeServerAddress == address else { return false }
         if defaults.string(forKey: preference) == address { return true }
-        guard !declined, explicit || !owner.isListening else { return false }
-        let confirmed = await withCheckedContinuation { continuation in
-            waiting.append(continuation)
-            guard question == nil else { return }
-            question = address
-            expiry = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(120)) } catch { return }
-                self?.answer(false)
+        guard !declined, explicit || !owner.isListening || owner.pipeline.coverDetail == HomeServer.waitingApproval else { return false }
+        let request = UUID()
+        let confirmed: Bool = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: false); return }
+                waiting[request] = continuation
+                guard question == nil else { return }
+                question = address
+                expiry = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(120)) } catch { return }
+                    self?.answer(false)
+                }
             }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel(request) }
         }
-        return confirmed && generation == id && owner.settings.homeServerAddress == address
+        return confirmed && !Task.isCancelled && generation == id && owner.settings.homeServerAddress == address
+    }
+
+    private func cancel(_ request: UUID) {
+        guard let continuation = waiting.removeValue(forKey: request) else { return }
+        if waiting.isEmpty {
+            expiry?.cancel()
+            expiry = nil
+            question = nil
+        }
+        continuation.resume(returning: false)
+    }
+
+    private func approved(_ address: String, _ id: UUID) -> Bool {
+        generation == id && defaults.string(forKey: preference) == address
     }
 
     func connector(
@@ -69,7 +90,11 @@ final class HomeAccess {
             return HomeConnection(
                 base: base,
                 discover: discover,
-                allowPlain: { await self.allowed(address, id, explicit: explicit) && !reviewing },
+                approved: { await self.approved(address, id) },
+                allowPlain: {
+                    if reviewing && !explicit { return false }
+                    return await self.allowed(address, id, explicit: explicit) && !reviewing
+                },
                 remember: { secure, pin in await self.remember(address, id, secure, pin) },
                 savedPin: { secure in try await self.saved(address, id, secure) }
             )

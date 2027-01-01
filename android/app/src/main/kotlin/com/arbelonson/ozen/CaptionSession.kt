@@ -2431,7 +2431,9 @@ class CaptionSession(
     private fun homeComputerEngine(settings: AppSettings, explicit: Boolean = false, reviewing: Boolean = false) = HomeServerEngine(
         address = settings.homeServerAddress,
         token = { homeServerCode.readFor(homeAccess.current(settings)) },
-        connector = homeAccess.connector(settings, reviewing) { explicit || !pipeline.phase.isListening },
+        connector = homeAccess.connector(settings, reviewing) {
+            explicit || !reviewing && (!pipeline.phase.isListening || pipeline.coverDetail == HomeServer.WAITING_APPROVAL)
+        },
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,

@@ -298,6 +298,7 @@ struct PhasePresentation {
                 )
             }
             if offerBackup, failure.engineUnavailability?.kind == .homeServerUnreachable,
+               failure.engineUnavailability?.detail != HomeServer.waitingApproval,
                !HomeServer.refusedPlainAddress(failure.engineUnavailability),
                !HomeServer.missingAddress(failure.engineUnavailability) {
                 // Without the phone's own model nothing can cover for the
@@ -509,6 +510,8 @@ struct PhasePresentation {
                 tint: .orange,
                 action: .retry
             )
+        case .homeServerUnreachable where engineFailure?.detail == HomeServer.waitingApproval:
+            self.init(title: HomeServer.waitingText(), detail: nil, systemImage: "desktopcomputer", tint: .orange, action: .openEngineSettings)
         case .homeServerUnreachable where HomeServer.missingAddress(engineFailure):
             self.init(
                 title: HomeServer.rejectionTitle(detail: engineFailure?.detail),

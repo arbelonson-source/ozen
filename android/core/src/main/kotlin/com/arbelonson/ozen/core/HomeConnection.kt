@@ -5,11 +5,24 @@ import java.net.URI
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
+internal class HomeQuestion(val pending: Boolean) : IOException()
+
+private object StartingHome : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    object Key : kotlin.coroutines.CoroutineContext.Key<StartingHome>
+}
+
+internal suspend fun TranscriptionEngine.prepareForCaptions(
+    languageCode: String, progress: (EnginePreparationProgress) -> Unit,
+): EngineAvailability = if (this is HomeServerEngine) {
+    kotlinx.coroutines.withContext(StartingHome) { prepare(languageCode, progress) }
+} else prepare(languageCode, progress)
+
 class HomeConnection(
     private val base: HomeServerConnecting,
     private val discover: suspend (URI) -> String?,
     private val allowPlain: suspend () -> Boolean,
     private val remember: suspend (URI, String) -> Boolean,
+    private val approved: () -> Boolean = { false },
     private val savedPin: suspend (URI) -> String? = { null },
 ) : HomeServerConnecting {
     override suspend fun openPinned(url: URI, certificatePin: String) = base.openPinned(url, certificatePin)
@@ -22,7 +35,8 @@ class HomeConnection(
         coroutineContext.ensureActive()
         savedPin(secure)?.let { return base.openPinned(secure, it) }
         if (pin == null) {
-            if (!allowPlain()) throw IOException()
+            if (coroutineContext[StartingHome.Key] != null && !approved()) throw HomeQuestion(true)
+            if (!allowPlain()) throw HomeQuestion(false)
             coroutineContext.ensureActive()
             return base.open(url)
         }

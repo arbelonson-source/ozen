@@ -52,12 +52,13 @@ internal class HomeAccess(
         return HomeConnection(
             base,
             discover = discover,
+            approved = { choices.getString("allowed", null) == approvalKey(target) },
             savedPin = {
                 val active = current(target)
                 if (!same(active, settings.current.value)) throw IOException()
                 active.homeServerCertificatePin
             },
-            allowPlain = { allowed(target, canAsk) && !reviewing },
+            allowPlain = { (!reviewing || canAsk()) && allowed(target, canAsk) && !reviewing },
             remember = { secure, pin -> remember(target, secure, pin) },
         )
     }
@@ -76,9 +77,11 @@ internal class HomeAccess(
         }
     }
 
+    private fun approvalKey(target: AppSettings) = "${target.homeServerCodeId}|${target.homeServerAddress}"
+
     private suspend fun allowed(target: AppSettings, canAsk: () -> Boolean) = withContext(main) {
         if (!same(target, settings.current.value)) return@withContext false
-        val key = "${target.homeServerCodeId}|${target.homeServerAddress}"
+        val key = approvalKey(target)
         if (choices.getString("allowed", null) == key) return@withContext true
         val shown = question.value
         val request = if (shown != null && same(target, shown.target)) shown else {

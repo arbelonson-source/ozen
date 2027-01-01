@@ -858,7 +858,7 @@ struct SettingsView: View {
         case .connected:
             Label(text, systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.readable(.green))
-        case .codeRefused, .pairingChanged:
+        case .codeRefused, .pairingChanged, .declined:
             Label(text, systemImage: "key.slash")
                 .foregroundStyle(.readable(.red))
         case .unreachable:
@@ -882,6 +882,7 @@ struct SettingsView: View {
             tr("מחובר: המחשב ענה תוך %1 אלפיות שנייה", "Connected: the computer answered in %1 ms", args: ["\(milliseconds)"])
         case .codeRefused:
             tr("המחשב ענה, אבל לא קיבל את הקוד. סרקו שוב את קוד ה־QR או הקלידו את הקוד מחדש.", "The computer answered but didn’t accept the code. Scan the QR code again or retype the code.")
+        case .declined: HomeServer.declinedText()
         case .pairingChanged:
             HomeServer.pairingChangedText()
         case .unreachable:
