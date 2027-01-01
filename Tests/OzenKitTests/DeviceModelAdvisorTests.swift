@@ -330,8 +330,7 @@ struct DeviceModelAdvisorTests {
     func firstCheckOtherLanguage() {
         let check = Self.check(Self.base)
         let untouched = WhisperModelCatalog.recommendedVariant(for: .english)
-        let expected = DeviceModelAdvisor.recommendedVariant(for: .english, on: check)
         let got = DeviceModelAdvisor.variantAfterFirstCheck(current: untouched, language: .english, check: check)
-        #expect(got == (expected == untouched ? nil : expected))
+        #expect(got == "base")
     }
 }

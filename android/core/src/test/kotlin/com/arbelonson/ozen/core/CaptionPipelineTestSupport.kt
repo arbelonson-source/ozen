@@ -229,6 +229,8 @@ class FakeEngine(
      */
     var prepareGate: PrepareGate? = null
     var afterProgressGate: PrepareGate? = null
+    var reportLate: ((EnginePreparationProgress) -> Unit)? = null
+        private set
 
     /** Waits this long between progress reports, as a real download does. */
     var progressSpacing: Duration? = null
@@ -273,6 +275,7 @@ class FakeEngine(
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         if (!ignoresCancellation) hop()
+        reportLate = progress
         prepareCount += 1
         val gate = prepareGate
         if (gate != null) {

@@ -63,10 +63,18 @@ class SampleRateConverterTest {
     }
 
     @Test
-    fun `a voice just under 8 kHz at 48 kHz is kept`() {
+    fun `3 kHz at 48 kHz is kept`() {
         val converted = SampleRateConverter.convert(tone(3_000.0, 48_000), from = 48_000)
         assertTrue(abs(rms(middle(converted)) - 0.5 / sqrt(2.0)) < 0.01, "rms ${rms(middle(converted))}")
         assertTrue(abs(hertz(converted, 16_000) - 3_000.0) < 10.0, "${hertz(converted, 16_000)} Hz")
+    }
+
+    @Test
+    fun `7 kHz just below the 8 kHz limit keeps its pitch and at least 90 percent of its level`() {
+        val converted = SampleRateConverter.convert(tone(7_000.0, 48_000), from = 48_000)
+        val level = rms(middle(converted))
+        assertTrue(level >= 0.9 * 0.5 / sqrt(2.0), "rms $level")
+        assertTrue(abs(hertz(converted, 16_000) - 7_000.0) < 10.0, "${hertz(converted, 16_000)} Hz")
     }
 
     @Test
