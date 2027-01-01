@@ -480,7 +480,7 @@ private fun CaptionLineContent(
                     val room = constraints.maxWidth - mark.width - gap
                     val fits = children[0].maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity) <= room
                     val body = children[0].measure(constraints.copy(minWidth = 0, maxWidth = if (fits) room else constraints.maxWidth))
-                    val top = if (fits) 0 else mark.height + 1.dp.roundToPx()
+                    val top = if (fits) 0 else mark.height
                     layout(constraints.maxWidth, maxOf(mark.height, body.height + top)) {
                         body.placeRelative(0, top)
                         mark.placeRelative(if (fits) constraints.maxWidth - mark.width else 0, 0)
@@ -577,7 +577,7 @@ private fun DoubtLabel(colour: Color, onTap: (() -> Unit)?, size: Double) {
         .clip(shape).background(MaterialTheme.colorScheme.surfaceContainer).wordFrame()
         .clickable(role = Role.Button, onClickLabel = tr("לבקש שיחזרו על זה", "Ask them to repeat that"), onClick = onTap)
         .semantics { contentDescription = "$text. $label" }
-    Text(text, modifier = action.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = size.sp,
+    Text(text, modifier = action.padding(horizontal = 6.dp), fontSize = size.sp,
         lineHeight = 1.25.em, fontWeight = wordWeight(FontWeight.SemiBold),
         color = if (onTap == null) colour else MaterialTheme.colorScheme.onSurface)
 }
@@ -603,7 +603,7 @@ internal fun CaptionStar(visible: MutableTransitionState<Boolean>, colour: Color
 @Composable
 private fun CaptionMark(word: String, colour: Color, label: String, modifier: Modifier, size: Double, weight: FontWeight = FontWeight.SemiBold) {
     Text(
-        word, color = colour, fontWeight = weight, fontSize = size.sp, lineHeight = 1.35.em,
+        word, color = colour, fontWeight = weight, fontSize = size.sp, lineHeight = 1.25.em,
         modifier = modifier.clearAndSetSemantics {
             contentDescription = label
             hideFromAccessibility()

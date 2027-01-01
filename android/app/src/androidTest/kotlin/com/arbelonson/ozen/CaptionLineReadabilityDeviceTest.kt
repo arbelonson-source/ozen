@@ -98,6 +98,20 @@ class CaptionLineReadabilityDeviceTest {
     }
 
     @Test
+    fun unnamedMarksCostAtMostTwentyDpAtUsualSize() {
+        val words = "Meet here after the evening lecture"
+        val base = CaptionLine(UUID.randomUUID(), words, true, rightToLeft = false)
+        val line = mutableStateOf(base)
+        show(usual = true) { line.value }
+        fun bottom() = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().boundsInRoot.bottom
+        val plain = bottom()
+        for (marked in listOf(base.copy(important = true), base.copy(unsure = true))) {
+            compose.runOnIdle { line.value = marked }
+            assertTrue("Extra height ${bottom() - plain}", bottom() - plain <= with(compose.density) { 20.dp.toPx() } + 1)
+        }
+    }
+
+    @Test
     fun addingAStarToAKeywordKeepsTheReadingEdgeStill() {
         val words = "ניפגש כאן"
         val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, isFinal = true, important = true, rightToLeft = true))

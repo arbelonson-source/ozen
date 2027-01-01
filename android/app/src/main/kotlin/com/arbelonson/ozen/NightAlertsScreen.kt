@@ -9,10 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -138,7 +134,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
             }
             item {
                 Step(
-                    done = if (ringer == null) null else false,
+                    done = false,
                     title = tr("מצב שקט וטעינה", "Silent mode and charging"),
                     text = ringer?.let { NightStartCheck.text(it) } ?: tr(
                         "במצב שקט ייתכן שגם הרטט של ההתראות יושתק. כדאי להשאיר את הטלפון במצב רטט, בטעינה ובהישג יד.",
@@ -171,11 +167,6 @@ private fun Step(
 ) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val (icon, tint) = when (done) {
-        true -> Icons.Rounded.CheckCircle to savedGreen()
-        false -> Icons.Rounded.ErrorOutline to if (blocking) colors.error else cautionOrange()
-        null -> Icons.Rounded.Info to colors.onSurfaceVariant
-    }
     val label = when (done) {
         true -> tr("הושלם", "Completed")
         false -> tr("דורש בדיקה", "Needs checking")
@@ -187,7 +178,7 @@ private fun Step(
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (done != null || title == tr("מצב שקט וטעינה", "Silent mode and charging")) {
+            if (done != null) {
                 Text(
                     if (done == true) tr("בוצע", "Item done") else tr("דורש טיפול", "Needs attention"),
                     color = if (done == true) colors.onSurface else cautionOrange(),

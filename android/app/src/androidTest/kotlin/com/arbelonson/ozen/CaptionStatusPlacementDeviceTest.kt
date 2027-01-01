@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -22,6 +23,8 @@ import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.AudioPortType
 import com.arbelonson.ozen.core.DisplayPreferences.Theme
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.EnginePreparationProgress
+import com.arbelonson.ozen.core.PipelineFailure
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
@@ -46,7 +49,7 @@ class CaptionStatusPlacementDeviceTest {
         Localization.language = previousLanguage
     }
 
-    private fun show(phase: PipelinePhase, language: UILanguage, scale: Float, interrupted: Boolean = false) {
+    private fun show(phase: PipelinePhase, language: UILanguage, scale: Float, interrupted: Boolean = false, external: Boolean = false) {
         compose.runOnUiThread {
             Localization.language = language
             val status = PhasePresentation(phase, null, interrupted, null)
@@ -55,8 +58,9 @@ class CaptionStatusPlacementDeviceTest {
                 val density = Density(LocalDensity.current.density, scale)
                 CompositionLocalProvider(LocalDensity provides density, LocalLayoutDirection provides direction) {
                     OzenTheme(dark = true) {
-                        Box(Modifier.width(288.dp)) {
-                            StatusLine(status, CaptionTheme.of(Theme.Dark, true), phase.isListening && !interrupted) { taps++ }
+                        Box(Modifier.width(if (external) 328.dp else 288.dp)) {
+                            val mic = if (external) AudioInputDescriptor("usb", "Long microphone name".repeat(12), AudioPortType.Usb) else null
+                            StatusLine(status, CaptionTheme.of(Theme.Dark, true), phase.isListening && !interrupted, mic) { taps++ }
                         }
                     }
                 }
@@ -85,6 +89,29 @@ class CaptionStatusPlacementDeviceTest {
                 assertTrue("$language $words $frame", node.positionInRoot.y >= frame.top - 1 &&
                     node.positionInRoot.y + node.size.height <= frame.bottom + 1)
                 assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+            }
+        }
+    }
+
+    @Test
+    fun faultsAndDownloadsShowAllWordsBeforeTheMicrophoneName() {
+        val phases = listOf(
+            PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.42)),
+            PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.MicrophonePermissionDenied, "test")),
+            PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.TranscriptionStopped, "test")),
+        )
+        for (language in UILanguage.entries) for (scale in listOf(1f, 2f)) for (phase in phases) {
+            show(phase, language, scale, external = true)
+            val status = PhasePresentation(phase, null, false, null)
+            for (words in listOfNotNull(status.title, status.detail)) {
+                val text = compose.onNodeWithText(words, useUnmergedTree = true).assertIsDisplayed()
+                val node = text.fetchSemanticsNode()
+                assertEquals("$language $words", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+                assertEquals("$language $words", node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                text.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val result = layouts.single()
+                assertTrue("$language $scale $words ${result.size} ${result.multiParagraph.width} x ${result.multiParagraph.height}", !result.hasVisualOverflow)
             }
         }
     }

@@ -75,8 +75,10 @@ internal fun StatusLine(
                 val titleWidth = measure.measure(status.title, titleStyle, softWrap = false).size.width
                 val detailWidth = detail?.let { measure.measure(it, style, softWrap = false).size.width } ?: 0
                 val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-                val room = constraints.maxWidth - titleWidth
-                val inline = !sideways && detail != null && status.progress == null && detailWidth + gap <= room
+                val slack = with(LocalDensity.current) { 2.dp.roundToPx() }
+                val titleSlot = minOf(titleWidth + slack, constraints.maxWidth)
+                val room = constraints.maxWidth - titleSlot
+                val inline = !sideways && detail != null && status.progress == null && detailWidth + gap + slack <= room
                 val reserve = if (device != null && !sideways && maxWidth < 320.dp &&
                     (status.action == PhasePresentation.Action.Pause || status.action == PhasePresentation.Action.StopSpeaking)) {
                     val talking = PhasePresentation(com.arbelonson.ozen.core.PipelinePhase.Paused, null, false, pausedForSpeech = true)
@@ -89,9 +91,9 @@ internal fun StatusLine(
                 Column(Modifier.fillMaxWidth().heightIn(min = reserve), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(status.title, tag, color = tone, style = titleStyle, textAlign = TextAlign.Center)
-                        if (inline) Text(detail.orEmpty(), Modifier.padding(start = 8.dp), color = tone, style = style)
-                        val spare = room - if (inline) detailWidth + gap else 0
+                        Text(status.title, tag.width(with(LocalDensity.current) { titleSlot.toDp() }), color = tone, style = titleStyle, textAlign = TextAlign.Center)
+                        if (inline) Text(detail.orEmpty(), Modifier.padding(start = 8.dp).width(with(LocalDensity.current) { (detailWidth + slack).toDp() }), color = tone, style = style)
+                        val spare = room - if (inline) detailWidth + gap + slack else 0
                         if (device != null && spare > gap * 4) {
                             Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = style, color = colors.onSurfaceVariant)
@@ -103,7 +105,7 @@ internal fun StatusLine(
                             modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
                         )
                     }
-                    if (!inline && detail != null) Text(detail, style = style, color = tone, textAlign = TextAlign.Center)
+                    if (!inline && detail != null) Text(detail, Modifier.fillMaxWidth(), style = style, color = tone, textAlign = TextAlign.Center)
                 }
             }
         }
