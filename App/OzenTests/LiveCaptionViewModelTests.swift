@@ -2805,7 +2805,124 @@ struct LiveCaptionViewModelMissedInterruptionEndTests {
 @Suite("LiveCaptionViewModel captions that stop while the phone is put away")
 @MainActor
 struct LiveCaptionViewModelStoppedCaptionsTests {
+    @Test("Retry keeps the caption on screen and in the same History entry")
+    func keepsConversationAcrossRetry() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let engine = FakeEngine()
+        let model = makeViewModel(phone: phone, engine: engine)
+        await model.start()
+        defer { model.pipeline.stop() }
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Before the call", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        try #require(await eventually { model.segments.count == 1 })
+        model.persistHistory(ended: false)
+        let saved = try #require(model.historyStore.listSummaries().first)
+        model.systemInterruptionChanged(began: true)
+        await model.reclaimMicrophone()
+        phone.reclaimAnswer = true
+        model.reclaimMicrophoneAfterCall()
+        try #require(await eventually { !model.isInterruptedBySystem })
+        #expect(model.segments.first?.text == "Before the call")
+        model.persistHistory(ended: false)
+        #expect(model.historyStore.listSummaries().map(\.id) == [saved.id])
+        #expect(model.historyStore.listSummaries().first?.preview == "Before the call")
+    }
+
+    @Test("A call during audio setup or loading can be retried without losing the start", arguments: [true, false])
+    func callDuringStart(loading: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let gate = PrepareGate()
+        if loading { engine.prepareGate = gate } else { audio.holdPrepare = true }
+        let model = makeViewModel(phone: Phone(reclaimAnswer: true), engine: engine, audio: audio)
+        let start = Task { await model.start() }
+        defer {
+            audio.releasePrepare()
+            Task { await gate.open() }
+            model.pipeline.stop()
+        }
+        try #require(await eventually { loading ? engine.heldPrepares > 0 : audio.isHoldingPrepare })
+        model.systemInterruptionChanged(began: true)
+        let screen = LiveCaptionView(viewModel: model)
+        let before = screen.presentation.title
+        screen.perform(screen.presentation.action)
+        #expect(screen.presentation.title != before)
+        audio.releasePrepare()
+        await gate.open()
+        await start.value
+        #expect(await eventually { !model.isInterruptedBySystem && model.phase.isListening && audio.isCapturing })
+    }
+
+    @Test("A stuck request stops showing progress and the next tap can recover")
+    func stuckRequest() async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let gate = PrepareGate()
+        phone.gate = gate
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop(); Task { await gate.open() } }
+        model.systemInterruptionChanged(began: true)
+        let screen = LiveCaptionView(viewModel: model)
+        let original = screen.presentation.title
+        model.reclaimMicrophoneAfterCall()
+        let trying = screen.presentation.title
+        try #require(await eventually { phone.reclaims == 1 })
+        try await Task.sleep(for: .seconds(4))
+        #expect(screen.presentation.title != original)
+        #expect(screen.presentation.title != trying)
+        phone.gate = nil
+        model.reclaimMicrophoneAfterCall()
+        #expect(await eventually { !model.isInterruptedBySystem })
+    }
+
+    @Test("A late success from the first call cannot end a second call")
+    func lateReclaimDuringNextCall() async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let gate = PrepareGate()
+        phone.gate = gate
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop(); Task { await gate.open() } }
+        model.systemInterruptionChanged(began: true)
+        let reclaim = Task { await model.reclaimMicrophone() }
+        try #require(await eventually { phone.reclaims == 1 })
+        model.phoneCallsChanged(inProgress: true)
+        await gate.open()
+        await reclaim.value
+        #expect(model.isInterruptedBySystem)
+    }
+
+    @Test("A refused tap changes the visible status immediately", arguments: ["missing end", "duplicate begin", "active call", "late begin"])
+    func visibleCallRetry(sequence: String) async {
+        let phone = Phone(reclaimAnswer: false)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        if sequence == "late begin" { model.systemInterruptionChanged(began: false) }
+        model.systemInterruptionChanged(began: true)
+        if sequence == "duplicate begin" { model.systemInterruptionChanged(began: true) }
+        if sequence == "active call" { model.phoneCallsChanged(inProgress: true) }
+        let screen = LiveCaptionView(viewModel: model)
+        let before = screen.presentation.title
+        model.reclaimMicrophoneAfterCall()
+        #expect(screen.presentation.title != before)
+        await Task.yield()
+        if sequence == "active call" { #expect(phone.reclaims == 0) }
+    }
+
+    @Test("A missing end without a call callback recovers on the same screen")
+    func missingBothEnds() async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        model.systemInterruptionChanged(began: true)
+        try await Task.sleep(for: .seconds(4))
+        #expect(!model.isInterruptedBySystem)
+        #expect(model.phase.isListening)
+    }
+
     private final class Phone {
+        var gate: PrepareGate?
         var reclaimAnswer: Bool
         var reclaimWorksFromTry: Int?
         var reclaims = 0
@@ -2820,12 +2937,13 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
     private func makeViewModel(
         phone: Phone,
         engine: FakeEngine = FakeEngine(),
+        audio: FakeAudioCapturer = FakeAudioCapturer(),
         recovery: AutoRecoveryPolicy = .disabled,
         soundDetector: FakeSoundDetector? = nil
     ) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stopped-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
-            audio: FakeAudioCapturer(),
+            audio: audio,
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
@@ -2843,6 +2961,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
             withdrawDeliveredAlerts: { phone.sweeps += 1 },
             reclaimAudioSession: {
                 phone.reclaims += 1
+                await phone.gate?.wait()
                 if let first = phone.reclaimWorksFromTry { return phone.reclaims >= first }
                 return phone.reclaimAnswer
             }
