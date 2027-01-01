@@ -14,6 +14,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
@@ -38,7 +39,7 @@ class MarkedAudioDeletionSharedCasesTest {
             try {
                 runCatching { check(case, folder) }.exceptionOrNull()?.let { "${case.text("note")}: $it" }
             } finally {
-                for (name in listOf("clips", "history")) File(folder, name).setRights(all = true)
+                folder.setRights(all = true)
                 folder.deleteRecursively()
             }
         }
@@ -106,6 +107,12 @@ class MarkedAudioDeletionSharedCasesTest {
         if (unreadable) sound.setRights(all = false, look = false)
         val wordsStuck = case["wordsStuck"]?.jsonPrimitive?.boolean == true
         if (wordsStuck) history.setRights(all = false)
+        val stuck = case.text("requestStuck")
+        val request = File(folder, "clips.delete-${stuck?.let(ids::getValue).toString().uppercase()}")
+        if (stuck != null) {
+            assertTrue(request.createNewFile())
+            folder.setRights(all = false)
+        }
 
         val action = case.text("action")
         val ended = case["ended"]?.jsonPrimitive?.boolean == true
@@ -156,8 +163,23 @@ class MarkedAudioDeletionSharedCasesTest {
             check("once there is room", left, words, warning = false)
         }
         if (wordsStuck) {
+            fun sweep() = writer.deleteExpiredNow(HistoryRetention.Forever, now, emptySet(), journal, clips)
+            if (unreadable) {
+                sound.setRights(all = true)
+                sweep()
+                check("with the clip folder back", left, words, warning = stuck != null)
+            }
+            if (stuck != null) {
+                val next = JsonObject(mapOf("of" to JsonPrimitive(stuck), "daysAgo" to JsonPrimitive(0.0)))
+                assertNull(mark(next, 0.7f)(), "the request would take it after a restart")
+                folder.setRights(all = true)
+                assertNotNull(mark(next, 0.7f)())
+                sweep()
+                assertFalse(store.expiryFailed || request.exists())
+            }
             act()
             check("done again", listOf(1), listOf("B"), warning = false)
+            return
         }
         if (blocked == null && !unreadable) return
 

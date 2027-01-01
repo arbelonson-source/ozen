@@ -1546,7 +1546,7 @@ class TranscriptHistoryStore(
             try {
                 Files.delete(file.toPath())
             } catch (error: IOException) {
-                clips?.restore(id)
+                if (clips?.restore(id) == false) left = left.copy(sound = true)
                 throw error
             }
         }
@@ -1628,6 +1628,7 @@ class TranscriptHistoryStore(
     internal fun deleteExpiredFiles(cutoff: Double, protecting: Set<UUID>, onlyDamaged: Boolean, journal: SessionJournal?, clips: ProblemAudioStore?, log: (String) -> Unit): Int = synchronized(lock) {
         var deleted = 0
         var failed = false
+        var soundLost = false
         val files = retentionFiles(protecting, cutoff, log)
         var expired = files.filter { it.expires(cutoff, onlyDamaged) && it.id !in protecting }
         val targets = mutableMapOf<File, PendingCaptionRemovals.Target>()
@@ -1680,7 +1681,7 @@ class TranscriptHistoryStore(
                 removeCaches(file)
             } catch (_: Exception) {
                 failed = true
-                entry.id?.let { clips?.restore(it) }
+                if (entry.id != null && clips?.restore(entry.id) == false) soundLost = true
                 log("delete failed: ${file.name}")
             }
         }
@@ -1692,7 +1693,7 @@ class TranscriptHistoryStore(
         var soundLeft = left.sound
         if (clips != null) {
             clips.deleteClips(olderThan = cutoff)
-            soundLeft = !clips.emptyTrash() || clips.clips(olderThan = cutoff).isNotEmpty()
+            soundLeft = !clips.emptyTrash() || soundLost || clips.clips(olderThan = cutoff).isNotEmpty()
         }
         left = Leftovers(failed, linesLeft, soundLeft)
         deleted

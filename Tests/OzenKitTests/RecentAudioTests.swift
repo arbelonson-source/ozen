@@ -254,6 +254,44 @@ struct RecentAudioTests {
         #expect(store.clips().map(\.path) == [kept.path])
     }
 
+    @Test("a deletion that failed still says so when the sound can't come back either")
+    func soundThatCannotComeBack() throws {
+        let folder = TemporaryFolder("ozen-clip-back")
+        let files = FileManager.default
+        let store = ProblemAudioStore(directory: folder.url.appendingPathComponent("clips", isDirectory: true))
+        let history = TranscriptHistoryStore(directoryURL: folder.url.appendingPathComponent("history", isDirectory: true))
+        let id = UUID()
+        try history.save(TranscriptSessionRecord(
+            id: id, startedAt: 1_790_000_000, endedAt: nil, engine: .whisperKit, modelVariant: nil, inputName: nil,
+            segments: [SavedSegment(id: UUID(), text: "Words", speakerName: nil, speakerClusterID: nil, startTimestamp: 1_790_000_000, isCommitted: true)]
+        ))
+        try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000), conversation: id) != nil)
+        // A folder in the way, so the clip's folder can't be moved, nor moved back.
+        let inTheWay = store.directory.appendingPathComponent("deleted-\(id.uuidString)", isDirectory: true)
+        try files.createDirectory(at: inTheWay, withIntermediateDirectories: true)
+        try Data([1]).write(to: inTheWay.appendingPathComponent("file"))
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.url.appendingPathComponent("history").path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.url.appendingPathComponent("history").path) }
+        #expect(throws: (any Error).self) { try TranscriptHistoryWriter(store: history).deleteNow(id: id, clips: store) }
+        #expect(history.lastAutomaticExpiryFailed)
+    }
+
+    @Test("asking what is still to be deleted is safe while conversations are being deleted")
+    func readsWhileDeleting() throws {
+        let folder = TemporaryFolder("ozen-clip-threads")
+        let store = ProblemAudioStore(directory: folder.url.appendingPathComponent("clips", isDirectory: true))
+        try #require(store.save([0.1], sampleRate: 16_000, at: Date()) != nil)
+        // Nothing can be moved or noted down, so every request stays in memory.
+        for (url, rights) in [(store.directory, 0), (folder.url, 0o500)] { try FileManager.default.setAttributes([.posixPermissions: rights], ofItemAtPath: url.path) }
+        defer { for url in [folder.url, store.directory] { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) } }
+        DispatchQueue.concurrentPerform(iterations: 4) { worker in
+            for _ in 0..<2_000 {
+                if worker == 0 { store.discard(UUID()) } else { _ = store.hasPendingDeletion() }
+            }
+        }
+        #expect(store.hasPendingDeletion())
+    }
+
     @Test("a copy left by a write that was cut short is gone after the next mark")
     func abandonedCopies() throws {
         let folder = TemporaryFolder("ozen-clip-copies")

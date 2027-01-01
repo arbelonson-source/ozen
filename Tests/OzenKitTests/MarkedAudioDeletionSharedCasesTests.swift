@@ -45,7 +45,7 @@ struct MarkedAudioDeletionSharedCasesTests {
             return (store, TranscriptHistoryWriter(store: store), ProblemAudioStore(directory: sound, keep: 10))
         }
         var (store, writer, clips) = open()
-        defer { try? setRights(0o700, on: sound) }
+        defer { try? setRights(0o700, on: folder) }
 
         var ids = ["N": UUID()]
         for conversation in item["conversations"] as! [[String: Any]] {
@@ -78,7 +78,12 @@ struct MarkedAudioDeletionSharedCasesTests {
         if unreadable { try setRights(0, on: sound) }
         let wordsStuck = item["wordsStuck"] as? Bool == true
         if wordsStuck { try setRights(0o500, on: history) }
-        defer { try? setRights(0o700, on: history) }
+        let stuck = item["requestStuck"] as? String
+        let request = folder.appendingPathComponent("clips.delete-\(stuck.map { ids[$0]!.uuidString } ?? "")")
+        if stuck != nil {
+            try Data().write(to: request)
+            try setRights(0o500, on: folder)
+        }
 
         let action = item["action"] as! String
         func act() throws {
@@ -121,8 +126,22 @@ struct MarkedAudioDeletionSharedCasesTests {
             check("once there is room", left: left, words: words, warning: false)
         }
         if wordsStuck {
+            func sweep() { writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips) }
+            if unreadable {
+                try setRights(0o700, on: sound)
+                sweep()
+                check("with the clip folder back", left: left, words: words, warning: stuck != nil)
+            }
+            if let stuck {
+                #expect(save(["of": stuck, "daysAgo": 0], 0.7) == nil, "\(note): the request would take it after a restart")
+                try setRights(0o700, on: folder)
+                #expect(save(["of": stuck, "daysAgo": 0], 0.7) != nil, note)
+                sweep()
+                #expect(!store.lastAutomaticExpiryFailed && !files.fileExists(atPath: request.path), note)
+            }
             try act()
             check("done again", left: [1], words: ["B"], warning: false)
+            return
         }
         guard blocked != nil || unreadable else { return }
 

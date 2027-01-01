@@ -1863,7 +1863,7 @@ public struct TranscriptHistoryStore: Sendable {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-                clips?.restore(id)
+                if clips?.restore(id) == false { expiryStatus.left.sound = true }
                 throw error
             }
         }
@@ -1955,6 +1955,7 @@ public struct TranscriptHistoryStore: Sendable {
         var deleted = 0
         var deletedIDs: Set<UUID> = []
         var failed = false
+        var soundLost = false
         let files = retentionFiles(protecting: protected, cutoff: cutoff, log: log)
         var expired = files.filter { file in
             if let id = file.id, protected.contains(id) { return false }
@@ -2011,7 +2012,7 @@ public struct TranscriptHistoryStore: Sendable {
                 removeCaches(forRecordFile: url)
             } catch {
                 failed = true
-                if let id = file.id { clips?.restore(id) }
+                if let id = file.id, clips?.restore(id) == false { soundLost = true }
                 log("delete failed: \(url.lastPathComponent)")
             }
         }
@@ -2025,7 +2026,7 @@ public struct TranscriptHistoryStore: Sendable {
         if let clips {
             clips.deleteClips(olderThan: cutoff)
             let emptied = clips.emptyTrash()
-            left.sound = !emptied || !clips.clips(olderThan: cutoff).isEmpty
+            left.sound = soundLost || !emptied || !clips.clips(olderThan: cutoff).isEmpty
         }
         expiryStatus.left = left
         return (deleted, deletedIDs)

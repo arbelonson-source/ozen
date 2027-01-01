@@ -332,6 +332,43 @@ class RecentAudioTest {
     }
 
     @Test
+    fun `a deletion that failed still says so when the sound can't come back either`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val directory = newClipDirectory()
+        val history = TranscriptHistoryStore(directory)
+        val id = UUID.randomUUID()
+        val words = SavedSegment(UUID.randomUUID(), "Words", null, null, 1_790_000_000.0, true)
+        assertTrue(history.save(TranscriptSessionRecord(id, 1_790_000_000.0, null, TranscriptionEngineKind.WhisperKit, null, null, listOf(words))))
+        assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0), id))
+        // A folder in the way, so the clip's folder can't be moved, nor moved back.
+        assertTrue(File(store.directory, "deleted-${id.toString().uppercase()}/inside").mkdirs())
+        try {
+            assertTrue(directory.setWritable(false))
+            assertFailsWith<IOException> { TranscriptHistoryWriter(history).deleteNow(id, null, 1_790_000_100.0, store) }
+        } finally {
+            directory.setWritable(true)
+        }
+        assertTrue(history.expiryFailed)
+    }
+
+    @Test
+    fun `asking what is still to be deleted is safe while conversations are being deleted`() {
+        val directory = File(newClipDirectory(), "clips")
+        val store = ProblemAudioStore(directory)
+        assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0)))
+        try {
+            // Nothing can be moved or noted down, so every request stays in memory.
+            directory.setExecutable(false)
+            directory.parentFile.setWritable(false)
+            val deleting = thread { repeat(2_000) { store.discard(UUID.randomUUID()) } }
+            while (deleting.isAlive) assertTrue(store.hasPendingDeletion())
+        } finally {
+            directory.parentFile.setWritable(true)
+            directory.setExecutable(true)
+        }
+    }
+
+    @Test
     fun `a copy left by a write that was cut short is gone after the next mark`() {
         val store = ProblemAudioStore(newClipDirectory())
         val clip = assertNotNull(store.save(floats(0.1f), 16_000, at(1_790_000_000.0), UUID.randomUUID()))

@@ -118,14 +118,18 @@ public final class SharedRecentAudio: @unchecked Sendable {
     }
 }
 
-/// Shared by every copy of one store: one change to the folder at a time,
-/// and the conversations deleted since the app opened. A write still
-/// waiting when its conversation went must not bring the sound back.
+/// Shared by every copy of one store: one look at the folder or change to it
+/// at a time, and the conversations deleted since the app opened. A write
+/// still waiting when its conversation went must not bring the sound back.
 private final class ProblemAudioGate: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     var deleted: Set<UUID> = []
     /// See `ProblemAudioStore.owed`.
     var owed: Set<String> = []
+    /// Requests whose words could not be removed. While the file of one
+    /// stays, nothing carries it out, and no clip is added that it would
+    /// take once the app opens again.
+    var withdrawn: Set<String> = []
 
     func inTurn<T>(_ body: () -> T) -> T { lock.withLock(body) }
 }
@@ -208,11 +212,13 @@ public struct ProblemAudioStore: Sendable {
 
     /// Newest first.
     public func clips() -> [URL] {
-        ([directory] + conversationFolders(names(in: directory) ?? [])).flatMap { folder in
-            (names(in: folder) ?? []).filter(Self.isClip).map { folder.appendingPathComponent($0, isDirectory: false) }
+        gate.inTurn {
+            ([directory] + conversationFolders(names(in: directory) ?? [])).flatMap { folder in
+                (names(in: folder) ?? []).filter(Self.isClip).map { folder.appendingPathComponent($0, isDirectory: false) }
+            }
+            .filter { (try? isRegularClip($0)) == true }
+            .sorted { ($0.lastPathComponent, $0.path) > ($1.lastPathComponent, $1.path) }
         }
-        .filter { (try? isRegularClip($0)) == true }
-        .sorted { ($0.lastPathComponent, $0.path) > ($1.lastPathComponent, $1.path) }
     }
 
     private func isRegularClip(_ url: URL) throws -> Bool {
@@ -221,8 +227,10 @@ public struct ProblemAudioStore: Sendable {
     }
 
     public func remove(_ url: URL) {
-        guard clips().contains(url) else { return }
-        _ = deleteClip(url)
+        gate.inTurn {
+            guard clips().contains(url) else { return }
+            _ = deleteClip(url)
+        }
     }
 
     private func deleteClip(_ url: URL) -> Bool {
@@ -274,6 +282,7 @@ public struct ProblemAudioStore: Sendable {
     private func settle(_ what: String) -> Bool {
         guard unlink(request(what).path) == 0 || errno == ENOENT else { return false }
         gate.owed.remove(what)
+        gate.withdrawn.remove(what)
         return true
     }
 
@@ -281,7 +290,7 @@ public struct ProblemAudioStore: Sendable {
     private func catchUp() -> Set<String>? {
         if owed()?.contains(Self.all) == true { setAside() }
         for id in owed() ?? [] where id != Self.all {
-            if moveToTrash(id) { _ = settle(id) }
+            if gate.withdrawn.contains(id) || moveToTrash(id) { _ = settle(id) }
         }
         return owed()
     }
@@ -290,21 +299,29 @@ public struct ProblemAudioStore: Sendable {
     func discard(_ conversation: UUID) {
         gate.inTurn {
             gate.deleted.insert(conversation)
+            gate.withdrawn.remove(conversation.uuidString)
             if !moveToTrash(conversation.uuidString) { owe(conversation.uuidString) }
         }
     }
 
-    /// Its words could not be removed after all: its sound comes back, and it can be marked again.
-    func restore(_ conversation: UUID) {
+    /// Its words could not be removed after all: its sound comes back, and it
+    /// can be marked again. False when the sound can't come back: then the
+    /// next sweep takes it.
+    func restore(_ conversation: UUID) -> Bool {
         gate.inTurn {
             let name = conversation.uuidString
-            rename(directory.appendingPathComponent("deleted-\(name)").path, folder(of: conversation).path)
-            if settle(name) { gate.deleted.remove(conversation) }
+            gate.deleted.remove(conversation)
+            gate.owed.remove(name)
+            gate.withdrawn.insert(name)
+            _ = settle(name)
+            return move("deleted-\(name)", to: name)
         }
     }
 
-    private func moveToTrash(_ name: String) -> Bool {
-        rename(directory.appendingPathComponent(name).path, directory.appendingPathComponent("deleted-\(name)").path) == 0 || errno == ENOENT || errno == ENOTDIR
+    private func moveToTrash(_ name: String) -> Bool { move(name, to: "deleted-\(name)") }
+
+    private func move(_ name: String, to other: String) -> Bool {
+        rename(directory.appendingPathComponent(name).path, directory.appendingPathComponent(other).path) == 0 || errno == ENOENT || errno == ENOTDIR
     }
 
     /// Removes what is nobody's any more: the sound of deleted conversations
@@ -327,7 +344,9 @@ public struct ProblemAudioStore: Sendable {
     }
 
     public func hasPendingDeletion() -> Bool {
-        owed()?.isEmpty != true || names(in: directory)?.contains { Self.isClip($0) || Self.isConversation($0) || Self.isTrash($0) || Self.isAbandonedCopy($0) } != false
+        gate.inTurn {
+            owed()?.isEmpty != true || names(in: directory)?.contains { Self.isClip($0) || Self.isConversation($0) || Self.isTrash($0) || Self.isAbandonedCopy($0) } != false
+        }
     }
 
     /// The first step of Delete all, before any words go. What can't be
@@ -377,7 +396,7 @@ public struct ProblemAudioStore: Sendable {
     /// her saved conversations instead of staying on the phone for good.
     @discardableResult
     public func deleteClips(olderThan cutoff: TimeInterval) -> Int {
-        clips(olderThan: cutoff).filter(deleteClip).count
+        gate.inTurn { clips(olderThan: cutoff).filter(deleteClip).count }
     }
 
     func clips(olderThan cutoff: TimeInterval) -> [URL] {
