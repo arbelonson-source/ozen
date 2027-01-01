@@ -186,6 +186,8 @@ public final class LiveCaptionViewModel {
         return settings.engine == .whisperKit || modelStore.isBackupReady(lighter) ? lighter : nil
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
+    @ObservationIgnored var downloadModel: @MainActor (String, Bool, Int) async throws -> Void
+    @ObservationIgnored var prepareBackup: @MainActor (String, Bool, Int, @escaping @Sendable (Double) -> Void) async throws -> Void
     @ObservationIgnored private let modelStore: WhisperModelStore
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
@@ -509,6 +511,12 @@ public final class LiveCaptionViewModel {
             downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
         )
         self.modelStore = modelStore
+        downloadModel = { variant, cellular, mark in
+            _ = try await modelStore.download(variant: variant, allowCellular: cellular, since: mark) { _ in }
+        }
+        prepareBackup = { variant, cellular, mark, progress in
+            try await modelStore.prepareBackup(variant: variant, allowCellular: cellular, since: mark, progress: progress)
+        }
         self.modelLoadingMarker = modelLoadingMarker ?? modelStore.loadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
@@ -1597,6 +1605,16 @@ public final class LiveCaptionViewModel {
     }
 
     public func modelBeingDeleted(_ variant: String) {
+        if backupModelVariant == variant {
+            backupDownload?.cancel()
+            backupModelVariant = nil
+            backupModelProgress = nil
+            backupWaiting = false
+        }
+        if deferredModel.wanted == variant {
+            languageModelDownload?.cancel()
+            _ = deferredModel.supersede()
+        }
         failedModelDownloads.appStopping(variant)
     }
 
@@ -1612,10 +1630,16 @@ public final class LiveCaptionViewModel {
         failedModelDownloads.forget(variant)
     }
 
-    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int) async -> Bool {
+    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int, forLanguage: Bool = false) async -> Bool {
         let run = failedModelDownloads.started(variant)
         do {
-            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular, since: mark) { _ in }
+            if forLanguage {
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular) { cellular in
+                    try await downloadModel(variant, cellular, mark)
+                }
+            } else {
+                try await downloadModel(variant, allowCellular, mark)
+            }
             failedModelDownloads.ended(variant, run: run, error: nil)
             return true
         } catch {
@@ -1904,15 +1928,18 @@ public final class LiveCaptionViewModel {
         let allowCellular = settings.allowCellularModelDownload
         let mark = modelStore.cellularPolicy.mark
         languageModelDownload = Task { [weak self] in
-            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
+            guard !Task.isCancelled else { return }
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark, forLanguage: true)
             guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
+            self.languageModelDownload = nil
             await self.setWhisperModel(variant)
         }
     }
 
     public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
+        languageModelDownload?.cancel()
         let picked = deferredModel.pickByHand()
         await stopDownload(of: picked.wanted, besides: variant)
         guard deferredModel.isLatestPick(picked.pick) else { return }
@@ -2194,6 +2221,8 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    private(set) var backupWaiting = false
+    @ObservationIgnored private var backupDownload: Task<Void, Never>?
     /// Set when a new pairing leaves the phone without its own model and
     /// one could be downloaded now: the app asks once whether to fetch it.
     public var backupOfferedAfterPairing = false
@@ -2233,6 +2262,9 @@ public final class LiveCaptionViewModel {
         let variant = option.variant
         let needsOnlyTokenizer = modelStore.isInstalled(variant)
         if usesRemoteCaptions, variant == pipeline.heldBackupVariant, needsOnlyTokenizer { return .heldAfterCrash }
+        if usesRemoteCaptions, backupModelVariant == variant, backupWaiting {
+            return pipeline.observedNetwork?.isConnected == false ? .offline : .waitingForWiFi
+        }
         return BackupModel.status(
             engine: settings.engine,
             installed: modelStore.isBackupReady(variant),
@@ -2264,27 +2296,34 @@ public final class LiveCaptionViewModel {
         }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
-        backupModelProgress = 0
+        if backupWaiting { backupDownload?.cancel() }
+        if backupModelVariant != variant { backupModelProgress = 0 }
+        backupWaiting = false
         backupModelVariant = variant
-        let modelStore = modelStore
         let mark = modelStore.cellularPolicy.mark
-        Task {
+        backupDownload = Task {
             do {
-                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular, since: mark) { fraction in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
-                        // Whole percents only, all any row shows: the caption
-                        // screen reads this too (to keep the phone awake), and
-                        // every chunk off the network redrew it, captions and
-                        // all, while the backup downloaded.
-                        guard Int((fraction * 100).rounded()) != Int((shown * 100).rounded()) else { return }
-                        self.backupModelProgress = fraction
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, waiting: { waiting in
+                    guard backupModelVariant == variant else { throw CancellationError() }
+                    backupWaiting = waiting
+                }) { cellular in
+                    try await prepareBackup(variant, cellular, mark) { fraction in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
+                            // Whole percents only, all any row shows: the caption
+                            // screen reads this too (to keep the phone awake), and
+                            // every chunk off the network redrew it, captions and
+                            // all, while the backup downloaded.
+                            guard Int((fraction * 100).rounded()) > Int((shown * 100).rounded()) else { return }
+                            self.backupModelProgress = fraction
+                        }
                     }
                 }
             } catch {
-                backupModelFailedVariant = variant
+                if !FailedModelDownloads.isStop(error), !Task.isCancelled { backupModelFailedVariant = variant }
             }
-            if backupModelVariant == variant {
+            if backupModelVariant == variant, !Task.isCancelled {
+                backupWaiting = false
                 backupModelProgress = nil
                 backupModelVariant = nil
             }
