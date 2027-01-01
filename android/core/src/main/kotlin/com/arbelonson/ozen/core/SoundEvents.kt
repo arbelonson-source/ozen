@@ -203,21 +203,14 @@ object SoundEventCatalog {
      * scored higher as an alarm clock sends one notification, the smoke
      * alarm's, instead of both.
      */
-    private val mechanicalSounds = setOf("door", "door_slam", "motor")
-
     fun matchingObservations(
         candidates: Iterable<Pair<String, Double>>,
         minimumConfidence: Double,
         timestamp: Double,
     ): List<SoundObservation> {
         val known = identifiers
-        val window = candidates.filter { it.second >= minimumConfidence }
-        val mechanical = window.filter { it.first in mechanicalSounds }.maxOfOrNull { it.second } ?: 0.0
-        return window
-            .filter { it.first in known }
-            .filterNot { (id, score) ->
-                (id == "gunshot_gunfire" || id == "artillery_fire") && score < 0.85 && score < mechanical
-            }
+        return candidates
+            .filter { it.first in known && it.second >= minimumConfidence }
             .map { SoundObservation(it.first, it.second, timestamp) }
             .sortedWith { lhs, rhs ->
                 val left = event(lhs.identifier)?.importance ?: SoundEvent.Importance.Low

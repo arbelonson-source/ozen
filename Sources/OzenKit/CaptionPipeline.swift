@@ -2186,7 +2186,7 @@ public final class CaptionPipeline {
 
     private var readingSoundAlerts: [SoundAlert] = []
 
-    private func handle(soundReading reading: [SoundObservation]) {
+    func handle(soundReading reading: [SoundObservation]) {
         var alerts = reading.compactMap { evaluate($0) }
         // Only an independently confirmed siren can take a siren's place.
         // Leave a simultaneous smoke alarm or other sound in its own slot.
@@ -2206,20 +2206,19 @@ public final class CaptionPipeline {
             return nil
         }
         soundNearMisses.record(observation, alertConfidence: soundPolicy.requiredConfidence(for: observation.identifier))
+        if let alert = soundPolicy.evaluate(observation) { return alert }
         if let shown = bannerSoundAlert, shown.uncertainBang,
            observation.confidence >= 0.85,
            (0...1.5).contains(observation.timestamp - shown.timestamp),
-           observation.identifier == "gunshot_gunfire" || observation.identifier == "artillery_fire",
+           observation.identifier == shown.event.identifier,
            soundPolicy.preferences.isEnabled, !soundPolicy.preferences.isMuted(observation.identifier),
            let event = SoundEventCatalog.event(for: observation.identifier) {
-            _ = soundPolicy.evaluate(observation)
             let corrected = SoundAlert(id: shown.id, event: event, confidence: observation.confidence, timestamp: shown.timestamp)
             bannerSoundAlert = corrected
             if screenSoundAlert?.id == shown.id { screenSoundAlert = corrected }
             if let index = soundAlerts.lastIndex(where: { $0.id == shown.id }) { soundAlerts[index] = corrected }
-            return nil
         }
-        return soundPolicy.evaluate(observation)
+        return nil
     }
 
     private func present(_ alert: SoundAlert) {

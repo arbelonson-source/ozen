@@ -2360,7 +2360,7 @@ class CaptionPipeline(
 
     private var readingSoundAlerts: List<SoundAlert> = emptyList()
 
-    private fun handleSoundReading(reading: List<SoundObservation>) {
+    internal fun handleSoundReading(reading: List<SoundObservation>) {
         val alerts = reading.mapNotNullTo(ArrayList(), ::evaluateSound)
         // Only an independently confirmed siren can take a siren's place.
         // Leave a simultaneous smoke alarm or other sound in its own slot.
@@ -2382,22 +2382,21 @@ class CaptionPipeline(
             return null
         }
         soundNearMisses.record(observation, soundPolicy.requiredConfidence(observation.identifier))
+        soundPolicy.evaluate(observation)?.let { return it }
         val shown = bannerSoundAlert
         if (shown != null && shown.uncertainBang && observation.confidence >= 0.85 &&
             observation.timestamp - shown.timestamp in 0.0..1.5 &&
-            (observation.identifier == "gunshot_gunfire" || observation.identifier == "artillery_fire") &&
+            observation.identifier == shown.event.identifier &&
             soundPolicy.preferences.isEnabled && !soundPolicy.preferences.isMuted(observation.identifier)
         ) {
             val event = SoundEventCatalog.event(observation.identifier) ?: return null
-            soundPolicy.evaluate(observation)
             val corrected = shown.copy(event = event, confidence = observation.confidence)
             bannerSoundAlert = corrected
             if (screenSoundAlert?.id == shown.id) screenSoundAlert = corrected
             soundAlerts = soundAlerts.map { if (it.id == shown.id) corrected else it }
             onSoundLabelChanged?.invoke(corrected)
-            return null
         }
-        return soundPolicy.evaluate(observation)
+        return null
     }
 
     private fun presentSound(alert: SoundAlert) {
