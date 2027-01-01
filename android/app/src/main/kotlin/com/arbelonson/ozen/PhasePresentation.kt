@@ -231,7 +231,10 @@ class PhasePresentation private constructor(
             canRetrySounds: Boolean = false,
             microphoneReply: MicrophoneReply? = null,
         ): PhasePresentation {
-            if (microphoneReply == MicrophoneReply.Stuck || (interruptedBySystem && microphoneReply != null)) {
+            val audioFailed = phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed
+            if ((interruptedBySystem && microphoneReply != null) ||
+                (audioFailed && microphoneReply == MicrophoneReply.Stuck)
+            ) {
                 if (microphoneReply == MicrophoneReply.Stuck) {
                     return PhasePresentation(
                         title = tr("המיקרופון לא מגיב", "The microphone isn’t responding"),

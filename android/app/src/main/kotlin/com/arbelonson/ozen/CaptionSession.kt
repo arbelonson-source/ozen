@@ -912,9 +912,20 @@ class CaptionSession(
 
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
+        (audio as? AndroidAudioCapture)?.resumePipeline = {
+            val wanted = pipeline.soundsOnlyChosen || pipeline.soundsOnlyWaitsForCall ||
+                pipeline.phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed
+            if (wanted) pipeline.systemInterruptionChanged(false)
+            wanted
+        }
+        (audio as? AndroidAudioCapture)?.onAttemptsSpent = {
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
         (audio as? AndroidAudioCapture)?.onStuck = { publish() }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
-            val start = !active && startPending && !replies.holdsCaptions && !pipeline.soundsOnlyChosen &&
+            val start = !active && startPending && !replies.holdsCaptions &&
+                !pipeline.soundsOnlyChosen && !pipeline.soundsOnlyWaitsForCall &&
                 (pipeline.phase == PipelinePhase.Paused || pipeline.phase == PipelinePhase.Idle)
             cancelMicrophoneAttempt()
             if (active) {
@@ -928,7 +939,7 @@ class CaptionSession(
             }
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
-            pipeline.systemInterruptionChanged(active)
+            if (active || !pipeline.isListeningForSoundsOnly) pipeline.systemInterruptionChanged(active)
             if (!active) replies.callChanged(began = false)
             if (start) {
                 keepStartPending()
@@ -1111,6 +1122,7 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        cancelMicrophoneAttempt()
         val comingBack = soundsOnlyComingBack
         soundsOnlyComingBack = false
         forgetHandPause()
@@ -1125,9 +1137,11 @@ class CaptionSession(
 
     private fun postSoundsOnly(broughtBack: Boolean) {
         val asked = choices
-        scope.launch {
+        val start = if (interruptedBySystem) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
+        scope.launch(start = start) {
             if (asked != choices || (broughtBack && !soundsOnlyChoice.chosen)) return@launch
             pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = broughtBack)
+            if (pipeline.soundsOnlyWaitsForCall) publish()
         }
     }
 
@@ -1188,15 +1202,11 @@ class CaptionSession(
         microphoneAttempt = scope.launch {
             delay(250)
             if (!current()) return@launch
-            capture.checkMicrophone { free, replace ->
+            capture.checkMicrophone { free ->
                 if (!current()) return@checkMicrophone
-                when {
-                    !free -> {
-                        microphoneAttempt?.cancel()
-                        busy("silenced")
-                    }
-                    replace -> capture.requestFreshRecorder()
-                    else -> capture.silencedChanged(false)
+                if (free) capture.requestFreshRecorder() else {
+                    microphoneAttempt?.cancel()
+                    busy("silenced")
                 }
             }
             delay(3_000)
@@ -1269,6 +1279,7 @@ class CaptionSession(
         pipeline.stopFromNotification()
         (audio as? AndroidAudioCapture)?.silencedChanged(false)
         dropRecordingHandover()
+        publish()
     }
 
     /**
@@ -1613,7 +1624,8 @@ class CaptionSession(
             engine = pipeline.activeEngineKind,
             interruptedBySystem = interruptedBySystem,
             microphoneReply = if ((audio as? AndroidAudioCapture)?.checksStuck == true) PhasePresentation.MicrophoneReply.Stuck else microphoneReply,
-            pendingMicrophoneStart = startPending && (pipeline.phase == PipelinePhase.Idle || pipeline.phase == PipelinePhase.Paused),
+            pendingMicrophoneStart = pipeline.soundsOnlyWaitsForCall ||
+                (startPending && (pipeline.phase == PipelinePhase.Idle || pipeline.phase == PipelinePhase.Paused)),
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,

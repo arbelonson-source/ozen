@@ -26,6 +26,13 @@ internal class AudioServiceWorkers(private val main: Handler) {
         changed?.invoke(value)
     }
 
+    private val pending = linkedMapOf<String, () -> Unit>()
+
+    @Synchronized
+    fun refresh(key: String, task: () -> Unit) {
+        if (!submit(task = task)) pending[key] = task
+    }
+
     @Synchronized
     fun submit(cleanup: Boolean = false, task: () -> Unit): Boolean {
         if (!cleanup && waiting >= pool.maximumPoolSize) return false
@@ -41,6 +48,7 @@ internal class AudioServiceWorkers(private val main: Handler) {
                     if (waiting-- == pool.maximumPoolSize) {
                         main.removeCallbacks(warn)
                         main.post { publish(false) }
+                        pending.keys.firstOrNull()?.let { submit(task = pending.remove(it)!!) }
                     }
                 }
             }

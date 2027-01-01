@@ -107,7 +107,9 @@ class ServiceRestartDeviceTest {
             val screen = CaptionState.screen.value
             assertEquals(stuck, screen.microphoneReply)
             assertFalse(screen.interruptedBySystem)
-            assertTrue(screen.status.title != screen.copy(microphoneReply = null).status.title)
+            assertEquals(screen.copy(microphoneReply = null).status.title, screen.status.title)
+            val failed = screen.copy(phase = PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.AudioSessionFailed, "")))
+            assertTrue(failed.status.detail != failed.copy(microphoneReply = null).status.detail)
             release.countDown()
             waitUntil { CaptionState.screen.value.microphoneReply == null }
             assertNull(CaptionState.screen.value.microphoneReply)
@@ -115,6 +117,56 @@ class ServiceRestartDeviceTest {
             release.countDown()
             instrumentation.runOnMainSync { session.close() }
         }
+    }
+
+    @Test fun blockedServiceDoesNotTakeAwayPause() {
+        val screen = CaptionScreenState(phase = PipelinePhase.Listening)
+        assertEquals(screen.status.action, screen.copy(microphoneReply = PhasePresentation.MicrophoneReply.Stuck).status.action)
+    }
+
+    @Test fun soundAlertsDuringCallKeepServiceAndCancelCaptionTap() = waitingAlerts(stopDuringCall = true)
+    @Test fun soundAlertsResumeWithoutCaptions() = waitingAlerts(stopDuringCall = false)
+
+    private fun waitingAlerts(stopDuringCall: Boolean) {
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val work = File(context.cacheDir, "waiting-alerts").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        audio.audioMode = { AudioManager.MODE_IN_CALL }
+        lateinit var session: CaptionSession
+        instrumentation.runOnMainSync {
+            val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+            settings.change { it.soundAlerts = it.soundAlerts.copy(isEnabled = true) }
+            session = CaptionSession(
+                context, settings,
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio, historyFolder = File(work, "history"),
+            )
+            audio.silencedChanged(true)
+            session.listen()
+            session.listenForSoundsOnly()
+        }
+        try {
+            waitUntil { session.pipeline.soundsOnlyWaitsForCall }
+            assertTrue(session.pipeline.soundsOnlyWaitsForCall)
+            assertNull(CaptionState.screen.value.microphoneReply)
+            if (stopDuringCall) {
+                Thread.sleep(5_300)
+            } else {
+                audio.audioMode = { AudioManager.MODE_NORMAL }
+                audio.otherRecording = { false }
+                audio.readChunk = { _, samples -> Thread.sleep(100); samples.fill(50); samples.size }
+                instrumentation.runOnMainSync { audio.checkMicrophone() }
+                waitUntil { !CaptionState.screen.value.interruptedBySystem }
+                assertFalse(CaptionState.screen.value.interruptedBySystem)
+                assertTrue(session.pipeline.isListeningForSoundsOnly)
+                assertEquals(PipelinePhase.Idle, session.pipeline.phase)
+            }
+            assertFalse(ServiceKeepAlive.ends(CaptionState.screen.value))
+            instrumentation.runOnMainSync { session.stopFromNotification() }
+            assertFalse(session.pipeline.soundsOnlyWaitsForCall)
+            assertTrue(ServiceKeepAlive.ends(CaptionState.screen.value))
+        } finally { instrumentation.runOnMainSync { session.close() } }
     }
 
     @Test

@@ -144,7 +144,9 @@ class ListeningService : Service() {
         watcher.stop()
         scope.cancel()
         val phase = captions.pipeline.phase
-        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) || captions.pipeline.soundsOnlyChosen) captions.stopFromNotification()
+        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) ||
+            captions.pipeline.soundsOnlyChosen || captions.pipeline.soundsOnlyWaitsForCall
+        ) captions.stopFromNotification()
         super.onDestroy()
     }
 

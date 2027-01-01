@@ -30,6 +30,8 @@ import com.arbelonson.ozen.core.PhoneSoundListening
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.channels.Channel
@@ -103,15 +105,25 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
-    // Not reset when a recording starts: the new recording's first report
-    // tells whether the call is still on.
-    @Volatile
-    private var silenced = false
+    // Only the main thread changes the attempt budget. A reader takes
+    // the identity and the clean report together, before it asks for audio.
+    private data class Interruption(
+        val number: Long,
+        var replacements: Int = 0,
+        var nextTry: Long = 0L,
+        var manual: ((Boolean) -> Unit)? = null,
+        var call: Boolean = false,
+        var rounds: Int = 0,
+        @Volatile var reopening: Restart? = null,
+    ) {
+        @Volatile var clean: Source? = null
+    }
 
-    // Set when the silencing was told by the audio mode rather than the
-    // system: its end is then watched while recording too.
-    @Volatile
-    private var silencedByMode = false
+    private var number = 0L
+    @Volatile private var interruption: Interruption? = null
+    private val silenced get() = interruption != null
+    internal var resumePipeline: (() -> Boolean)? = null
+    internal var onAttemptsSpent: (() -> Unit)? = null
 
     /** The Android version the silence is judged on; a seam for tests. */
     internal var sdk: Int = Build.VERSION.SDK_INT
@@ -120,13 +132,17 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     internal var audioMode: () -> Int = { manager.mode }
 
     /** True while the phone is in a call or a voice call from an app, as opposed to another app merely recording. */
-    internal var modeSnapshot: () -> Boolean = { observedCall }
+    internal var modeSnapshot: () -> Boolean = { interruption?.call == true }
     val callInProgress: Boolean get() = modeSnapshot()
 
     /** Device tests can delay the start or a read independently. */
+    internal var otherRecording: (Int?) -> Boolean = { own ->
+        manager.activeRecordingConfigurations.any { it.clientAudioSessionId != own && it.clientAudioSessionId !in retiring }
+    }
+    internal var stopRecording: (AudioRecord) -> Unit = { it.stop() }
     internal var beforeOpen: () -> Unit = {}
     internal var currentSilence: (AudioRecord) -> Boolean? = {
-        if (Build.VERSION.SDK_INT >= 29) it.activeRecordingConfiguration?.isClientSilenced else null
+        if (Build.VERSION.SDK_INT >= 29 && sdk >= 29) it.activeRecordingConfiguration?.isClientSilenced else null
     }
     internal var prefer: (AudioRecord, AudioDeviceInfo) -> Unit = { recorder, device -> recorder.setPreferredDevice(device) }
     internal var startRecording: (AudioRecord) -> Unit = { it.startRecording() }
@@ -134,53 +150,52 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     // AudioManager may wait on a stalled audio service. Only the answer
     // returns to the main thread. A newer observation beats a late one.
-    private var generation = 0L
     private var requested = 0L
     private var answered = 0L
-    private var manualCheck: ((Boolean, Boolean) -> Unit)? = null
-    private var rounds = 0
-    private var observedCall = false
 
     private val callEndCheck = object : Runnable {
         override fun run() {
-            if (!silenced) return
+            val state = interruption ?: return
             checkMicrophone()
-            main.postDelayed(this, if (++rounds < 60) CALL_CHECK_MS else 5_000L)
+            main.postDelayed(this, if (++state.rounds < 60) CALL_CHECK_MS else 5_000L)
         }
     }
 
-    internal fun checkMicrophone(tap: ((Boolean, Boolean) -> Unit)? = null) {
-        if (!silenced) return
-        if (tap != null) {
-            // Let the first valid answer complete the tap, including an
-            // answer from a later check if the first one never returns.
-            generation++
-            manualCheck = tap
-        }
+    private fun canRecord(mode: Int, manual: Boolean, session: Int?): Boolean =
+        mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE &&
+            (manual || !otherRecording(session))
+
+    internal fun checkMicrophone(tap: ((Boolean) -> Unit)? = null) {
+        val state = interruption ?: return
+        if (tap != null) state.manual = tap
         if (checksStuck) return
-        val manual = manualCheck
-        val interruption = generation
+        val manual = state.manual
         val current = active.get()
         val source = current?.source
         val ticket = ++requested
         service.submit {
             val mode = audioMode()
-            val free = mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE &&
-                manager.activeRecordingConfigurations.none { it.clientAudioSessionId != source?.session }
+            val free = canRecord(mode, manual != null, source?.session)
             main.post {
-                if (!silenced || generation != interruption || current !== active.get() ||
+                if (interruption?.number != state.number || state.manual !== manual || current !== active.get() ||
                     source !== current?.source || ticket <= answered
                 ) return@post
                 answered = ticket
-                observedCall = mode != AudioManager.MODE_NORMAL && !free
+                state.call = mode != AudioManager.MODE_NORMAL && !free
                 if (manual != null) {
-                    manualCheck = null
-                    generation++
-                    manual(free, free && current != null)
-                } else if (free && opening.get() == null) {
-                    if (current == null) silencedChanged(false)
-                    else if (!current.verifying || android.os.SystemClock.elapsedRealtime() - current.started > 3_000) {
-                        requestFreshRecorder()
+                    state.manual = null
+                    if (free) state.replacements = 0
+                    manual(free)
+                } else if (free && opening.get() == null &&
+                    android.os.SystemClock.elapsedRealtime() >= state.nextTry
+                ) {
+                    if (state.reopening != null && parked.get() == null) return@post
+                    if (state.replacements >= 3) {
+                        state.nextTry = Long.MAX_VALUE
+                        onAttemptsSpent?.invoke()
+                    } else {
+                        state.replacements++
+                        requestFreshRecorder(automatic = true)
                     }
                 }
             }
@@ -188,17 +203,26 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     internal fun cancelManualCheck() {
-        if (manualCheck != null) generation++
-        manualCheck = null
+        interruption?.manual = null
     }
 
-    internal fun requestFreshRecorder() {
-        active.get()?.let { stopCapture(it, replace = true) }
+    private val parked = AtomicReference<CompletableDeferred<Restart>?>()
+
+    internal fun requestFreshRecorder(automatic: Boolean = false) {
+        val reason = if (automatic) Restart.Automatic else Restart.Tap
+        interruption?.nextTry = android.os.SystemClock.elapsedRealtime() + 3_000
+        parked.get()?.let { it.complete(reason); return }
+        active.get()?.let { stopCapture(it, reason); return }
+        // Sound alerts stop their stream during a call. Keep the screen
+        // interrupted through the pipeline's delayed start and first read.
+        val state = interruption ?: return
+        state.reopening = reason
+        if (resumePipeline?.invoke() != true) silencedChanged(false)
     }
 
     internal fun closeInterruptions() {
-        generation++
-        manualCheck = null
+        resumePipeline = null
+        onAttemptsSpent = null
         if (listening) {
             listening = false
             service.submit(cleanup = true) {
@@ -208,11 +232,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         onStuck = null
         onInterruption = null
-        silenced = false
+        interruption = null
         main.removeCallbacks(callEndCheck)
     }
 
     // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
+    private enum class Restart { Automatic, Tap }
+
     private class Source(val record: AudioRecord, val sharing: MediaProjection?) {
         val session = record.audioSessionId
         val playback: Boolean get() = sharing != null
@@ -220,12 +246,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     private inner class Recording(
         @Volatile var source: Source,
-        val finish: (Boolean) -> Unit,
+        val finish: (Restart?) -> Unit,
         read: Recording.() -> Unit,
     ) {
-        val started = android.os.SystemClock.elapsedRealtime()
-        @Volatile var verifying = silenced
-        @Volatile var clean = false
         @Volatile var inputLevel = 0f
         val running: Boolean get() = active.get() === this
         val worker = thread(start = false, name = "ozen-microphone", isDaemon = true) { read() }
@@ -242,24 +265,31 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || sdk < 29) return
             val current = active.get() ?: return
             val session = current.source.session
             val ours = configs.firstOrNull { it.clientAudioSessionId == session } ?: return
-            current.clean = !ours.isClientSilenced
-            if (ours.isClientSilenced) silencedChanged(true)
-            else if (silenced && !current.verifying) checkMicrophone()
+            reportSilence(current.source, ours.isClientSilenced)
         }
+    }
+
+    private fun reportSilence(source: Source, quiet: Boolean) {
+        if (quiet) silencedChanged(true) else interruption?.clean = source
     }
 
     private val routingListener = AudioRouting.OnRoutingChangedListener { main.post { routingChanged() } }
 
+    private var routeQuery = 0L
+    private var inputQuery = 0L
+    private var appliedInputQuery = 0L
+
     internal fun routingChanged() {
+        val query = ++routeQuery
         val source = active.get()?.source ?: return
-        service.submit {
+        service.refresh("route") {
             val id = source.record.routedDevice?.id
             main.post {
-                if (source !== active.get()?.source) return@post
+                if (query != routeQuery || source !== active.get()?.source) return@post
                 val now = if (phoneSound.active) null else routedInput(id, deviceIds)
                 if (now != inputInUse) {
                     inputInUse = now
@@ -274,18 +304,15 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (source !== current.source || source.playback) return
         val revision = selection
         val device = selectedInputUID?.let(devices::get)
-        val epoch = generation
-        service.submit(cleanup = true) {
-            if (!current.running || source !== current.source) return@submit
+        val epoch = number
+        service.refresh("adopt") {
+            if (!current.running || source !== current.source) return@refresh
             if (device != null && revision == selection) runCatching { prefer(source.record, device) }
             val quiet = currentSilence(source.record)
             main.post {
                 if (!current.running || source !== current.source) return@post
                 if (revision != selection) { adopted(source); return@post }
-                if (epoch == generation) {
-                    current.clean = quiet == false
-                    if (quiet == true && !silenced) silencedChanged(true)
-                }
+                if (epoch == number && quiet != null) reportSilence(source, quiet)
                 routingChanged()
             }
         }
@@ -299,42 +326,35 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     internal fun silencedChanged(now: Boolean) {
         if (!phoneSound.heedsMicrophoneSilence) return
-        // Even a second begin with no intervening end invalidates a snapshot.
-        generation++
-        if (now == silenced) return
-        manualCheck = null
-        silenced = now
-        main.removeCallbacks(callEndCheck)
+        val previous = interruption
         if (now) {
-            observedCall = silencedByMode
-            rounds = 0
-            active.get()?.verifying = false
+            // Duplicate begins invalidate even a read already in flight,
+            // without replenishing the automatic attempts.
+            number++
+            interruption = previous?.copy(number = number) ?: Interruption(number)
+            if (previous != null) return
             main.postDelayed(callEndCheck, CALL_CHECK_MS)
         } else {
-            silencedByMode = false
+            if (previous == null) return
+            interruption = null
+            main.removeCallbacks(callEndCheck)
         }
         onInterruption?.invoke(now)
     }
 
-    /**
-     * From Android 10 the system says when a call silences the recording
-     * (see [recordingCallback]). Before it the recording only turns to
-     * zeros, which read as a failed microphone retried for up to five
-     * minutes: silence while the phone is in a call is taken for that call,
-     * and its end is the phone leaving call mode.
-     */
+    /** Before Android 10 a run of zeros during a call stands in for the missing silence notification. */
     override fun silenceIsCall(): Boolean {
         if (sdk >= Build.VERSION_CODES.Q || silenced || !phoneSound.heedsMicrophoneSilence) return false
         val current = active.get() ?: return false
-        val epoch = generation
+        val epoch = number
         return service.submit {
             val mode = audioMode()
             main.post {
-                if (!current.running || epoch != generation) return@post
+                if (!current.running || epoch != number) return@post
                 if (mode == AudioManager.MODE_NORMAL) onCaptureLost?.invoke()
                 else {
-                    silencedByMode = true
                     silencedChanged(true)
+                    interruption?.call = true
                 }
             }
         }
@@ -349,6 +369,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     override suspend fun prepareSession(preferredInputUID: String?) {
         this.preferredInputUID = preferredInputUID?.takeUnless(PhoneSound::isPhoneSound)
+        val query = ++inputQuery
         val register = !listening
         val found = service.ask {
             if (register) {
@@ -358,7 +379,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             inputs()
         }
         listening = true
-        applyInputs(found)
+        // Registering the callback can immediately request a second snapshot.
+        // Return with inputs ready unless that newer answer is already here.
+        if (query > appliedInputQuery) applyInputs(query, found)
     }
 
     override fun startCapture(): Flow<FloatArray> = startTaggedCapture().map { it.samples }
@@ -368,36 +391,64 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     override fun startTaggedCapture(): Flow<CapturedChunk> = flow {
         stopCapture()
         val id = stream.get()
-        var replace: Boolean
+        var restart = interruption?.reopening
         do {
-            replace = false
-            emitAll(recording(id) { replace = true })
-        } while (replace && stream.get() == id)
+            val reason = restart
+            restart = null
+            emitAll(recording(id, reason) { restart = it })
+        } while (restart != null && stream.get() == id)
     }
 
-    private fun recording(id: Int, replace: () -> Unit): Flow<CapturedChunk> = callbackFlow {
+    private fun recording(id: Int, reason: Restart?, replace: (Restart) -> Unit): Flow<CapturedChunk> = callbackFlow {
         if (stream.get() != id) {
             close()
             return@callbackFlow
         }
         val captureLost = onCaptureLost
         val seen = sourceVersion
-        val first = openFirstSource()
+        val first = try {
+            openFirstSource(reason)
+        } catch (_: Occupied) {
+            // Leave the flow attached but dormant. Only the ordinary
+            // interruption checks or a tap can authorize another open.
+            val resume = CompletableDeferred<Restart>()
+            parked.set(resume)
+            try {
+                if (id == stream.get()) {
+                    main.post {
+                        if (parked.get() !== resume) return@post
+                        if (!silenced) silencedChanged(true)
+                        // An unopened recorder did not use up an attempt.
+                        if (reason == Restart.Automatic) interruption?.let {
+                            it.replacements = (it.replacements - 1).coerceAtLeast(0)
+                        }
+                    }
+                    replace(resume.await())
+                }
+            } finally { parked.compareAndSet(resume, null) }
+            null
+        }
         if (first == null) {
             close()
             return@callbackFlow
         }
         val current = Recording(first, { restart ->
-            if (restart) replace()
+            if (restart != null) replace(restart)
             close()
         }) {
+            var reading: Interruption? = null
+            var clean = false
             val loop = CaptureLoop(
                 first = first,
                 seen = seen,
                 version = { sourceVersion },
                 serves = { it.sharing === wantedSharing() },
                 open = { kotlinx.coroutines.runBlocking { openFirstSource() } },
-                read = { input, buffer -> readChunk(input.record, buffer) },
+                read = { input, buffer ->
+                    reading = interruption
+                    clean = reading?.clean === input
+                    readChunk(input.record, buffer)
+                },
                 retire = { old -> service.submit(cleanup = true) { retire(old.record) } },
                 adopted = {
                     source = it
@@ -405,12 +456,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 },
                 heard = { from, buffer, read ->
                     if (running) {
-                        if (verifying && read > 0 && (clean || (0 until read).any { buffer[it].toInt() != 0 })) {
+                        val proof = reading
+                        if (proof != null && read > 0 && (clean || (0 until read).any { buffer[it].toInt() != 0 })) {
                             main.post {
-                                if (running && verifying && source === from) {
-                                    verifying = false
-                                    silencedChanged(false)
-                                }
+                                if (running && source === from && interruption === proof) silencedChanged(false)
                             }
                         }
                         val chunk = FloatArray(read) { buffer[it] / 32768f }
@@ -439,6 +488,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
             close()
             return@callbackFlow
         }
+        interruption?.reopening = null
         current.worker.start()
         main.post { adopted(first) }
         if (stream.get() != id) stopCapture(current)
@@ -447,21 +497,31 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     override fun stopCapture() {
         stream.incrementAndGet()
+        parked.getAndSet(null)?.cancel()
         opening.getAndSet(null)?.close()
         stopCapture(active.get())
     }
 
-    private fun stopCapture(current: Recording?, replace: Boolean = false) {
+    @Volatile private var stopping: CompletableDeferred<Unit>? = null
+    private val retiring = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    @Synchronized
+    private fun stopCapture(current: Recording?, replace: Restart? = null) {
         if (!active.compareAndSet(current, null)) return
         inputInUse = null
-        if (silenced) {
-            main.removeCallbacks(callEndCheck)
-            main.postDelayed(callEndCheck, CALL_CHECK_MS)
-        }
         if (current != null) {
+            val stopped = CompletableDeferred<Unit>()
+            val source = current.source
+            retiring.add(source.session)
+            stopping = stopped
             current.finish(replace)
             service.submit(cleanup = true) {
-                runCatching { current.source.record.stop() }
+                try {
+                    runCatching { stopRecording(source.record) }
+                } finally {
+                    retiring.remove(source.session)
+                    stopped.complete(Unit)
+                }
                 // Count a stranded reader against the same limit until the
                 // owning worker has released the recorder.
                 current.worker.join()
@@ -486,10 +546,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     override fun refreshInputs() = inputsChanged()
 
-    private fun inputs() = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        .mapNotNull { device -> portType(device.type)?.let { device to descriptor(device, it) } }
+    internal var inputs = {
+        manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            .mapNotNull { device -> portType(device.type)?.let { device to descriptor(device, it) } }
+    }
 
-    private fun applyInputs(found: List<Pair<AudioDeviceInfo, AudioInputDescriptor>>) {
+    private fun applyInputs(query: Long, found: List<Pair<AudioDeviceInfo, AudioInputDescriptor>>) {
+        appliedInputQuery = query
         selection++
         devices = found.associate { (device, descriptor) -> descriptor.uid to device }
         deviceIds = found.map { (device, descriptor) -> device.id to descriptor }
@@ -511,6 +574,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (phoneSound.active) leavePhoneSound()
         if (silenced) silencedChanged(false)
         phoneSound.begin(selectedInputUID)
+        selectedInputUID = PhoneSound.UID
         projection = granted
         granted.registerCallback(projectionCallback, main)
         refreshInputs()
@@ -556,7 +620,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     // its own worker and can never replace the next recording.
     private val opening = AtomicReference<Channel<Source?>?>()
 
-    private suspend fun openFirstSource(): Source? {
+    private class Occupied : Exception()
+
+    private suspend fun openFirstSource(reason: Restart? = null): Source? {
         val handoff = Channel<Source?>(1, onUndeliveredElement = { source ->
             if (source != null) service.submit(cleanup = true) { retire(source.record) }
         })
@@ -564,10 +630,12 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         val deadline = Runnable { handoff.close(IllegalStateException("the microphone did not answer")) }
         main.postDelayed(deadline, 5_000)
         try {
+            stopping?.let { withTimeoutOrNull(500) { it.await() } }
+            if (opening.get() !== handoff) return null
             check(service.submit {
                 try {
                     if (opening.get() === handoff) {
-                        val source = openSource { opening.get() === handoff }
+                        val source = openSource(reason) { opening.get() === handoff }
                         if (handoff.trySend(source).isFailure && source != null) retire(source.record)
                     }
                 } catch (error: Exception) {
@@ -589,7 +657,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
     }
 
-    private fun openSource(current: () -> Boolean): Source? {
+    private fun openSource(reason: Restart?, current: () -> Boolean): Source? {
         val generation = sourceVersion
         beforeOpen()
         if (!current()) return null
@@ -614,6 +682,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         try {
             if (shared == null) selectedInputUID?.let { uid -> devices[uid]?.let { prefer(made, it) } }
+            if (shared == null && reason != null && !canRecord(audioMode(), reason == Restart.Tap, made.audioSessionId)) {
+                made.release()
+                throw Occupied()
+            }
             if (!current()) { made.release(); return null }
             startRecording(made)
             made.addOnRoutingChangedListener(routingListener, main)
@@ -658,10 +730,12 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     private fun inputsChanged() {
-        service.submit {
+        val query = ++inputQuery
+        service.refresh("inputs") {
             val found = inputs()
             main.post {
-                applyInputs(found)
+                if (query != inputQuery) return@post
+                applyInputs(query, found)
                 active.get()?.source?.let(::adopted)
                 onInputsChanged?.invoke()
             }

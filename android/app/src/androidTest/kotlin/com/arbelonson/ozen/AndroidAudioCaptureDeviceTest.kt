@@ -70,7 +70,7 @@ class AndroidAudioCaptureDeviceTest {
             assertEquals(true, eventually { starts.get() == 1 })
             onScreen {
                 audio.silencedChanged(true)
-                audio.checkMicrophone { _, replace -> if (replace) audio.requestFreshRecorder() }
+                audio.checkMicrophone { free -> if (free) audio.requestFreshRecorder() }
             }
             assertEquals(true, eventually { starts.get() >= 2 && events.lastOrNull() == false })
         } finally {
@@ -148,31 +148,199 @@ class AndroidAudioCaptureDeviceTest {
         val audio = AndroidAudioCapture(context)
         val gate = CountDownLatch(1)
         val entered = CountDownLatch(1)
-        val applied = AtomicBoolean(false)
+        val applied = AtomicInteger(-1)
+        val (device, input) = audio.inputs().first { it.second.portType == AudioPortType.BuiltInMic }
         withContext(Dispatchers.Main) { audio.prepareSession(null) }
         audio.startRecording = { entered.countDown(); gate.await(8, TimeUnit.SECONDS); it.startRecording() }
-        audio.prefer = { _, _ -> applied.set(true) }
+        audio.prefer = { _, chosen -> applied.set(chosen.id) }
         val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
         try {
             assertEquals(true, entered.await(5, TimeUnit.SECONDS))
-            applied.set(false)
-            onScreen { audio.selectInput(audio.availableInputs.first { it.portType == AudioPortType.BuiltInMic }.uid) }
+            applied.set(-1)
+            onScreen { audio.selectInput(input.uid) }
             gate.countDown()
-            assertEquals(true, eventually { applied.get() })
+            assertEquals(true, eventually { applied.get() == device.id })
         } finally { gate.countDown(); audio.stopCapture(); job.cancel() }
     }
 
-    @Test fun modeNeverReadOnScreen() {
+    private fun recordingTest(body: (AndroidAudioCapture, AtomicInteger, MutableList<Boolean>) -> Unit): Unit = runBlocking {
         val audio = AndroidAudioCapture(context)
+        val starts = AtomicInteger()
+        val events = CopyOnWriteArrayList<Boolean>()
+        audio.startRecording = { it.startRecording(); starts.incrementAndGet() }
+        audio.onInterruption = { events += it }
+        audio.audioMode = { AudioManager.MODE_IN_COMMUNICATION }
+        audio.currentSilence = { null }
+        audio.otherRecording = { false }
+        val reading = CountDownLatch(1)
+        audio.readChunk = { _, samples ->
+            reading.countDown()
+            Thread.sleep(25)
+            samples.fill(0)
+            samples.size
+        }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try {
+            assertEquals(true, reading.await(5, TimeUnit.SECONDS))
+            body(audio, starts, events)
+        } finally {
+            onScreen { audio.closeInterruptions(); audio.stopCapture() }
+            job.cancel()
+        }
+    }
+
+    @Test fun currentSoundWinsEvenWithAnotherRecorder() = recordingTest { audio, starts, events ->
+        audio.otherRecording = { true }
+        onScreen { audio.silencedChanged(true) }
+        audio.readChunk = { _, samples -> Thread.sleep(25); samples.fill(1); samples.size }
+        assertEquals(true, eventually { events.lastOrNull() == false })
+        assertEquals(1, starts.get())
+    }
+
+    @Test fun secondCallRejectsReadAlreadyUnderway() = recordingTest { audio, starts, events ->
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        audio.readChunk = { _, samples ->
+            samples.fill(0)
+            if (starts.get() == 2 && entered.count > 0) {
+                entered.countDown()
+                resume.await(5, TimeUnit.SECONDS)
+                samples.fill(1)
+            }
+            Thread.sleep(25)
+            samples.size
+        }
+        onScreen { audio.silencedChanged(true); audio.requestFreshRecorder() }
+        try {
+            assertEquals(true, entered.await(4, TimeUnit.SECONDS))
+            audio.audioMode = { AudioManager.MODE_IN_CALL }
+            onScreen { audio.silencedChanged(true) }
+        } finally { resume.countDown() }
+        Thread.sleep(500)
+        assertEquals(listOf(true), events.toList())
+    }
+
+    @Test fun automaticOpenRechecksButTapCanStart() = recordingTest { audio, starts, _ ->
+        val busy = AtomicBoolean()
+        val checks = AtomicInteger()
+        audio.otherRecording = { checks.incrementAndGet(); busy.get() }
+        audio.beforeOpen = { busy.set(true) }
+        onScreen { audio.silencedChanged(true); audio.checkMicrophone() }
+        assertEquals(true, eventually { busy.get() })
+        Thread.sleep(400)
+        assertEquals(1, starts.get())
+        val asked = checks.get()
+        onScreen { audio.checkMicrophone { free -> if (free) audio.requestFreshRecorder() } }
+        assertEquals(true, eventually { starts.get() == 2 })
+        assertEquals(asked, checks.get())
+    }
+
+    @Test fun threeAutomaticReplacementsThenOnlyATap() = recordingTest { audio, starts, _ ->
+        val warnings = AtomicInteger()
+        audio.onAttemptsSpent = { warnings.incrementAndGet() }
+        onScreen { audio.silencedChanged(true) }
+        Thread.sleep(16_000)
+        assertEquals(4, starts.get())
+        assertEquals(1, warnings.get())
+        onScreen { audio.checkMicrophone { free -> if (free) audio.requestFreshRecorder() } }
+        assertEquals(true, eventually { starts.get() == 5 })
+    }
+
+    @Test fun cleanReportNeedsAFollowingRead() = recordingTest { audio, starts, events ->
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        audio.otherRecording = { true }
+        audio.readChunk = { _, samples ->
+            entered.countDown()
+            resume.await(6, TimeUnit.SECONDS)
+            Thread.sleep(25)
+            samples.fill(0)
+            samples.size
+        }
+        try {
+            assertEquals(true, entered.await(3, TimeUnit.SECONDS))
+            onScreen { audio.silencedChanged(true) }
+            audio.currentSilence = { false }
+            onScreen { audio.refreshInputs() }
+            Thread.sleep(400)
+            assertEquals(listOf(true), events.toList())
+        } finally { resume.countDown() }
+        assertEquals(true, eventually { events.lastOrNull() == false })
+        assertEquals(1, starts.get())
+    }
+
+    @Test fun oneInputRefreshSurvivesAFullPool() {
+        val audio = AndroidAudioCapture(context)
+        val entered = CountDownLatch(3)
+        val release = CountDownLatch(1)
+        val count = AtomicInteger()
+        audio.inputs = {
+            count.incrementAndGet()
+            entered.countDown()
+            release.await(6, TimeUnit.SECONDS)
+            emptyList()
+        }
+        try {
+            onScreen { repeat(3) { audio.refreshInputs() } }
+            assertEquals(true, entered.await(3, TimeUnit.SECONDS))
+            onScreen { repeat(10) { audio.refreshInputs() } }
+        } finally { release.countDown() }
+        assertEquals(true, eventually { count.get() == 4 })
+        instrumentation.waitForIdleSync()
+        assertEquals(4, count.get())
+    }
+
+    @Test fun newestInputsWin() {
+        val audio = AndroidAudioCapture(context)
+        val device = audio.inputs().first()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        audio.inputs = {
+            if (entered.count > 0) {
+                entered.countDown()
+                release.await(6, TimeUnit.SECONDS)
+                emptyList()
+            } else listOf(device)
+        }
+        try {
+            onScreen { audio.refreshInputs() }
+            assertEquals(true, entered.await(3, TimeUnit.SECONDS))
+            onScreen { audio.refreshInputs() }
+            assertEquals(true, eventually { audio.selectedInputUID == device.second.uid })
+        } finally { release.countDown() }
+        Thread.sleep(400)
+        assertEquals(device.second.uid, audio.selectedInputUID)
+    }
+
+    @Test fun waitBrieflyForStopButNeverForReader() = recordingTest { audio, starts, _ ->
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        audio.stopRecording = { entered.countDown(); release.await(5, TimeUnit.SECONDS); it.stop() }
+        try {
+            onScreen { audio.requestFreshRecorder() }
+            assertEquals(true, entered.await(3, TimeUnit.SECONDS))
+            Thread.sleep(200)
+            assertEquals(1, starts.get())
+            assertEquals(true, eventually { starts.get() == 2 })
+        } finally { release.countDown() }
+    }
+
+    @Test fun modeNeverReadOnScreen() = recordingTest { audio, _, _ ->
         val blocked = AtomicBoolean(false)
+        val queries = AtomicInteger()
         audio.audioMode = {
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) blocked.set(true)
+            queries.incrementAndGet()
             AudioManager.MODE_NORMAL
         }
-        onScreen {
-            audio.sdk = 28
-            audio.silenceIsCall()
-            audio.callInProgress
+        for (sdk in listOf(26, 28)) {
+            val before = queries.get()
+            onScreen {
+                audio.sdk = sdk
+                assertEquals(true, audio.silenceIsCall())
+                audio.callInProgress
+            }
+            assertEquals(true, eventually { queries.get() > before })
         }
         assertEquals(false, blocked.get())
     }
@@ -219,7 +387,7 @@ class AndroidAudioCaptureDeviceTest {
                     AudioManager.MODE_NORMAL
                 }
                 capture.silencedChanged(true)
-                capture.checkMicrophone { free, _ ->
+                capture.checkMicrophone { free ->
                     answers += free
                     capture.silencedChanged(false)
                 }
@@ -419,13 +587,18 @@ class AndroidAudioCaptureDeviceTest {
         val capture = AndroidAudioCapture(context)
         val told = CopyOnWriteArrayList<Boolean>()
         val mode = AtomicInteger(AudioManager.MODE_IN_CALL)
+        capture.sdk = 28
+        capture.readChunk = { _, samples ->
+            Thread.sleep(50)
+            samples.fill(if (mode.get() == AudioManager.MODE_IN_CALL) 0 else 42)
+            samples.size
+        }
         withContext(Dispatchers.Main) { capture.prepareSession(null) }
         val recording = CompletableDeferred<Unit>()
         val heard = async(Dispatchers.Default) { capture.startCapture().onEach { recording.complete(Unit) }.toList() }
         withTimeout(10_000) { recording.await() }
         var answer = false
         instrumentation.runOnMainSync {
-            capture.sdk = 28
             capture.onInterruption = { told += it }
             capture.audioMode = { mode.get() }
             answer = capture.silenceIsCall()
