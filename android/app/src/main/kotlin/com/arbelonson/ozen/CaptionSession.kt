@@ -1926,9 +1926,7 @@ class CaptionSession(
     }
 
     /** What was said since the last autosave is written first, so a conversation opened from the captions has every line. */
-    fun saveBeforeReading() {
-        conversations.save(ended = false)
-    }
+    fun saveBeforeReading() = conversations.saveBeforeReading()
 
     /** Her name, typed: it buzzes when said, and goes first on the names list so every engine expects it, as on the iPhone. */
     fun addNameAlert(name: String) {
