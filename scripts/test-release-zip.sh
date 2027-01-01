@@ -16,14 +16,14 @@ else
     echo "FAIL: release.yml must write the tag to server/VERSION before zipping, and zip it"; fails=$((fails + 1))
 fi
 license_at="$(grep -nF 'cp LICENSE server/LICENSE' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
-notices_at="$(grep -nF 'cp notices/THIRD-PARTY-NOTICES.txt server/' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
+notices_at="$(grep -nF 'cp notices/server/THIRD-PARTY-NOTICES.txt server/' "$root/.github/workflows/release.yml" | head -n 1 | cut -d: -f1)"
 for f in $files; do
     if [[ "$f" == VERSION && -n "$stamp_at" ]]; then echo v0.0.0 > "$unpacked/$f"
     elif [[ "$f" == LICENSE && -n "$license_at" && -n "$zip_at" ]] && (( license_at < zip_at )); then cp "$root/LICENSE" "$unpacked/"
-    elif [[ "$f" == THIRD-PARTY-NOTICES.txt && -n "$notices_at" ]] && (( notices_at < zip_at )); then cp "$root/notices/$f" "$unpacked/"
+    elif [[ "$f" == THIRD-PARTY-NOTICES.txt && -n "$notices_at" ]] && (( notices_at < zip_at )); then cp "$root/notices/server/$f" "$unpacked/"
     elif [[ -f "$root/server/$f" ]]; then cp "$root/server/$f" "$unpacked/"; else echo "FAIL: release.yml lists server/$f, which does not exist"; fails=$((fails + 1)); fi
 done
-if ! cmp -s "$root/notices/THIRD-PARTY-NOTICES.txt" "$unpacked/THIRD-PARTY-NOTICES.txt"; then
+if ! cmp -s "$root/notices/server/THIRD-PARTY-NOTICES.txt" "$unpacked/THIRD-PARTY-NOTICES.txt"; then
     echo "FAIL: include the third-party notices in the server zip"; fails=$((fails + 1))
 fi
 if ! cmp -s "$root/LICENSE" "$unpacked/LICENSE"; then

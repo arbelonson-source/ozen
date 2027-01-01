@@ -14,7 +14,7 @@ targets:
     platform: iOS
     sources:
       - path: App/Ozen
-      - path: notices/THIRD-PARTY-NOTICES.txt
+      - path: notices/ios/THIRD-PARTY-NOTICES.txt
         buildPhase: resources
       - path: App/Shared
       - path: Tests/OzenKitTests/LongLecture.swift

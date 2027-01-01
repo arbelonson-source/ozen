@@ -208,9 +208,10 @@ Using Ozen, reporting a problem or telling someone about it helps.
 
 ## License
 
-The [third-party notices](notices/THIRD-PARTY-NOTICES.txt) list the libraries
-and models supplied with Ozen and include their license texts. See also the
-[terms for review](docs/license-review.md).
+Open **Open source licenses** at the end of About in Settings, or read
+the notices for [iPhone and iPad](notices/ios/THIRD-PARTY-NOTICES.txt),
+[Android](notices/android/THIRD-PARTY-NOTICES.txt) and the
+[home server](notices/server/THIRD-PARTY-NOTICES.txt).
 
 GNU Affero General Public License v3.0 — see [LICENSE](LICENSE).
 

@@ -1952,6 +1952,7 @@ private fun AboutSection(onSupport: () -> Unit) {
                 trailing = { OpensOutside() },
             )
         }
+        item { LicenseRow() }
     }
     GroupFootnote(
         tr(

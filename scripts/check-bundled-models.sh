@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APP="${1:?usage: check-bundled-models.sh path/to/Ozen.app}"
-cmp "$(dirname "$0")/../notices/THIRD-PARTY-NOTICES.txt" "$APP/THIRD-PARTY-NOTICES.txt"
+cmp "$(dirname "$0")/../notices/ios/THIRD-PARTY-NOTICES.txt" "$APP/THIRD-PARTY-NOTICES.txt"
 BUNDLE="$APP/OzenKit_OzenPlatform.bundle"
 for MODEL in CAMPlusPlus SileroVAD; do
   if [ ! -f "$BUNDLE/$MODEL.mlmodelc/coremldata.bin" ]; then

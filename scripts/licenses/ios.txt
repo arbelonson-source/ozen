@@ -1,0 +1,15 @@
+Ozen for iPhone and iPad
+
+WhisperKit and ArgmaxCore 1.1.1 [WhisperKit, MIT]
+https://github.com/argmaxinc/argmax-oss-swift/tree/v1.1.1
+Includes the swift-transformers portions in this release [Apache-2.0].
+The upstream LICENSE and NOTICES appear together below.
+
+WeSpeaker CAM++ VoxCeleb LM [Apache-2.0]
+https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM
+Core ML conversion on iPhone and iPad, identified by its weights below.
+
+Silero VAD [Silero, MIT]
+iPhone and iPad use FluidAudio's unified 256 ms Core ML conversion 6.0.0.
+https://huggingface.co/FluidInference/silero-vad-coreml/tree/b419383c55c110e2c9271fa6ee0ea83d03c70d96
+https://github.com/snakers4/silero-vad/tree/v6.0

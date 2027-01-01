@@ -17,7 +17,7 @@ for abi in arm64-v8a x86_64; do
     need "lib/$abi/libggml-base.so"
     need "lib/$abi/libc++_shared.so"
 done
-if ! unzip -p "$apk" assets/THIRD-PARTY-NOTICES.txt | cmp - ../notices/THIRD-PARTY-NOTICES.txt; then
+if ! unzip -p "$apk" assets/THIRD-PARTY-NOTICES.txt | cmp - ../notices/android/THIRD-PARTY-NOTICES.txt; then
     echo "Third-party notices missing or changed in $apk" >&2
     missing=1
 fi
