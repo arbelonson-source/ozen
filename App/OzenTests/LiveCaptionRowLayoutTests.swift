@@ -81,4 +81,18 @@ struct LiveCaptionRowLayoutTests {
         #expect(abs(row.width - narrowColumn) <= 0.5)
         #expect(row.height >= 44)
     }
+
+    @Test func unclearSharesTheSpeakerRow() {
+        let segment = TranscriptSegment(id: UUID(), text: "Hello", isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 1)
+        func height(_ uncertain: Bool, _ width: CGFloat) -> CGFloat {
+            let row = CaptionRow(segment: segment, speakerName: "Dana", showsSpeakerLabel: true,
+                                 display: DisplayPreferences(fontSize: 30), theme: CaptionTheme(.dark),
+                                 isKeywordHit: false, isStarred: false, isUncertain: uncertain,
+                                 languageCode: "en", onAskToRepeat: {})
+            return UIHostingController(rootView: row.environment(\.dynamicTypeSize, .large))
+                .sizeThatFits(in: CGSize(width: width, height: .infinity)).height
+        }
+        #expect(height(true, 350) - height(false, 350) <= 26)
+        #expect(height(true, 100) > height(true, 350))
+    }
 }

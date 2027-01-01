@@ -1,5 +1,8 @@
 {
  "amharic": {
+  "Menu": "ምናሌ",
+  "This phone": "ይህ ስልክ",
+  "Hide": "ደብቁ",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "በሚያጠራጥሩ መስመሮች አጠገብ “ግልጽ አይደለም” እና በቃላት ስር ነጥቦች",
   "Previous": "ቀዳሚ",
   "Selected": "ተመርጧል",
@@ -1325,6 +1328,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Menu": "القائمة",
+  "This phone": "هذا الهاتف",
+  "Hide": "إخفاء",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "«غير واضح» بجوار الأسطر غير المؤكدة ونقاط تحت الكلمات المشكوك فيها",
   "Previous": "السابق",
   "Selected": "محدّد",
@@ -2650,6 +2656,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Menu": "菜单",
+  "This phone": "本机",
+  "Hide": "隐藏",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "在不确定的行旁显示“不清楚”，在存疑的词下加点",
   "Previous": "上一个",
   "Selected": "已选择",
@@ -3975,6 +3984,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Menu": "Menu",
+  "This phone": "Ce téléphone",
+  "Hide": "Masquer",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "« Peu clair » à côté des lignes incertaines et des points sous les mots douteux",
   "Previous": "Précédent",
   "Selected": "Sélection",
@@ -5300,6 +5312,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Menu": "Menü",
+  "This phone": "Dieses Telefon",
+  "Hide": "Ausblenden",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "„Unklar“ neben unsicheren Zeilen und Punkte unter fraglichen Wörtern",
   "Previous": "Zurück",
   "Selected": "Ausgewählt",
@@ -6625,6 +6640,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Menu": "मेन्यू",
+  "This phone": "यह फ़ोन",
+  "Hide": "छिपाएँ",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "अनिश्चित लाइनों के पास “अस्पष्ट” और संदिग्ध शब्दों के नीचे बिंदु",
   "Previous": "पिछला",
   "Selected": "चुना गया",
@@ -7950,6 +7968,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Menu": "Menu",
+  "This phone": "Este telefone",
+  "Hide": "Ocultar",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "«Pouco claro» junto às linhas incertas e pontos sob as palavras duvidosas",
   "Previous": "Anterior",
   "Selected": "Selecionado",
@@ -9275,6 +9296,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Menu": "Меню",
+  "This phone": "Этот телефон",
+  "Hide": "Скрыть",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "«Неразборчиво» рядом с сомнительными строками и точки под сомнительными словами",
   "Previous": "Назад",
   "Selected": "Выбрано",
@@ -10600,6 +10624,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Menu": "Menú",
+  "This phone": "Este teléfono",
+  "Hide": "Ocultar",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "«Poco claro» junto a las líneas dudosas y puntos bajo las palabras inciertas",
   "Previous": "Anterior",
   "Selected": "Selección",
@@ -11925,6 +11952,9 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Menu": "Меню",
+  "This phone": "Цей телефон",
+  "Hide": "Сховати",
   "\u201cUnclear\u201d next to lines the engine isn\u2019t sure about, and dots under the doubtful words": "«Нечітко» біля непевних рядків і крапки під сумнівними словами",
   "Previous": "Назад",
   "Selected": "Вибрано",

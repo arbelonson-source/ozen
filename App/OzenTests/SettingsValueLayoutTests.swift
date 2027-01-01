@@ -44,7 +44,7 @@ struct SettingsValueLayoutTests {
         }
     }
 
-    @Test func themeNamesDoNotMoveTheSwatchesAndWideScreensUseOneRow() {
+    @Test func currentThemeTakesOneRowOnPhoneAndTablet() {
         for language in [UILanguage.english, .hebrew] {
             Localization.$override.withValue(language) {
                 let direction: LayoutDirection = language == .hebrew ? .rightToLeft : .leftToRight
@@ -60,7 +60,8 @@ struct SettingsValueLayoutTests {
                     #expect(short.width <= 248.5)
                     #expect(abs(short.height - phone.height) <= 1)
                     #expect(tablet.width <= 600.5)
-                    #expect(phone.height > tablet.height + 44)
+                    #expect((44...62).contains(phone.height))
+                    #expect((44...62).contains(tablet.height))
                     return phone.height
                 }
                 #expect((heights.max() ?? 0) - (heights.min() ?? 0) <= 1)

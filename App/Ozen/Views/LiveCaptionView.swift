@@ -793,7 +793,7 @@ struct LiveCaptionView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(tr("סגירה", "Close")) { openedConversation = nil }
-                            .buttonStyle(OzenButtonStyle())
+                            .buttonStyle(OzenButtonStyle(kind: .toolbar))
                             .fixedSize()
                             .keyboardShortcut(.cancelAction)
                     }
@@ -808,7 +808,7 @@ struct LiveCaptionView: View {
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button(tr("סגירה", "Close")) { showingHistory = false }
-                                .buttonStyle(OzenButtonStyle())
+                                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                                 .fixedSize()
                                 .keyboardShortcut(.cancelAction)
                         }

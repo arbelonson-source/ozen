@@ -91,7 +91,11 @@ struct MicPickerView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(OzenButtonStyle())
                         .accessibilityIdentifier("noMicrophonesRefresh")
+                    } else {
+                        Button(tr("רענון", "Refresh")) { viewModel.refreshInputs() }
+                            .buttonStyle(OzenButtonStyle())
                     }
                     ForEach(viewModel.availableInputs) { input in
                         choice(input)
@@ -139,15 +143,8 @@ struct MicPickerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("סגירה", "Close")) { dismiss() }
-                        .buttonStyle(OzenButtonStyle())
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
                         .fixedSize()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        viewModel.refreshInputs()
-                    } label: {
-                        Text(tr("רענון", "Refresh"))
-                    }
                 }
             }
         }
@@ -246,10 +243,8 @@ private struct InputRow: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     name
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        type
-                        selection
-                    }
+                    type
+                    if isSelected { selection }
                 }
             } else {
                 HStack(spacing: 12) {
@@ -269,7 +264,8 @@ private struct InputRow: View {
     }
 
     private var name: some View {
-        Text(input.portName)
+        Text(input.portType == .builtInMic ? tr("הטלפון", "This phone") : input.portName)
+            .accessibilityLabel(input.portName)
             .font(.body.weight(isSelected ? .semibold : .regular))
     }
 

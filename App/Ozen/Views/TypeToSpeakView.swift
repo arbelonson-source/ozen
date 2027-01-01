@@ -155,9 +155,18 @@ struct TypeToSpeakView: View {
 
     @ToolbarContentBuilder
     private var replyToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            ViewThatFits(in: .horizontal) {
+                Text(tr("להגיד משהו", "Say something")).fixedSize()
+                Text(tr("להגיד", "Say")).fixedSize()
+            }
+            .font(.headline)
+            .accessibilityLabel(tr("להגיד משהו", "Say something"))
+            .accessibilityAddTraits(.isHeader)
+        }
         ToolbarItem(placement: .cancellationAction) {
             Button(tr("סגירה", "Close")) { dismiss() }
-                .buttonStyle(OzenButtonStyle())
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .fixedSize()
                 .accessibilityLabel(tr("סגירה", "Close"))
                 .keyboardShortcut(.cancelAction)
@@ -167,10 +176,10 @@ struct TypeToSpeakView: View {
                 Button {
                     focus = nil
                 } label: {
-                    Text(tr("הסתרת המקלדת", "Hide keyboard"))
+                    Text(tr("הסתרה", "Hide"))
                         .labelStyle(.titleOnly)
                 }
-                .buttonStyle(OzenButtonStyle())
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .fixedSize()
                 .accessibilityLabel(tr("הסתרת המקלדת", "Hide keyboard"))
                 .accessibilityIdentifier("hideReplyKeyboard")

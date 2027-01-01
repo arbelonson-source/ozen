@@ -11,6 +11,11 @@ extension OzenScreenshotUITests {
             XCTAssertTrue(settings.waitForExistence(timeout: 15))
             settings.tap()
 
+            let colors = app.descendants(matching: .any)["themePicker"].firstMatch
+            XCTAssertTrue(colors.waitForExistence(timeout: 10))
+            XCTAssertTrue(colors.isHittable)
+            XCTAssertTrue(colors.label.contains(firstName) || (colors.value as? String)?.contains(firstName) == true)
+            colors.tap()
             let dark = app.buttons["settingsTheme-dark"]
             let yellow = app.buttons["settingsTheme-highContrast"]
             XCTAssertTrue(dark.waitForExistence(timeout: 10))
@@ -35,7 +40,7 @@ extension OzenScreenshotUITests {
                 XCTAssertGreaterThanOrEqual(choice.frame.width, 44)
                 XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
                 for _ in 0..<3 where !choice.isHittable {
-                    let form = app.descendants(matching: .any)["settingsScreen"].firstMatch
+                    let form = app.descendants(matching: .any)["themeChoices"].firstMatch
                     let upward = choice.frame.midY > form.frame.midY
                     let from = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: upward ? 0.75 : 0.25))
                     let to = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: upward ? 0.55 : 0.45))
@@ -66,6 +71,7 @@ extension OzenScreenshotUITests {
         let microphone = app.buttons["micPickerButton"].firstMatch
         XCTAssertTrue(microphone.waitForExistence(timeout: 10))
         XCTAssertEqual(microphone.label, "Choose microphone")
+        XCTAssertFalse((microphone.value as? String ?? "").isEmpty)
         XCTAssertTrue(microphone.isHittable)
         XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
         let size = app.descendants(matching: .any)["settingsTextSize"].firstMatch
@@ -73,5 +79,44 @@ extension OzenScreenshotUITests {
         XCTAssertLessThanOrEqual(microphone.frame.maxY, size.frame.minY)
         microphone.tap()
         XCTAssertTrue(app.descendants(matching: .any)["micPickerScreen"].waitForExistence(timeout: 10))
+    }
+
+    func testFourWholeCaptionsAboveControls() {
+        for variant in ["galleryDark", "hebrewDefault"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", variant, "-uiTestCaptionGallery", "-uiTestDelayBarRehide"]
+            app.launch()
+            let bar = app.descendants(matching: .any)["controlBar"].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 10))
+            let rows = app.descendants(matching: .any).matching(identifier: "captionRow")
+            XCTAssertTrue(rows.element(boundBy: 3).waitForExistence(timeout: 5))
+            let window = app.windows.firstMatch.frame
+            let bottom = bar.frame.minY
+            if window.width >= 390 && window.height >= 844 {
+                let visible = rows.allElementsBoundByIndex.filter { window.contains($0.frame) && $0.frame.maxY <= bottom }
+                XCTAssertGreaterThanOrEqual(visible.count, 4, variant)
+            }
+            app.terminate()
+        }
+    }
+
+    func testHistoryKeepsNavigationInsideTheScreen() {
+        for language in ["english", "hebrew", "german", "arabic"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshots", "galleryDark", "-uiTestUILanguage", language, "-uiTestPaused", "-uiTestPlainStrong"]
+            app.launch()
+            let history = app.buttons["historyButton"].firstMatch
+            XCTAssertTrue(history.waitForExistence(timeout: 10))
+            history.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["historyScreen"].firstMatch.waitForExistence(timeout: 10))
+            let bounds = app.windows.firstMatch.frame
+            let buttons = app.navigationBars.buttons.allElementsBoundByIndex.filter { $0.isHittable }
+            XCTAssertGreaterThanOrEqual(buttons.count, 2, language)
+            for button in buttons {
+                XCTAssertGreaterThan(button.frame.minX, bounds.minX, language)
+                XCTAssertLessThan(button.frame.maxX, bounds.maxX, language)
+            }
+            app.terminate()
+        }
     }
 }

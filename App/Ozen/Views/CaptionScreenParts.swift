@@ -56,26 +56,39 @@ struct CaptionRow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var speaker: some View {
+        Text(heading)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(headingColor)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var uncertainty: some View {
+        Button {
+            onAskToRepeat?()
+        } label: {
+            Text(tr("לא ברור", "Unclear")).fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(OzenButtonStyle(kind: .uncertainty))
+        .allowsHitTesting(onAskToRepeat != nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if !heading.isEmpty {
-                Text(heading)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(headingColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if isUncertain {
-                let unclear = tr("לא ברור", "Unclear")
-                if let onAskToRepeat {
-                    Button(unclear, action: onAskToRepeat)
-                        .buttonStyle(OzenButtonStyle())
-                } else {
-                    Text(unclear)
-                        .font(.body)
-                        .padding(.horizontal, 2)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .foregroundStyle(grey)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        if !heading.isEmpty { speaker.fixedSize() }
+                        Spacer(minLength: 8)
+                        uncertainty.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !heading.isEmpty { speaker }
+                        uncertainty.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
+            } else if !heading.isEmpty {
+                speaker
             }
             words
                 .overlay(alignment: .leading) {

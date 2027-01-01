@@ -74,58 +74,52 @@ struct SettingsSectionsMenu: View {
             Divider()
             choices([.behavior, .shortcuts, .maintenance, .about])
         } label: {
-            Text(tr("חלקי ההגדרות", "Settings sections"))
+            Text(tr("תפריט", "Menu"))
+                .font(.subheadline)
                 .bold(strong)
-                .padding(.horizontal, 3)
+                .padding(.vertical, 6)
                 .frame(minHeight: 44)
-                .overlay {
-                    if strong { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary, lineWidth: 2) }
-                }
         }
         .buttonStyle(.plain)
         .menuOrder(.fixed)
+        .accessibilityLabel(tr("חלקי ההגדרות", "Settings sections"))
         .accessibilityIdentifier("settingsSections")
     }
 }
 
 struct SettingsThemePicker: View {
     @Binding var selection: DisplayPreferences.Theme
-    private let themes = DisplayPreferences.Theme.allCases
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(tr("צבעים", "Colors")).accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .horizontal) {
-                choices(columns: 2).frame(minWidth: 520)
-                choices(columns: 1)
-            }
-        }
-    }
-
-    private func choices(columns: Int) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-            ForEach(0..<((themes.count + columns - 1) / columns), id: \.self) { row in
-                GridRow {
-                    ForEach(themes.dropFirst(row * columns).prefix(columns), id: \.self) { theme in
-                        let name = CaptionTheme.name(for: theme)
-                        let selected = theme == selection
-                        Button {
-                            selection = theme
-                        } label: {
-                            Text(name)
-                                .fontWeight(.medium)
-                                .underline(selected)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(OzenButtonStyle(height: 48))
-                        .accessibilityLabel(name)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier("settingsTheme-\(theme.rawValue)")
+        let title = tr("צבעים", "Colors")
+        NavigationLink {
+            List(DisplayPreferences.Theme.allCases, id: \.self) { theme in
+                let name = CaptionTheme.name(for: theme)
+                let selected = theme == selection
+                Button {
+                    selection = theme
+                } label: {
+                    HStack {
+                        Text(name).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Image(systemName: "checkmark")
+                            .opacity(selected ? 1 : 0)
+                            .accessibilityHidden(true)
                     }
                 }
+                .buttonStyle(OzenButtonStyle(height: 48))
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("settingsTheme-\(theme.rawValue)")
             }
+            .accessibilityIdentifier("themeChoices")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            LabeledContent(title, value: CaptionTheme.name(for: selection))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44)
         }
+        .accessibilityIdentifier("themePicker")
     }
 }

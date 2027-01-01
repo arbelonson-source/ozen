@@ -115,7 +115,31 @@ struct BannerIconLayoutTests {
             let againTwo = RepeatNotHeardBanner(text: "Ok\nOk", onDismiss: {})
             #expect(height(againTwo, at: size) >= height(again, at: size) + note - 1)
             #expect(height(again, at: size) >= close + note + 16, "repeat not heard banner \(size)")
+            let sound = SoundAlert(event: SoundEventCatalog.events[0], confidence: 1, timestamp: 0)
+            let hit = KeywordHit(segmentID: UUID(), match: KeywordMatch(alertID: UUID(), phrase: "Dana", matchedText: "Dana", wordIndex: 0), timestamp: 0)
+            let banners = [
+                AnyView(KeywordHitPill(hit: hit, speakerName: nil, line: "Dana", languageCode: "en", onDismiss: {})),
+                AnyView(HelperMessageButton(message: URL(fileURLWithPath: "/"))),
+                AnyView(MicrophoneDropBanner(title: "Wrong input", detail: "Choose microphone", onChooseMicrophone: {}, onDismiss: {})),
+                AnyView(AwaySoundBanner(heard: .init(alert: sound, at: 0), onDismiss: {})),
+                AnyView(AwayAlertsBlockedBanner(reach: .off, claim: { false })),
+                AnyView(SoundAlertsNotWorkingBanner(microphoneSilent: false, claim: { false })),
+                AnyView(SoundAlertsNotWorkingBanner(microphoneSilent: true, claim: { false })),
+                AnyView(InstallExpiryBanner(expiresAt: Date().addingTimeInterval(3600), now: Date(), onDismiss: {})),
+                AnyView(HomeServerUpdateBanner(claim: { _ in false }, behindSettings: false, onDismiss: {})),
+                AnyView(SavingTroubleBanner(title: "Save", detail: "Retry", onDismiss: {})),
+                AnyView(BatteryBanner(notice: .init(id: 1, warning: .low(percent: 20)), onDismiss: {})),
+                AnyView(BatteryBanner(notice: .init(id: 2, warning: .critical(percent: 5)), onDismiss: {}))
+            ]
+            for (index, banner) in banners.enumerated() {
+                #expect(height(banner, at: size) >= 44, "Banner \(index) at \(size)")
+            }
             let doorbell = SoundAlertBanner(alert: SoundAlert(event: SoundEventCatalog.events[0], confidence: 1, timestamp: 0), onDismiss: {})
+            let all = banners + [AnyView(mic), AnyView(cut), AnyView(again), AnyView(doorbell)]
+            for banner in all {
+                let renderer = ImageRenderer(content: banner.environment(\.dynamicTypeSize, size).frame(width: bannerWidth))
+                #expect((renderer.uiImage?.size.height ?? 0) >= 44)
+            }
             #expect(height(doorbell, at: size, width: 2_000) >= close + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
         }
     }

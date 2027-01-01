@@ -32,7 +32,7 @@ extension EnvironmentValues {
 }
 
 struct OzenButtonStyle: ButtonStyle {
-    enum Kind { case word, main, grey, primaryAction }
+    enum Kind { case word, main, grey, primaryAction, toolbar, uncertainty }
     var kind: Kind = .word
     var wide = false
     var height: CGFloat = 44
@@ -42,20 +42,21 @@ struct OzenButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let strong = preference.usesHighContrastButtons(system: contrast == .increased)
-        let word = kind == .word
+        let word = kind == .word || kind == .toolbar || kind == .uncertainty
         let filled = kind == .main || (kind == .primaryAction && strong)
-        let ink = configuration.role == .destructive ? OzenPalette.danger : OzenPalette.ink
+        let ink = configuration.role == .destructive ? OzenPalette.danger : (kind == .uncertainty && !strong ? OzenPalette.secondary : OzenPalette.ink)
         let shape = RoundedRectangle(cornerRadius: 12)
         return configuration.label
             .labelStyle(.titleOnly)
-            .font(word ? .body : .title3)
+            .font(kind == .toolbar ? .subheadline : (word ? .body : .title3))
             .fontWeight(strong ? .bold : (word ? .regular : .semibold))
             .foregroundStyle(filled ? OzenPalette.paper : ink)
-            .padding(.horizontal, word ? 2 : 10)
+            .padding(.horizontal, strong ? 12 : (word ? 2 : 10))
+            .padding(.vertical, strong ? 8 : 0)
             .frame(minWidth: 44, maxWidth: wide ? .infinity : nil, minHeight: height)
             .background(filled ? ink : (word || strong ? Color.clear : OzenPalette.grey), in: shape)
             .overlay {
-                if strong && !filled {
+                if strong && !filled && kind != .toolbar {
                     shape.strokeBorder(ink, lineWidth: 2).allowsHitTesting(false)
                 }
             }

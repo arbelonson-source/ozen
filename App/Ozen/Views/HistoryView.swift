@@ -93,6 +93,13 @@ struct HistoryView: View {
         ) {
             Toggle(tr("שמירת שיחות", "Save conversations"), isOn: $viewModel.saveHistory)
             retentionRow.disabled(damagedDates == nil)
+            Button(role: .destructive) {
+                confirmingDeleteAll = true
+            } label: {
+                Text(tr("מחיקת הכול", "Delete all")).fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(OzenButtonStyle())
+            .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
         } footer: {
             Text(Self.savingFooter(saving: viewModel.saveHistory, size: ModelManagerView.format(bytes: totalSize), retention: viewModel.historyRetention))
         }
@@ -306,6 +313,7 @@ struct HistoryView: View {
                             }
                         }
                         .padding(.vertical, 2)
+                        .padding(.horizontal, 14)
                     }
                     .onChange(of: speakerFilter) { _, name in
                         if let name { scroller.scrollTo(name) }
@@ -327,13 +335,12 @@ struct HistoryView: View {
                 Text(name).underline(isSelected)
             }
             .font(.subheadline.weight(isSelected ? .semibold : .regular))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
             .frame(minWidth: 44)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(OzenButtonStyle())
+        .buttonStyle(OzenButtonStyle(kind: .grey))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -467,18 +474,9 @@ struct HistoryView: View {
                         Text(tr("שיתוף", "Share"))
                             .accessibilityLabel(tr("שיתוף כל השיחות", "Share all conversations"))
                     }
-                    .buttonStyle(OzenButtonStyle())
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
                     .accessibilityLabel(tr("שיתוף כל השיחות", "Share all conversations"))
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) {
-                    confirmingDeleteAll = true
-                } label: {
-                    Text(tr("מחיקת הכול", "Delete all")).fixedSize()
-                }
-                .buttonStyle(OzenButtonStyle())
-                .disabled(!search.showsAll || (sessions.isEmpty && unreadable == 0 && !hasPendingAudioDeletion))
             }
         }
         .confirmationDialog(

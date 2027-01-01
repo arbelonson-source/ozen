@@ -112,4 +112,22 @@ struct OzenGlassAppearanceTests {
         #expect(size.width >= 44)
         #expect(size.height >= 44)
     }
+
+    @Test func strongWordsHaveRoomInsideTheStroke() {
+        var display = DisplayPreferences.default
+        display.highContrastButtons = true
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            for word in ["Skip", "Share", "Unclear"] {
+                let label = Text(word).font(.body.bold()).fixedSize()
+                let button = Button {} label: { label }
+                    .buttonStyle(OzenButtonStyle())
+                    .environment(\.ozenDisplay, display)
+                let room = CGSize(width: 1000, height: 1000)
+                let text = UIHostingController(rootView: label.dynamicTypeSize(size)).sizeThatFits(in: room)
+                let frame = UIHostingController(rootView: button.dynamicTypeSize(size)).sizeThatFits(in: room)
+                #expect(frame.width >= text.width + 24)
+                #expect(frame.height >= text.height + 16)
+            }
+        }
+    }
 }

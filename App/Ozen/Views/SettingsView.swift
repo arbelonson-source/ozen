@@ -234,9 +234,16 @@ struct SettingsView: View {
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(tr("הגדרות", "Settings"))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סגירה", "Close"), action: close)
-                        .buttonStyle(OzenButtonStyle())
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
                         .fixedSize()
                         .keyboardShortcut(.cancelAction)
                 }
@@ -1192,14 +1199,31 @@ struct SettingsView: View {
 
     private var displaySection: some View {
         Section {
+            let input = viewModel.selectedInput
+            let microphone = input?.portType == .builtInMic ? nil : input?.portName
+            let value = microphone ?? tr("הטלפון", "This phone")
             Button {
                 showingMicPicker = true
             } label: {
-                LabeledContent(tr("מיקרופון", "Microphone"), value: viewModel.selectedInput.map(MicPickerView.shortName) ?? "")
+                HStack {
+                    LabeledContent {
+                        Text(value).fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        Text(tr("מיקרופון", "Microphone"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.bold())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(OzenButtonStyle())
             .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
-            .accessibilityValue(viewModel.selectedInput?.portName ?? "")
+            .accessibilityValue(input?.portName ?? value)
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("micPickerButton")
             CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")

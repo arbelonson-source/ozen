@@ -387,7 +387,7 @@ struct HistoryDetailView: View {
                 ) {
                     Text(tr("שיתוף", "Share"))
                 }
-                .buttonStyle(OzenButtonStyle())
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .disabled(exportedText == nil)
             }
             ToolbarItem(placement: .secondaryAction) {
