@@ -83,6 +83,7 @@ struct TranscribeRecordingView: View {
     private func readyForm(_ ready: FileTranscription.Ready) -> some View {
         Form {
             Section {
+                if let message = ready.interruption { Text(message) }
                 Text(ready.name)
                     .font(.headline)
                 if let seconds = ready.durationSeconds {

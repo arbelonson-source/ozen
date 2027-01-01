@@ -1,6 +1,8 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -34,6 +36,53 @@ class CaptionPipelineSpeakerSplitTest {
         val engine = FakeEngine()
         val (pipeline, audio, _) = makePipeline(engines = mapOf(whisper to engine))
         return Triple(pipeline, audio, engine)
+    }
+
+    @Test
+    fun `a corrected word stays with the first speaker after a split`() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/split-replies.json")
+        val failures = mutableListOf<String>()
+        for ((preview, corrected, answer) in Json.decodeFromString<List<List<String>>>(file.readText())) {
+            for ((finalHead, edit) in listOf(preview to false, corrected to false, corrected to true)) {
+                for (reply in listOf(answer, "$answer thanks")) {
+                    val (pipeline, audio, engine) = start()
+                    pipeline.start(AppSettings.default)
+                    val id = UUID.randomUUID()
+                    engine.say(id, preview)
+                    audio.window(voiceA)
+                    engine.say(id, "$preview $reply")
+                    audio.window(voiceB)
+                    audio.window(voiceB)
+                    val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+                    assertNotEquals(speakers[0], speakers[1])
+                    if (edit) assertEquals("my wording", pipeline.correctWord(id, WordFix(preview, "my wording")))
+                    engine.say(id, "$finalHead $reply", final = true)
+                    val lines = pipeline.segments
+                    val dir = File(System.getProperty("java.io.tmpdir"), "split-$id")
+                    try {
+                        val store = TranscriptHistoryStore(dir)
+                        val record = TranscriptSessionRecord(
+                            id = id, startedAt = 100.0, endedAt = 200.0, engine = whisper, modelVariant = null,
+                            inputName = "Mic", segments = lines.map {
+                                SavedSegment(it.id, it.text, null, it.speakerClusterID, it.startTimestamp, it.isCommitted)
+                            },
+                        )
+                        assertTrue(store.save(record))
+                        val saved = assertNotNull(store.load(id)).segments
+                        val expected = listOf(if (edit) "my wording" else finalHead, reply)
+                        if (lines.map { it.text } != expected || saved.map { it.text } != expected) {
+                            failures += "Expected $expected, saw ${lines.map { it.text }}, saved ${saved.map { it.text }}"
+                        }
+                        assertEquals(speakers, lines.map { it.speakerClusterID })
+                        assertEquals(speakers, saved.map { it.speakerClusterID })
+                    } finally {
+                        dir.deleteRecursively()
+                        pipeline.stop()
+                    }
+                }
+            }
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString())
     }
 
     @Test

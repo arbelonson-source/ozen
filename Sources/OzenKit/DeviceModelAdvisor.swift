@@ -106,9 +106,14 @@ public enum DeviceModelAdvisor {
         return listName(for: option).map(smallMemoryList.contains) ?? false
     }
 
-    public static func measuredFit(averageSeconds: Double) -> ModelFit {
-        if averageSeconds <= InferenceCadence.baseSeconds { return .keepsUp }
-        if averageSeconds <= InferenceCadence.baseSeconds * 2 { return .aLittleBehind }
+    /// The 0.7 s pause can elapse during a preview. With one preview in
+    /// flight when speech stops and an equally long final pass, estimate
+    /// max(0.7, pass) + pass. Two 1.5 s passes leave about three seconds
+    /// to the finished line. Low Power Mode keeps its earlier limits.
+    public static func measuredFit(averageSeconds: Double, lowPower: Bool = false) -> ModelFit {
+        let limit = lowPower ? InferenceCadence.baseSeconds : 1.5
+        if averageSeconds <= limit { return .keepsUp }
+        if averageSeconds <= limit * 2 { return .aLittleBehind }
         return .tooSlow
     }
 
@@ -119,8 +124,10 @@ public enum DeviceModelAdvisor {
         guard let measurement = check.measurement, measurement.passes >= minimumMeasuredPasses,
               let measured = WhisperModelCatalog.option(for: measurement.variant)
         else { return .keepsUp }
-        let timed = measuredFit(averageSeconds: measurement.averageSeconds)
-        if option.speed < measured.speed { return timed == .keepsUp ? .keepsUp : .tooSlow }
+        let timed = measuredFit(averageSeconds: measurement.averageSeconds, lowPower: measurement.lowPower)
+        // A pass just inside the limit on a smaller model says little
+        // about a heavier one. Keep the previous margin for that guess.
+        if option.speed < measured.speed { return measurement.averageSeconds <= InferenceCadence.baseSeconds ? .keepsUp : .tooSlow }
         if option.speed == measured.speed { return timed }
         return .keepsUp
     }

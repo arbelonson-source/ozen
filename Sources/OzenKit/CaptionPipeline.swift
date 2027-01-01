@@ -542,6 +542,10 @@ public final class CaptionPipeline {
         /// The newest clear window of each voice heard on the line.
         var clearPrints: [Int: [Float]] = [:]
         var suspectKnown = false
+        var knownReplyPending: Bool {
+            guard let cluster = suspectCluster, let speaker else { return false }
+            return suspectKnown && cluster != speaker && (suspectStart ?? 0) > 0 && suspectEmbedding != nil
+        }
         var claimedLate = false
         /// Windows of other voices that were held, then moved here by a
         /// split with no words of their own past `wordlessFrom`.
@@ -553,7 +557,8 @@ public final class CaptionPipeline {
     /// later update the engine sends for `engineID` carries the whole
     /// sentence, so the words already said (`spoken`) are cut off and the
     /// remainder goes to the line `target`.
-    private var splitRoutes: [UUID: (target: UUID, spoken: [String], parts: [UUID])] = [:]
+    private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String])
+    private var splitRoutes: [UUID: SplitRoute] = [:]
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -3456,6 +3461,26 @@ public final class CaptionPipeline {
                 }
                 return (cut < words.count ? words[cut...].joined(separator: " ") : nil, cleared.count)
             }
+            // A recognizer can join cleared words. Cut inside a word only for
+            // scripts that run words together, never "no" from "north".
+            var prefix = cleared.joined()
+            for (index, word) in words.enumerated() {
+                guard let last = prefix.unicodeScalars.last else { break }
+                let part = comparable[index]
+                if prefix.hasPrefix(part) {
+                    prefix.removeFirst(part.count)
+                    if !prefix.isEmpty { continue }
+                    guard index + 1 < cleared.count else { break }
+                    return (index + 1 < words.count ? words[(index + 1)...].joined(separator: " ") : nil, cleared.count)
+                }
+                guard word.hasPrefix(prefix) else { break }
+                let unspaced = last.properties.isIdeographic || (0x3040...0x30FF).contains(last.value)
+                    || (0x0E00...0x0EFF).contains(last.value) || (0x1000...0x109F).contains(last.value)
+                    || (0x1780...0x17FF).contains(last.value)
+                guard unspaced else { break }
+                let rest = [word.dropFirst(prefix.count)] + Array(words.dropFirst(index + 1))
+                return (rest.joined(separator: " "), cleared.count)
+            }
             return (words.joined(separator: " "), cleared.count)
         }
         guard best.cut < words.count else { return (nil, best.clearedWords) }
@@ -3470,6 +3495,28 @@ public final class CaptionPipeline {
         upsert(segment)
         noteFinished(segment, previously: previously)
         stats.hasOpenLine = stabilizer.hasOpenLine
+    }
+
+    // An unchanged reply pins the cut when the final substitutes one word.
+    // A shorter match can otherwise put the corrected word on the reply.
+    private func correctedSplitReply(id: UUID, text: String, route: SplitRoute) -> String? {
+        guard route.parts.count == 1 else { return nil }
+        let cut = route.spoken.count
+        let words = Self.comparableWords(text)
+        guard words.count == cut + route.reply.count,
+              route.reply.indices.allSatisfy({ route.reply[$0].lowercased() == words[cut + $0].lowercased() }),
+              route.spoken.indices.filter({ route.spoken[$0].lowercased() != words[$0].lowercased() }).count == 1 else { return nil }
+
+        let raw = text.split(whereSeparator: \.isWhitespace)
+        if let head = stabilizer.segment(id: id), handFixes[id] == nil, !withheldLines.contains(id),
+           segments.last(where: { $0.id == id })?.text == head.text {
+            let fixed = WordFixes.apply(activeSettings?.wordFixes ?? [], to: raw.prefix(cut).joined(separator: " "))
+            if let updated = stabilizer.reviseSplitHead(id: id, text: fixed) {
+                upsert(updated)
+                if !voiceGate.isEnabled { scanForKeywords(in: updated) }
+            }
+        }
+        return raw.dropFirst(cut).joined(separator: " ")
     }
 
     func handle(token incoming: TranscriptToken) {
@@ -3528,7 +3575,11 @@ public final class CaptionPipeline {
         hearAwaitedVoices(with: incoming)
         if incoming.isFinal {
             let line = splitRoutes[incoming.utteranceID]?.target ?? incoming.utteranceID
-            if lineVoices[line]?.confirmed != nil {
+            // Keep a preview that already includes the reply. Otherwise the
+            // final is the first chance to put words past the voice change.
+            if let voice = lineVoices[line], voice.confirmed != nil ||
+                (voice.knownReplyPending && !correctedUtterances.contains(line) &&
+                 Self.wordCount(of: stabilizer.segment(id: line)?.text ?? "") <= (voice.suspectStart ?? 0)) {
                 handle(token: TranscriptToken(
                     utteranceID: incoming.utteranceID, text: cleaned, isFinal: false, timestamp: incoming.timestamp,
                     speakerClusterID: incoming.speakerClusterID, confidence: incoming.confidence,
@@ -3546,7 +3597,8 @@ public final class CaptionPipeline {
                 // A cut-off sentence is replayed, and every line it was split into goes with it.
                 if !incoming.isCutOff { route.parts.forEach { utteranceFirstHeard[$0] = nil } }
             }
-            guard let rest = Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
+            let reply = incoming.isFinal ? correctedSplitReply(id: incoming.utteranceID, text: cleaned, route: route) : nil
+            guard let rest = reply ?? Self.words(of: cleaned, after: route.spoken, dropsUnmatched: true).rest else {
                 if incoming.isFinal { commitWithoutNewWords(route.target) }
                 return
             }
@@ -4185,7 +4237,7 @@ public final class CaptionPipeline {
         let rest = cutLine.rest
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
-        splitRoutes[engineID] = (newID, spoken, (splitRoutes[engineID]?.parts ?? []) + [newID])
+        splitRoutes[engineID] = (newID, spoken, (splitRoutes[engineID]?.parts ?? []) + [newID], Array(sent.dropFirst(cut)))
         if let heard = utteranceFirstHeard[engineID] { utteranceFirstHeard[newID] = heard }
         splitRouteOwner[line] = nil
         splitRouteOwner[newID] = engineID
@@ -5006,7 +5058,7 @@ public final class CaptionPipeline {
     /// `replayWordsGraceSeconds`, since the engine may write it later than
     /// that: words that begin after the replayed audio are the live speech's.
     private func endsReplayOverlapAtLiveSpeech(_ token: TranscriptToken) -> Bool {
-        guard replayOwedUntil != nil, replayedSamples > 0, let start = token.speechStartSample else { return false }
+        guard replayedSamples > 0, let start = token.speechStartSample else { return false }
         return start >= replayedSamples
     }
 
@@ -5027,6 +5079,11 @@ public final class CaptionPipeline {
     /// after the overlap are kept as they arrive.
     private func trimmingReplayedWords(_ token: TranscriptToken, cleaned: String) -> String? {
         guard !replayDedupe.isEmpty else { return cleaned }
+        if endsReplayOverlapAtLiveSpeech(token) {
+            replayUtterance = nil
+            replayDedupe = []
+            return cleaned
+        }
         let raw = cleaned.split(whereSeparator: \.isWhitespace)
         let words = raw.map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
         guard !words.isEmpty else { return cleaned }

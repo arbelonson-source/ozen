@@ -884,11 +884,18 @@ public actor WhisperKitEngine: TranscriptionEngine {
         )
     }
 
+    nonisolated func finalWindowClipTime(languageCode: String) -> Float {
+        finalOptions(languageCode: languageCode).windowClipTime
+    }
+
     /// The once-per-utterance pass can afford a couple of retries at
     /// higher temperature when the greedy decode looks degenerate.
     private nonisolated func finalOptions(languageCode: String) -> DecodingOptions {
         var options = liveOptions(languageCode: languageCode)
         options.temperatureFallbackCount = 2
+        // Each final is one fresh window. Skipping the last second would
+        // skip the entire answer when the line is that short.
+        options.windowClipTime = 0
         return options
     }
 

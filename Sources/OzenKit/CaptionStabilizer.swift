@@ -397,6 +397,12 @@ public struct CaptionStabilizer: Sendable {
         return (segments[index], tail)
     }
 
+    mutating func reviseSplitHead(id: UUID, text: String) -> TranscriptSegment? {
+        guard let index = indexByID[id], segments[index].isSettled, !Self.isBlank(text) else { return nil }
+        segments[index].text = text
+        return segments[index]
+    }
+
     /// Call periodically (e.g. once per incoming audio chunk) with the
     /// current stream time. Returns whichever segments just became
     /// committed as a result, so a caller can react (stop animating them)
