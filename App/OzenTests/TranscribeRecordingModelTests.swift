@@ -450,6 +450,30 @@ struct TranscribeRecordingModelTests {
         await screen.close()
     }
 
+    @Test("expiry during download explains the interruption and allows a fresh start")
+    func expiredDownload() async throws {
+        let host = RecordingHostFake()
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in .cancelled }, background: background)
+        await screen.load()
+        screen.start()
+        let downloading = screen.state
+        guard case .working(let work) = downloading, work.stage == .downloading else {
+            Issue.record("Expected a first download")
+            return
+        }
+        background.timeRunsOut()
+        await screen.runFinished()
+        #expect(ready(screen) != nil)
+        #expect(screen.state.announcement(after: downloading) == tr("הטלפון עצר את התמלול ברקע. אפשר לנסות שוב ולהשאיר את אוזן פתוחה.", "The phone stopped transcription in the background. Try again with Ozen open."))
+        #expect(host.saved.isEmpty)
+        screen.start()
+        #expect(screen.isWorking)
+        await screen.runFinished()
+        #expect(screen.state.announcement(after: downloading) == nil)
+        await screen.close()
+    }
+
     @Test("when background time runs out before any line, the screen goes back to the start and keeps nothing")
     func backgroundTimeRunsOutEarly() async throws {
         let host = RecordingHostFake()

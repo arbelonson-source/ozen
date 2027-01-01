@@ -1,0 +1,7 @@
+[
+  {"before":"half line","finished":false,"answer":"yes","replay":["yes"],"live":["half line…","yes"]},
+  {"before":"the door is not safe","finished":true,"answer":"not safe to enter","replay":["the door is not safe","to enter"],"live":["the door is not safe","not safe to enter"]},
+  {"before":"the door is not safe","finished":true,"answer":"not safe","replay":["the door is not safe"],"live":["the door is not safe","not safe"]},
+  {"before":"the door is not safe","finished":true,"answer":"safe passage","replay":["the door is not safe","safe passage"],"live":["the door is not safe","safe passage"]},
+  {"before":"the door is not safe","finished":true,"answer":"please wait","replay":["the door is not safe","please wait"],"live":["the door is not safe","please wait"]}
+]

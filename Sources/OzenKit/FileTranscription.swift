@@ -98,6 +98,7 @@ public enum FileTranscription: Sendable, Equatable {
         public var toDownload: WhisperModelOption
         public var durationSeconds: Double?
         public var captionsRunning: Bool
+        public var interruption: String?
 
         public init(name: String, language: UILanguage, model: WhisperModelOption?, installed: [WhisperModelOption], toDownload: WhisperModelOption, durationSeconds: Double?, captionsRunning: Bool) {
             self.name = name
@@ -212,6 +213,8 @@ extension FileTranscription {
             return nil
         case let (.failed(_, problem), _):
             return problem.message
+        case let (.ready(ready), .working):
+            return ready.interruption
         case (.idle, _), (.ready, _):
             return nil
         }
