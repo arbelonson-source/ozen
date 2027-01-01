@@ -381,11 +381,12 @@ extension HomeHistoryStreamTests {
 
 extension HiddenVoiceHistoryTests {
     @Test("Only words recorded while saving was on survive in History, export and stars",
-          arguments: TranscriptionEngineKind.allCases)
-    func historySwitches(kind: TranscriptionEngineKind) async throws {
+          arguments: TranscriptionEngineKind.allCases, [false, true])
+    func historySwitches(kind: TranscriptionEngineKind, earlierWordsComeLast: Bool) async throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/logic/history-switches.txt")
         for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            if earlierWordsComeLast, row.hasSuffix("before") { continue }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -418,13 +419,16 @@ extension HiddenVoiceHistoryTests {
             model.saveHistory = true
             if row.hasPrefix("between ") { model.clearTranscript() }
             if row.hasSuffix("after") { try await speak(2) }
-            old.yield(words("Private appointment", 0))
-            if row.hasSuffix("before") {
+            // The two connections answer on their own, so each answer is waited for before the next.
+            if earlierWordsComeLast {
+                engine.emit(words("Lunch is ready", 24_000))
                 try #require(await eventually { pipeline.stats.tokensReceived == 1 })
-                try await speak(2)
             }
-            engine.emit(words("Lunch is ready", 24_000))
-            try #require(await eventually { model.segments.last?.text == "Lunch is ready" })
+            old.yield(words("Private appointment", 0))
+            try #require(await eventually { pipeline.stats.tokensReceived == (earlierWordsComeLast ? 2 : 1) })
+            if row.hasSuffix("before") { try await speak(2) }
+            if !earlierWordsComeLast { engine.emit(words("Lunch is ready", 24_000)) }
+            try #require(await eventually { model.segments.contains { $0.text == "Lunch is ready" } })
             for line in model.segments { model.toggleStar(line) }
             if row.hasPrefix("after ") { model.clearTranscript() }
             model.saveHistory = false
