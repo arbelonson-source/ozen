@@ -3714,6 +3714,7 @@ public final class CaptionPipeline {
             if head.text != fixed,
                let updated = stabilizer.reviseSplitHead(id: line, text: fixed) {
                 upsert(updated)
+                committedLineCount += 1
                 if !voiceGate.isEnabled { scanForKeywords(in: updated) }
             }
         }

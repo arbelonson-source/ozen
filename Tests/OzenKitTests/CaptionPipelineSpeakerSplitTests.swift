@@ -103,6 +103,26 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: texts, speakers: speakers)
     }
 
+    @Test func announceCorrectedPrice() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let id = await startLine(pipeline, engine, audio, text: "price is 15", voice: voiceA)
+        pipeline.handle(token: token(id, "price is 15 yes"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        try #require(await eventually { pipeline.segments.count == 2 })
+        var reader = CaptionAnnouncer()
+        func spoken() -> [String]? {
+            reader.announcementPieces(for: pipeline.segments, speakerName: { _ in nil })?.filter(\.isCaption).map(\.text)
+        }
+        #expect(spoken() == ["price is 15"])
+        let before = pipeline.committedLineCount
+        pipeline.handle(token: token(id, "price is 50", final: true))
+        #expect(pipeline.committedLineCount > before)
+        #expect(spoken() == ["price is 50"])
+        #expect(spoken() == nil)
+    }
+
     @Test func splitThenForcedCut() async throws {
         var settings = AppSettings.default
         settings.keywordAlerts = [KeywordAlert(phrase: "boarding pass")]
