@@ -326,6 +326,10 @@ class AlertNotifier(private val context: Context) {
             manager.areNotificationsEnabled() && manager.getNotificationChannel(ALARM_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
+        var importantChannelImportance: (Context) -> Int? = { context ->
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(IMPORTANT_SOUNDS_CHANNEL_ID)?.importance
+        }
+
         var emergencyWarning: (Context, Boolean, Boolean) -> EmergencyChannelNotice.Warning = { context, soundAlertsOn, awayBannerShowing ->
             val manager = context.getSystemService(NotificationManager::class.java)
             val channel = manager.getNotificationChannel(ALARM_CHANNEL_ID)
