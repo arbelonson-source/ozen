@@ -429,6 +429,12 @@ class CaptionStabilizer(
         return head to tail
     }
 
+    internal fun reviseSplitHead(id: UUID, text: String): TranscriptSegment? {
+        val index = lastIndexOf(id)
+        if (index < 0 || !stored[index].isSettled || text.isBlank()) return null
+        return stored[index].copy(text = text).also { stored[index] = it }
+    }
+
     /**
      * Call periodically (e.g. once per incoming audio chunk) with the
      * current stream time. Returns whichever segments just became

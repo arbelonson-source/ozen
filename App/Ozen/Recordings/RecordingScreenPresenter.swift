@@ -4,14 +4,18 @@ import UIKit
 
 @MainActor
 enum RecordingScreenPresenter {
-    static func open(_ url: URL, viewModel: LiveCaptionViewModel) async {
+    private static var opening = Set<URL>()
+
+    static func open(_ url: URL, viewModel: LiveCaptionViewModel, dialogChecks: Int = 240) async {
+        guard opening.insert(url).inserted else { return }
+        defer { opening.remove(url) }
         if let busy = FileTranscriptionProblem.forNewShare(isTranscribing: viewModel.pipeline.isTranscribingRecording) {
             alert(busy.message)
             return
         }
         do {
             let file = try await RecordingFiles.open(url)
-            await waitForDialogToClear()
+            await waitForDialogToClear(checks: dialogChecks)
             if let busy = FileTranscriptionProblem.forNewShare(isTranscribing: viewModel.pipeline.isTranscribingRecording) {
                 file.finish()
                 alert(busy.message)
@@ -26,10 +30,10 @@ enum RecordingScreenPresenter {
 
     /// A confirmation dialog on top can't show a new screen and would be
     /// closed by trying: the file is kept and shown once the dialog is gone.
-    private static func waitForDialogToClear() async {
+    private static func waitForDialogToClear(checks: Int) async {
         guard topController() is UIAlertController else { return }
-        UIAccessibility.post(notification: .announcement, argument: tr("הקובץ ייפתח אחרי שהחלון הפתוח ייסגר.", "The file will open once the open dialog is closed."))
-        for _ in 0..<240 {
+        RecordingShareNotice.show(RecordingShareNotice.waiting, on: topController())
+        for _ in 0..<checks {
             try? await Task.sleep(for: .milliseconds(500))
             if !(topController() is UIAlertController) { return }
         }
@@ -37,7 +41,7 @@ enum RecordingScreenPresenter {
 
     private static func present(_ model: TranscribeRecordingModel, over viewModel: LiveCaptionViewModel) {
         guard let top = topController(), !(top is UIAlertController) else {
-            UIAccessibility.post(notification: .announcement, argument: tr("סגרו קודם את המסך הזה ואז שתפו את הקובץ שוב.", "Close this screen first, then share the file again."))
+            RecordingShareNotice.show(tr("סגרו קודם את המסך הזה ואז שתפו את הקובץ שוב.", "Close this screen first, then share the file again."), on: topController())
             Task { await model.close() }
             return
         }
@@ -59,7 +63,7 @@ enum RecordingScreenPresenter {
 
     static func alert(_ message: String) {
         guard let top = topController(), !(top is UIAlertController) else {
-            UIAccessibility.post(notification: .announcement, argument: message)
+            RecordingShareNotice.show(message, on: topController())
             return
         }
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)

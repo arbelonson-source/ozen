@@ -489,7 +489,18 @@ public struct AppSettings: Codable, Sendable, Equatable, CustomStringConvertible
     /// Small gets most Hebrew words wrong; the walkthrough now preselects
     /// the recommended model, so a fresh install is never asked.
     public func offersBetterModel(at now: Date = Date()) -> Bool {
-        guard hasCompletedOnboarding, runsWeakerModel else { return false }
+        guard hasCompletedOnboarding, engine == .whisperKit, !keepsHandPick(in: spokenLanguage),
+              PhoneModelLanguage.anyModelWrites(spokenLanguage) else { return false }
+        // The old speed check could put a phone on Small even when Turbo
+        // finished in time. Reuse the download card once, in any language.
+        if let timing = deviceModelCheck?.measurement, !timing.lowPower,
+           timing.passes >= DeviceModelAdvisor.minimumMeasuredPasses,
+           let current = WhisperModelCatalog.option(for: whisperModelVariant),
+           let better = WhisperModelCatalog.option(for: recommendedWhisperVariant),
+           current.speed > better.speed, PhoneModelLanguage.writes(better.variant, language: spokenLanguage) {
+            return betterModelOfferDeclines == 0
+        }
+        guard runsWeakerModel else { return false }
         guard let until = betterModelOfferSnoozedUntil else { return true }
         return now.timeIntervalSince1970 >= until
     }
