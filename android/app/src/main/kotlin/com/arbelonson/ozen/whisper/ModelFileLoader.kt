@@ -45,10 +45,12 @@ class ModelFileLoader(
     private val backupAllowed: (String) -> Boolean = { true },
     private val open: (path: String, libraryDir: String) -> WhisperModel? = { path, libraryDir -> WhisperModel.load(path, libraryDir) },
 ) : WhisperModelLoader {
-    override suspend fun pendingDownloadMegabytes(): Int? =
-        if (file.isFile) null else download?.let { withContext(Dispatchers.IO) { it.pendingMegabytes() } }
+    private val installed get() = download?.installed ?: file.isFile
 
-    override suspend fun hasModelOnPhone(): Boolean = backupAllowed(file.name) && file.isFile
+    override suspend fun pendingDownloadMegabytes(): Int? =
+        if (installed) null else download?.let { withContext(Dispatchers.IO) { it.pendingMegabytes() } }
+
+    override suspend fun hasModelOnPhone(): Boolean = backupAllowed(file.name) && installed
 
     @Volatile private var downloading: AtomicBoolean? = null
 
@@ -70,16 +72,20 @@ class ModelFileLoader(
         progress: (EnginePreparationProgress) -> Unit,
     ): WhisperLoadedModel {
         refuseWithoutMemory()
-        val existed = file.isFile
+        val existed = installed
         if (!existed) {
             fetch(download ?: throw EngineUnavailability(EngineUnavailability.Kind.ModelNotOnDevice, "${file.name} is not on this phone"), { cellularNow ?: cellularDownloadAllowed }, progress)
         }
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel, detail = variant ?: file.name))
-        var opened: WhisperModel? = null
+        var opened: AutoCloseable? = null
         try {
             withContext(Dispatchers.IO) {
                 marker?.begin(file.name)
-                opened = open(file.path, libraryDir)
+                opened = if (download?.source?.companions?.isNotEmpty() == true) {
+                    require(languageCode == "he")
+                    if (existed) removeIfDamaged(true)
+                    LiveHebrewRecognizer(file, threads)
+                } else open(file.path, libraryDir)
             }
         } catch (stopped: CancellationException) {
             opened?.close()
@@ -96,7 +102,11 @@ class ModelFileLoader(
             throw EngineUnavailability(EngineUnavailability.Kind.ModelLoadFailed, "${file.name} did not load")
         }
         return WhisperLoadedModel(
-            passes = WhisperFallbackPasses(WhisperCppPasses(model, threads)),
+            passes = when (model) {
+                is LiveHebrewRecognizer -> model.passes
+                is WhisperModel -> WhisperFallbackPasses(WhisperCppPasses(model, threads))
+                else -> error("Unknown phone recognizer")
+            },
             release = { thread(name = "ozen-model-release") { model.close() } },
             settled = { marker?.clear() },
         )

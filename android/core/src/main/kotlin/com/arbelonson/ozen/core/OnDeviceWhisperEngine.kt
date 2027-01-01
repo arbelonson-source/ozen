@@ -263,7 +263,8 @@ class OnDeviceWhisperEngine(
         // sentence somebody says.
         progress(EnginePreparationProgress(EnginePreparationProgress.Stage.WarmingUp, detail = modelName, isFirstTime = loaded.isFirstTime))
         try {
-            runPass(loaded.passes, FloatArray(sampleRate.toInt()), WhisperPassOptions.live(languageCode))
+            val warmup = if (loaded.passes is StreamingPasses) WhisperPassOptions.final(languageCode) else WhisperPassOptions.live(languageCode)
+            runPass(loaded.passes, FloatArray(sampleRate.toInt()), warmup)
         } catch (error: CancellationException) {
             // Stopped while warming up: nothing holds this model yet, so
             // nothing else would ever give it back.
@@ -401,6 +402,7 @@ class OnDeviceWhisperEngine(
                 streamLoop(pipe, specialTokenBegin, languageCode, intake, tokens, finals)
             } finally {
                 intakeJob.cancel()
+                (pipe as? StreamingPasses)?.reset()
             }
         }
     }
@@ -555,7 +557,9 @@ class OnDeviceWhisperEngine(
             // `runStreaming`): up to 28 s of it, every pass.
             val window = withContext(passDispatcher) {
                 if (!isFinal) {
-                    intake.copySamples(total)
+                    // A stream cannot take back samples beyond a quiet cut or the trailing pad.
+                    val safeEnd = if (pipe is StreamingPasses) minOf(total, speechEnd + padSamples, maxSamples - longCutLookBack) else total
+                    intake.copySamples(safeEnd)
                 } else if (line.cut) {
                     // Still talking at the cap, or more than the longest line
                     // waiting after a slow pass: end the line in the quietest
@@ -587,6 +591,7 @@ class OnDeviceWhisperEngine(
             // Sound in the last chunk, which has not been scored, counts as
             // possible voice when captions stop, so a short last word stays.
             if ((!status.finished || yielded > 0) && intake.hasVoice(end, countUnscoredSound = status.finished) == false && lastShownText.isEmpty()) {
+                (pipe as? StreamingPasses)?.reset()
                 synchronized(lock) { tally.recordSkippedWithoutVoice() }
                 if (isFinal) {
                     trim(end)
@@ -628,8 +633,8 @@ class OnDeviceWhisperEngine(
             // collector's thread too: another copy of the line.
             val heard = withContext(passDispatcher) { SpeechGain.normalized(window) }
             val passStarted = timeSource.markNow()
-            val coolAtStart = ModelFitWatch.counts(1.0, heat(), lowPowerMode(), kind)
-            val saverAtStart = ModelFitWatch.countsInLowPower(1.0, heat(), lowPowerMode(), kind)
+            val coolAtStart = pipe !is StreamingPasses && ModelFitWatch.counts(1.0, heat(), lowPowerMode(), kind)
+            val saverAtStart = pipe !is StreamingPasses && ModelFitWatch.countsInLowPower(1.0, heat(), lowPowerMode(), kind)
             var retried = false
             val results: List<WhisperSegment> = try {
                 runPass(pipe, heard, options)
@@ -673,6 +678,13 @@ class OnDeviceWhisperEngine(
             // `runStreaming`): each segment's scores and the checks on its
             // text, over half a megabyte for a 40-word line, every pass.
             val outcome = withContext(passDispatcher) {
+                if (pipe is StreamingPasses) {
+                    val text = results.firstOrNull()?.text.orEmpty()
+                    return@withContext PassOutcome(
+                        results.size, results.size, emptyList(), text, null, emptyList(),
+                        if (status.finished) null else intake.voicedChunks(end),
+                    )
+                }
                 val summaries = results.map {
                     WhisperSegmentSummary(
                         text = it.text,
@@ -725,7 +737,7 @@ class OnDeviceWhisperEngine(
             // not the text now being shown again, so it falls back too.
             val shown = if (text.isEmpty()) lastShownText else text
             val shownConfidence = if (text.isEmpty()) lastShownConfidence else outcome.confidence
-            if (shown.isNotEmpty()) {
+            if (shown.isNotEmpty() && (isFinal || pipe !is StreamingPasses || shown != lastShownText)) {
                 if (isFinal) finals.incrementAndGet()
                 tokens.trySend(
                     TranscriptToken(
@@ -773,7 +785,7 @@ class OnDeviceWhisperEngine(
      * that fit the budget.
      */
     private fun promptTokens(pipe: WhisperPasses, terms: List<String>): List<Int>? {
-        if (terms.isEmpty()) return null
+        if (terms.isEmpty() || pipe is StreamingPasses) return null
         synchronized(lock) { promptCache }?.let { cached ->
             if (cached.first == terms) return cached.second
         }

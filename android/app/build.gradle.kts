@@ -1,3 +1,8 @@
+import java.net.URI
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.HexFormat
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -102,7 +107,30 @@ android {
     }
 }
 
+abstract class SherpaArchive : DefaultTask() {
+    @get:OutputFile
+    abstract val archive: RegularFileProperty
+
+    @TaskAction
+    fun download() {
+        val name = archive.get().asFile
+        val url = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/${name.name}")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val temporary = temporaryDir.resolve(name.name)
+        DigestInputStream(url.toURL().openStream(), digest).use { input ->
+            temporary.outputStream().use { input.copyTo(it) }
+        }
+        check(HexFormat.of().formatHex(digest.digest()) == "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087")
+        temporary.copyTo(name, overwrite = true)
+    }
+}
+
+val sherpaArchive = tasks.register<SherpaArchive>("sherpaArchive") {
+    archive.set(layout.buildDirectory.file("sherpa/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
+}
+
 dependencies {
+    implementation(files(sherpaArchive))
     implementation(project(":core"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
