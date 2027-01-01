@@ -616,7 +616,7 @@ struct SettingsView: View {
             if viewModel.settings.cloudProvider == .openRouter {
                 menuRow(tr("מודל", "Model"), selection: cloudModelBinding, value: cloudModelName(viewModel.settings.cloudModel)) {
                     ForEach(CloudSpeech.models, id: \.self) { model in
-                        Text(cloudModelName(model) + " · " + viewModel.settings.voiceDestination(.cloud)).tag(model)
+                        Text(cloudModelName(model)).tag(model)
                     }
                 }
             }

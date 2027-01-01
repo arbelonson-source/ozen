@@ -1237,7 +1237,7 @@ private fun CaptionScreen(
     // The banner keeps what is left of its time: back from Settings within
     // it, the banner is there again, and one whose time is up is not.
     var shownSound by remember { mutableStateOf<SoundAlert?>(null) }
-    LaunchedEffect(state.sound?.id, talkBack) {
+    LaunchedEffect(state.sound, talkBack) {
         val alert = state.sound?.takeIf { soundSecondsLeft(it) > 0 || (talkBack && shownSound?.id == it.id) }
         shownSound = alert
         if (alert == null || talkBack) return@LaunchedEffect

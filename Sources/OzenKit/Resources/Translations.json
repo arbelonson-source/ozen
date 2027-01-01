@@ -1,5 +1,9 @@
 {
  "amharic": {
+  "Loud bang": "ከፍተኛ ድምፅ",
+  "Could be a shot or an explosion": "የተኩስ ወይም የፍንዳታ ድምፅ ሊሆን ይችላል",
+  "Uncertain shots and explosions appear as “Loud bang”.": "እርግጠኛ ካልሆንን ተኩስና ፍንዳታ «ከፍተኛ ድምፅ» ተብለው ይታያሉ።",
+  "Voice may go to Apple": "ድምፅ ወደ Apple ሊላክ ይችላል",
   "Voice stays on this phone": "ድምፅ በዚህ ስልክ ብቻ ይቆያል",
   "Voice goes to your computer": "ድምፅ ወደ ኮምፒውተርዎ ይላካል",
   "Voice goes to %1": "ድምፅ ወደ %1 ይላካል",
@@ -1334,6 +1338,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Loud bang": "دويّ قوي",
+  "Could be a shot or an explosion": "قد يكون طلقة أو انفجارًا",
+  "Uncertain shots and explosions appear as “Loud bang”.": "عند الشك يظهر إطلاق النار والانفجار باسم «دويّ قوي».",
+  "Voice may go to Apple": "قد يُرسل الصوت إلى Apple",
   "Voice stays on this phone": "يبقى الصوت على هذا الهاتف",
   "Voice goes to your computer": "يُرسل الصوت إلى حاسوبك",
   "Voice goes to %1": "يُرسل الصوت إلى %1",
@@ -2668,6 +2676,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Loud bang": "巨响",
+  "Could be a shot or an explosion": "可能是枪声或爆炸声",
+  "Uncertain shots and explosions appear as “Loud bang”.": "无法确定的枪声或爆炸声会显示为「巨响」。",
+  "Voice may go to Apple": "声音可能会发送给 Apple",
   "Voice stays on this phone": "语音仅保留在本机",
   "Voice goes to your computer": "语音发送到你的电脑",
   "Voice goes to %1": "语音发送到%1",
@@ -4002,6 +4014,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Loud bang": "Forte détonation",
+  "Could be a shot or an explosion": "Peut-être un tir ou une explosion",
+  "Uncertain shots and explosions appear as “Loud bang”.": "En cas de doute, un tir ou une explosion apparaît comme « Forte détonation ».",
+  "Voice may go to Apple": "La voix peut être envoyée à Apple",
   "Voice stays on this phone": "La voix reste sur ce téléphone",
   "Voice goes to your computer": "Voix envoyée à votre ordinateur",
   "Voice goes to %1": "Voix envoyée à %1",
@@ -5336,6 +5352,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Loud bang": "Lauter Knall",
+  "Could be a shot or an explosion": "Möglicherweise ein Schuss oder eine Explosion",
+  "Uncertain shots and explosions appear as “Loud bang”.": "Bei Unsicherheit erscheint für Schüsse und Explosionen „Lauter Knall“.",
+  "Voice may go to Apple": "Stimme kann an Apple gesendet werden",
   "Voice stays on this phone": "Stimme bleibt auf diesem Handy",
   "Voice goes to your computer": "Stimme geht an deinen Computer",
   "Voice goes to %1": "Stimme geht an %1",
@@ -6670,6 +6690,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Loud bang": "तेज़ धमाका",
+  "Could be a shot or an explosion": "गोली चलने या विस्फोट की आवाज़ हो सकती है",
+  "Uncertain shots and explosions appear as “Loud bang”.": "संदेह होने पर गोली या विस्फोट के लिए “तेज़ धमाका” दिखता है।",
+  "Voice may go to Apple": "आवाज़ Apple को भेजी जा सकती है",
   "Voice stays on this phone": "आवाज़ इसी फ़ोन पर रहती है",
   "Voice goes to your computer": "आवाज़ आपके कंप्यूटर पर जाती है",
   "Voice goes to %1": "आवाज़ %1 को भेजी जाती है",
@@ -8004,6 +8028,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Loud bang": "Estrondo forte",
+  "Could be a shot or an explosion": "Pode ser um tiro ou uma explosão",
+  "Uncertain shots and explosions appear as “Loud bang”.": "Em caso de dúvida, tiros e explosões aparecem como “Estrondo forte”.",
+  "Voice may go to Apple": "A voz pode ser enviada à Apple",
   "Voice stays on this phone": "A voz fica neste celular",
   "Voice goes to your computer": "A voz vai para seu computador",
   "Voice goes to %1": "A voz vai para %1",
@@ -9338,6 +9366,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Loud bang": "Громкий хлопок",
+  "Could be a shot or an explosion": "Возможно, выстрел или взрыв",
+  "Uncertain shots and explosions appear as “Loud bang”.": "При сомнении выстрелы и взрывы отмечаются как «Громкий хлопок».",
+  "Voice may go to Apple": "Голос может передаваться в Apple",
   "Voice stays on this phone": "Голос остаётся на телефоне",
   "Voice goes to your computer": "Голос передаётся на ваш компьютер",
   "Voice goes to %1": "Голос передаётся в %1",
@@ -10672,6 +10704,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Loud bang": "Estruendo fuerte",
+  "Could be a shot or an explosion": "Podría ser un disparo o una explosión",
+  "Uncertain shots and explosions appear as “Loud bang”.": "En caso de duda, los disparos y explosiones aparecen como «Estruendo fuerte».",
+  "Voice may go to Apple": "La voz puede enviarse a Apple",
   "Voice stays on this phone": "La voz se queda en este teléfono",
   "Voice goes to your computer": "La voz se envía a tu ordenador",
   "Voice goes to %1": "La voz se envía a %1",
@@ -12006,6 +12042,10 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Loud bang": "Гучний гуркіт",
+  "Could be a shot or an explosion": "Можливо, постріл або вибух",
+  "Uncertain shots and explosions appear as “Loud bang”.": "У разі сумніву постріли й вибухи позначаються як «Гучний гуркіт».",
+  "Voice may go to Apple": "Голос може передаватися в Apple",
   "Voice stays on this phone": "Голос залишається на телефоні",
   "Voice goes to your computer": "Голос надходить на ваш комп’ютер",
   "Voice goes to %1": "Голос надходить до %1",

@@ -2,6 +2,16 @@ import Testing
 @testable import OzenKit
 
 struct VoiceDestinationTests {
+    @Test func statusOnlyForRemoteSpeech() {
+        var settings = AppSettings.default
+        #expect(settings.statusDestination(.whisperKit, appleLocal: false) == nil)
+        settings.allowServerFallbackForAppleSpeech = true
+        #expect(settings.statusDestination(.appleSpeech, appleLocal: true) == nil)
+        #expect(settings.statusDestination(.appleSpeech, appleLocal: false) != nil)
+        settings.allowServerFallbackForAppleSpeech = false
+        #expect(settings.statusDestination(.appleSpeech, appleLocal: false) == nil)
+    }
+
     @Test func applePermissionAndLanguage() {
         var settings = AppSettings.default
         for allowed in [false, true] {

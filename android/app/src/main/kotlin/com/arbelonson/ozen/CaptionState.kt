@@ -194,7 +194,7 @@ data class CaptionScreenState(
 ) {
     val voiceDestination: String?
         get() = if (engine == null || activeProvider == null || soundsOnly || !captionsRunning) null
-            else voiceDestination(engine, activeProvider)
+            else if (engine == TranscriptionEngineKind.Cloud || engine == TranscriptionEngineKind.HomeServer) voiceDestination(engine, activeProvider) else null
 
     val status: PhasePresentation
         get() = PhasePresentation(

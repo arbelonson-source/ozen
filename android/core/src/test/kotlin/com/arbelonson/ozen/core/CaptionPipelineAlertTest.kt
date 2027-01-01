@@ -30,6 +30,23 @@ private fun settingsWithAlert(phrase: String): AppSettings {
 private fun chunk() = FloatArray(1_024) { 0.1f }
 
 class CaptionPipelineAlertTest {
+    @Test fun clearerBangReusesBanner() = runTest {
+        val detector = FakeSoundDetector()
+        val (pipeline, audio, _) = makePipeline(soundDetector = detector)
+        var raised = 0
+        pipeline.onSoundAlert = { raised++ }
+        pipeline.start(AppSettings.default)
+        audio.push(chunk())
+        assertTrue(eventually { detector.chunksSeen == 1 })
+        detector.push(SoundObservation("gunshot_gunfire", 0.7, 1000.0))
+        assertTrue(eventually { pipeline.bannerSoundAlert != null })
+        val id = pipeline.bannerSoundAlert?.id
+        detector.push(SoundObservation("gunshot_gunfire", 0.9, 1001.0))
+        assertTrue(eventually { pipeline.bannerSoundAlert?.confidence == 0.9 })
+        assertEquals(id, pipeline.bannerSoundAlert?.id)
+        assertEquals(1, raised)
+    }
+
     @Test
     fun `a keyword in a caption fires once per utterance and marks the segment`() = runTest {
         val engine = FakeEngine()

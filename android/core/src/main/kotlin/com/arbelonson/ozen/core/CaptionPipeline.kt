@@ -532,6 +532,7 @@ class CaptionPipeline(
      * of the same reading, so a smoke alarm also scored as an alarm clock
      * is one notification, not a second naming the clock.
      */
+    var onSoundLabelChanged: ((SoundAlert) -> Unit)? = null
     var onSoundAlert: ((SoundAlert) -> Unit)? = null
 
     /** Called with the fresh keyword hits in a line, and the line itself. */
@@ -2381,6 +2382,21 @@ class CaptionPipeline(
             return null
         }
         soundNearMisses.record(observation, soundPolicy.requiredConfidence(observation.identifier))
+        val shown = bannerSoundAlert
+        if (shown != null && shown.uncertainBang && observation.confidence >= 0.85 &&
+            observation.timestamp - shown.timestamp in 0.0..1.5 &&
+            (observation.identifier == "gunshot_gunfire" || observation.identifier == "artillery_fire") &&
+            soundPolicy.preferences.isEnabled && !soundPolicy.preferences.isMuted(observation.identifier)
+        ) {
+            val event = SoundEventCatalog.event(observation.identifier) ?: return null
+            soundPolicy.evaluate(observation)
+            val corrected = shown.copy(event = event, confidence = observation.confidence)
+            bannerSoundAlert = corrected
+            if (screenSoundAlert?.id == shown.id) screenSoundAlert = corrected
+            soundAlerts = soundAlerts.map { if (it.id == shown.id) corrected else it }
+            onSoundLabelChanged?.invoke(corrected)
+            return null
+        }
         return soundPolicy.evaluate(observation)
     }
 

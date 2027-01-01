@@ -256,6 +256,9 @@ struct SoundEventLabel: View {
                 .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : iconWidth)
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.name)
+                if event.identifier == "gunshot_gunfire" {
+                    Text(tr("כשאין ודאות, ירי ופיצוץ מוצגים כ״רעש חזק״.", "Uncertain shots and explosions appear as “Loud bang”.")).font(.footnote).foregroundStyle(.secondary)
+                }
                 if !isSupported {
                     Text(tr("לא נתמך במכשיר הזה", "Not supported on this device"))
                         .font(.footnote)

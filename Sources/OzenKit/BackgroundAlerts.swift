@@ -125,10 +125,10 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         guard shouldNotify(key: key, appIsActive: appIsActive, now: now, cooldown: cooldown) else { return nil }
         return AlertNotificationContent(
             identifier: key,
-            title: alert.event.name,
-            body: urgent
+            title: alert.displayName,
+            body: alert.explanation ?? (urgent
                 ? tr("שימו לב! נשמע עכשיו ליד הטלפון.", "Attention! Heard just now near the phone.")
-                : tr("נשמע עכשיו ליד הטלפון.", "Heard just now near the phone."),
+                : tr("נשמע עכשיו ליד הטלפון.", "Heard just now near the phone.")),
             threadIdentifier: "sounds",
             isUrgent: urgent
         )

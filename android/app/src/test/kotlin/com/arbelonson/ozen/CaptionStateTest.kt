@@ -37,7 +37,7 @@ class CaptionStateTest {
         )
         assertEquals("Voice goes to Groq", live.voiceDestination)
         val local = live.copy(engine = TranscriptionEngineKind.WhisperKit, coveringForCloud = true, coveredEngine = live.engine)
-        assertEquals("Voice stays on this phone", local.voiceDestination)
+        assertNull(local.voiceDestination)
         assertNull(live.copy(soundsOnly = true).voiceDestination)
         assertNull(live.copy(interruptedBySystem = true).voiceDestination)
         assertNull(live.copy(phase = PipelinePhase.Paused).voiceDestination)

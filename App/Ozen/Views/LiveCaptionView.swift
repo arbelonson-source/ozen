@@ -585,6 +585,9 @@ struct LiveCaptionView: View {
             }
         }
         .handsBackSoundBanner(afterCovering: isCoveredByAlertScreen, viewModel: viewModel, banner: $visibleSoundAlert)
+        .onChange(of: viewModel.bannerSoundAlert) { _, updated in
+            if let updated, updated.id == visibleSoundAlert?.id { visibleSoundAlert = updated }
+        }
         .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
             // Only an alert still within its banner time: one heard while
             // the app was away reaches this when she comes back to it.
@@ -2205,7 +2208,7 @@ struct LiveCaptionView: View {
     private func statusDetail(_ current: PhasePresentation) -> String? {
         if viewModel.captionsAreRunning, !soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
            let engine = viewModel.pipeline.activeEngineKind, let active = viewModel.pipeline.activeSettings {
-            let destination = active.voiceDestination(engine, appleLocal: !active.allowServerFallbackForAppleSpeech || localAppleLanguage == active.languageCode)
+            guard let destination = active.statusDestination(engine, appleLocal: localAppleLanguage == active.languageCode) else { return current.stateDetail }
             return [current.stateDetail, destination].compactMap { $0 }.joined(separator: " · ")
         }
         guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }

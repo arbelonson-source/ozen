@@ -1,4 +1,14 @@
 extension AppSettings {
+    public func statusDestination(_ kind: TranscriptionEngineKind, appleLocal: Bool) -> String? {
+        switch kind {
+        case .whisperKit: return nil
+        case .appleSpeech:
+            guard allowServerFallbackForAppleSpeech && !appleLocal else { return nil }
+            return tr("הקול עשוי לעבור לאפל", "Voice may go to Apple")
+        case .cloud, .homeServer: return voiceDestination(kind)
+        }
+    }
+
     public func voiceDestination(
         _ kind: TranscriptionEngineKind, appleLocal: @autoclosure () -> Bool = false,
         in language: UILanguage = Localization.language

@@ -1095,8 +1095,9 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     if (service == CloudProvider.OpenRouter) {
         GroupLabel(tr("מודל", "Model"))
         SettingsGroup(modifier = Modifier.selectableGroup()) {
+            item { Text(voiceDestination(TranscriptionEngineKind.Cloud, service)) }
             for (model in CloudSpeech.models) {
-                item { ChoiceRow(EngineSettings.cloudModelName(model), voiceDestination(TranscriptionEngineKind.Cloud, service), selected = model == current.chosenCloudModel) { engineSettings.chooseCloudModel(model) } }
+                item { ChoiceRow(EngineSettings.cloudModelName(model), null, selected = model == current.chosenCloudModel) { engineSettings.chooseCloudModel(model) } }
             }
         }
     }

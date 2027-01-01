@@ -51,8 +51,8 @@ class BackgroundAlertPolicy(
         if (!shouldNotify(key, appIsActive, now, cooldown)) return null
         return AlertNotificationContent(
             identifier = key,
-            title = alert.event.name,
-            body = if (critical) {
+            title = alert.displayName,
+            body = alert.explanation ?: if (critical) {
                 tr("שימו לב! נשמע עכשיו ליד הטלפון.", "Attention! Heard just now near the phone.")
             } else {
                 tr("נשמע עכשיו ליד הטלפון.", "Heard just now near the phone.")
