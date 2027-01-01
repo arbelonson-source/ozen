@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -55,14 +53,13 @@ class ToolbarSelectionDeviceTest {
             ReducedMotion.isOn = { reduced }
             compose.runOnUiThread {
                 compose.activity.setContent {
-                    OzenTheme(dark = true) {
+                    OzenTheme(dark = true, strongButtons = true) {
                         Box(
                             Modifier.fillMaxSize().background(colors.surfaceContainer)
                                 .focusRequester(backgroundFocus).focusTarget(),
                             contentAlignment = Alignment.Center,
                         ) {
                             ToolbarButton(
-                                icon = if (speaking.value) Icons.Rounded.Stop else Icons.Rounded.Keyboard,
                                 label = if (speaking.value) "Stop" else "Say",
                                 onClick = { speaking.value = false },
                                 modifier = Modifier.width(96.dp),

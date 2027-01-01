@@ -28,6 +28,13 @@ import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.LocalStrongButtons
 import com.arbelonson.ozen.ui.OzenColors
 
+internal fun statusLabel(action: PhasePresentation.Action, spoken: String) = when (action) {
+        PhasePresentation.Action.Start -> tr("התחלה", "Start")
+        PhasePresentation.Action.Resume -> tr("המשך", "Resume")
+        PhasePresentation.Action.Pause -> tr("השהיה", "Pause")
+        else -> spoken
+    }
+
 @Composable
 internal fun StatusLine(
     status: PhasePresentation,
@@ -46,13 +53,8 @@ internal fun StatusLine(
         PhaseTint.Attention -> if (status.action == PhasePresentation.Action.Retry && !status.isBusy) colors.error else OzenColors.statusWarn(!look.isLight)
         else -> colors.onSurfaceVariant
     }
-    val spoken = statusAction(status.action)?.first
-    val label = when (status.action) {
-        PhasePresentation.Action.Start -> tr("התחלה", "Start")
-        PhasePresentation.Action.Resume -> tr("המשך", "Resume")
-        PhasePresentation.Action.Pause -> tr("השהיה", "Pause")
-        else -> spoken
-    }
+    val spoken = statusAction(status.action)
+    val label = spoken?.let { statusLabel(status.action, it) }
     val device = input?.takeUnless { it.portType == AudioPortType.BuiltInMic }?.portName
     val style = if (status.action == PhasePresentation.Action.Resume && LocalDensity.current.fontScale > 1.2f) {
         MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, lineHeight = 16.sp)
@@ -78,7 +80,7 @@ internal fun StatusLine(
                 val slack = with(LocalDensity.current) { 2.dp.roundToPx() }
                 val titleSlot = minOf(titleWidth + slack, constraints.maxWidth)
                 val room = constraints.maxWidth - titleSlot
-                val inline = !sideways && detail != null && status.progress == null && detailWidth + gap + slack <= room
+                val inline = (!sideways || status.tint == PhaseTint.Problem || status.tint == PhaseTint.Attention) && detail != null && status.progress == null && detailWidth + gap + slack <= room
                 val reserve = if (device != null && !sideways && maxWidth < 320.dp &&
                     (status.action == PhasePresentation.Action.Pause || status.action == PhasePresentation.Action.StopSpeaking)) {
                     val talking = PhasePresentation(com.arbelonson.ozen.core.PipelinePhase.Paused, null, false, pausedForSpeech = true)

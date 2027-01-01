@@ -25,23 +25,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryAlert
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,7 +51,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -85,7 +74,6 @@ import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
-import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.TonalButton
@@ -159,7 +147,6 @@ internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Bo
     val title = SavingTroubleNotice.titleFor(onlyUnreadable, wasReset)
     val detail = SavingTroubleNotice.detailFor(settingsUnreadable, wasReset)
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Warning,
         title,
         detail,
@@ -171,7 +158,6 @@ internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Bo
 @Composable
 internal fun PhoneSoundStoppedBanner(onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.MicOff,
         NoticeTone.Warning,
         PhoneSound.stoppedNotice,
         "",
@@ -196,7 +182,6 @@ internal fun HelperMessageButton(message: String) {
 @Composable
 internal fun SilentRepeatBanner(notice: String, onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.VolumeOff,
         NoticeTone.Warning,
         notice,
         "",
@@ -210,7 +195,6 @@ internal fun SoundAlertsNotWorkingBanner(microphoneSilent: Boolean = false) {
     val title = StoppedCaptionsNotice.soundAlertsNotWorkingTitle()
     val detail = if (microphoneSilent) StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail() else StoppedCaptionsNotice.soundAlertsNotWorkingDetail()
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -224,7 +208,6 @@ internal fun StartRefusedBanner() {
     val title = tr("הכתוביות נעצרו", "Captions stopped")
     val detail = CaptionProblemText.startRefused()
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -238,7 +221,6 @@ internal fun EmergencyChannelBanner(warning: EmergencyChannelNotice.Warning, onO
     val title = EmergencyChannelNotice.title(warning)
     val detail = EmergencyChannelNotice.detail(warning)
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -254,7 +236,6 @@ internal fun AwayAlertsBlockedBanner(onOpenSettings: () -> Unit) {
     val title = AwayAlertsNotice.title()
     val detail = AwayAlertsNotice.detail()
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -275,7 +256,6 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
         AnnouncementHold.waitOut { ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken) }
     }
     NoticeBanner(
-        Icons.Rounded.Update,
         NoticeTone.Warning,
         HomeServerUpdateNotice.title(),
         HomeServerUpdateNotice.detail(),
@@ -301,7 +281,6 @@ internal fun BatteryBanner(
         tr("כדאי לחבר את הטלפון למטען.", "Consider plugging in a charger.")
     }
     NoticeBanner(
-        if (critical) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull,
         if (critical) NoticeTone.Emergency else NoticeTone.Warning,
         title,
         detail,
@@ -322,7 +301,6 @@ internal fun BatteryBanner(
 @Composable
 internal fun MicrophoneDropBanner(title: String, detail: String, onChooseMicrophone: () -> Unit, onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.MicOff,
         NoticeTone.Warning,
         title,
         detail,

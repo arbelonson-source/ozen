@@ -96,7 +96,7 @@ class SoundAlertHierarchyDeviceTest {
                     ) {
                         titleSize = MaterialTheme.typography.titleMedium.fontSize
                         Column(Modifier.width(width.dp)) {
-                            NoticeBanner(soundIcon("alarm"), NoticeTone.Emergency, title, "Attention!") {
+                            NoticeBanner(NoticeTone.Emergency, title, "Attention!") {
                                 BannerClose("Close", LocalContentColor.current) {}
                             }
                         }

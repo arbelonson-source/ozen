@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,7 +78,6 @@ import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.TimeArticle
 import com.arbelonson.ozen.core.tr
-import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 import kotlinx.coroutines.delay
@@ -97,7 +95,6 @@ private fun Modifier.dismissSound(onDismiss: () -> Unit): Modifier =
 internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
     val critical = alert.event.importance == SoundEvent.Importance.Critical
     NoticeBanner(
-        soundIcon(alert.event.systemImage),
         soundTone(alert.event.importance),
         alert.event.name,
         if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
@@ -114,14 +111,19 @@ internal fun missedSoundNote(at: String) =
 
 @Composable
 internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
+    val critical = missed.alert.event.importance == SoundEvent.Importance.Critical
+    val note = missedSoundNote(missed.at)
     NoticeBanner(
-        soundIcon(missed.alert.event.systemImage),
         soundTone(missed.alert.event.importance),
         missed.alert.event.name,
-        missedSoundNote(missed.at),
+        if (critical) missed.at else note,
         Modifier
             .testTag(MISSED_SOUND)
-            .dismissSound(onDismiss),
+            .dismissSound(onDismiss)
+            .then(if (critical) Modifier.semantics {
+                contentDescription = "${missed.alert.event.name}. $note. " + tr("סגירה", "Close")
+            } else Modifier),
+        promoteDetail = critical,
         sound = true,
     ) { SoundCloseLabel() }
 }
@@ -157,7 +159,6 @@ internal fun Modifier.alertRules(ink: Color) = drawBehind {
 
 @Composable
 internal fun NoticeBanner(
-    icon: ImageVector,
     tone: NoticeTone,
     title: String,
     detail: String,
@@ -168,6 +169,7 @@ internal fun NoticeBanner(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
+    val strong = com.arbelonson.ozen.ui.LocalStrongButtons.current
     val alarm = sound && tone == NoticeTone.Emergency
     val content = when {
         alarm -> Color.White
@@ -204,7 +206,7 @@ internal fun NoticeBanner(
             val prompt = if (promoteDetail) children[1] else null
             val action = if (trailing != null) children.last().measure(Constraints(maxWidth = width)) else null
             val textStart = page
-            val endMargin = if (sound) page else inset
+            val endMargin = if (sound || strong) page else inset
             val textEnd = if (action == null) page else action.width + endMargin + inset
             val inlineWidth = width - textStart - textEnd
             // Reflow before WholeWordsText has to shrink the longest word. At

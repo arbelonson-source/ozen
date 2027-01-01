@@ -2,24 +2,16 @@ package com.arbelonson.ozen.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,8 +22,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,13 +43,11 @@ internal fun toolbarStyle() = MaterialTheme.typography.bodyLarge.copy(
 
 @Composable
 fun ToolbarButton(
-    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
-    compact: Boolean = false,
     alternateLabel: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -68,7 +56,7 @@ fun ToolbarButton(
     val progress = if (ReducedMotion.isOn()) target else animateFloatAsState(target, tween(160), label = "Stop").value
     val frame = Modifier.padding(horizontal = 4.dp).then(
         if (strong) Modifier.border(2.dp, if (enabled) colors.onSurface else colors.outline, MaterialTheme.shapes.medium)
-        else Modifier.background(colors.surfaceContainer, MaterialTheme.shapes.medium)
+        else Modifier
     )
     Column(
         modifier
@@ -78,7 +66,7 @@ fun ToolbarButton(
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
             .then(frame)
             .drawBehind {
-                if (selected && enabled) {
+                if (strong && selected && enabled) {
                     val inset = size.width * 0.08f * (1f - progress)
                     drawRoundRect(
                         colors.primary, Offset(inset, 0f), Size(size.width - inset * 2, size.height),
@@ -98,7 +86,7 @@ fun ToolbarButton(
             style = style,
             color = when {
                 !enabled -> colors.onSurface.copy(alpha = 0.68f)
-                selected -> colors.onPrimary
+                strong && selected -> colors.onPrimary
                 else -> colors.onSurface
             },
             textAlign = TextAlign.Center,
@@ -122,18 +110,6 @@ fun ToolbarButton(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun OzenBottomToolbar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(
-            Modifier.navigationBarsPadding().padding(horizontal = OzenSpacing.Unit, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Top,
-            content = content,
-        )
     }
 }
 

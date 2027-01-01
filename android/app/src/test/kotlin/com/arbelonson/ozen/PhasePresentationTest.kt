@@ -164,7 +164,7 @@ class PhasePresentationTest {
             assertTrue("626\u00A0MB" in detail, detail)
             assertTrue("data limit" in detail, detail)
             assertTrue("Tap for captions right now" in detail, detail)
-            assertEquals("Start captions", statusAction(presentation.action)?.first)
+            assertEquals("Start captions", statusAction(presentation.action))
             assertEquals(
                 Action.ConfirmCellularDownload,
                 present(failure(unavailable(EngineUnavailability.Kind.WaitingForWiFi, downloadMegabytes = 626)), TranscriptionEngineKind.WhisperKit).action,

@@ -267,7 +267,7 @@ internal fun SayScreen(
                             if (phrase !in phrases) {
                                 TextButton(
                                     onClick = { addNew(phrase) },
-                                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = tr("הוספה למשפטים המוכנים", "Add to quick phrases") },
+                                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = spokenWithLabel(tr("הוספה", "Add"), tr("הוספה למשפטים המוכנים", "Add to quick phrases")) },
                                 ) {
                                     Text(tr("הוספה", "Add"))
                                 }

@@ -133,6 +133,47 @@ class ToolbarButtonDeviceTest {
     }
 
     @Test
+    fun visibleButtonWordsAreInTheSpokenNamesInEveryLanguage() {
+        val properties = androidx.compose.ui.semantics.SemanticsProperties
+        for (language in UILanguage.entries) {
+            compose.runOnUiThread {
+                Localization.language = language
+                compose.activity.setContent {
+                    OzenTheme(dark = true) {
+                        androidx.compose.foundation.layout.Column {
+                            for (speaking in listOf(false, true)) {
+                                CaptionToolbar(speaking, true, {}, {}, {}, {})
+                            }
+                        }
+                    }
+                }
+            }
+            val buttons = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+            assertEquals(8, buttons.size)
+            for (button in buttons) {
+                val visible = button.config[properties.Text].single().text
+                val name = if (button.config.contains(properties.ContentDescription)) {
+                    button.config[properties.ContentDescription].joinToString()
+                } else visible
+                assertTrue("$language $visible missing in $name", visible.isNotBlank() && name.contains(visible, ignoreCase = true))
+            }
+            val pairs = listOf(
+                tr("הוספה", "Add") to tr("הוספה למשפטים המוכנים", "Add to quick phrases"),
+                tr("מחיקה", "Delete") to tr("מחיקת התיקון %1", "Delete the fix %1", listOf("A")),
+                tr("לא ברור", "Unclear") to tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
+            ) + PhasePresentation.Action.entries.mapNotNull { action ->
+                val spoken = statusAction(action) ?: return@mapNotNull null
+                statusLabel(action, spoken) to spoken
+            }
+            for ((word, description) in pairs) {
+                val spoken = spokenWithLabel(word, description)
+                assertTrue("$language $word missing in $spoken", word.isNotBlank() && spoken.contains(word, ignoreCase = true))
+                assertTrue(spoken.contains(description))
+            }
+        }
+    }
+
+    @Test
     fun allLanguagesFitAt360InBothButtonModes() {
         for (language in UILanguage.entries) for (strong in listOf(false, true)) {
             checkBar(language, width = 360, scale = 1f, rows = null, strong = strong)

@@ -347,6 +347,23 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun aPastAlarmShowsItsTimeAndNameTogetherWithoutScrolling() {
+        for (language in listOf(AppLanguage.English, AppLanguage.Hebrew)) {
+            atTheLargestText("720x1280", language = language)
+            showCaptions()
+            val alarm = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+            compose.runOnUiThread {
+                CaptionState.missedSound(MissedSound(SoundAlert(event = alarm, confidence = 1.0, timestamp = 0.0), "14:05"))
+            }
+            compose.waitForIdle()
+            for (label in listOf(alarm.name, "14:05")) {
+                val node = compose.onNode(hasText(label), useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue("$language clipped $label: ${node.boundsInRoot}", wholly(node))
+            }
+        }
+    }
+
+    @Test
     fun aCriticalAlarmLeavesTheNewestCaptionVisibleAtTheLargestText() {
         app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
         atTheLargestText("720x1280")

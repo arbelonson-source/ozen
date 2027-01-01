@@ -1645,7 +1645,8 @@ private fun CaptionScreen(
                 val density = LocalDensity.current
                 val limit = when {
                     criticalAlarm -> windowHeight * 0.5f
-                    state.status.action == PhasePresentation.Action.Resume -> windowHeight - bars
+                    state.status.action == PhasePresentation.Action.Resume ||
+                        (sideways && (state.status.tint == PhaseTint.Problem || state.status.tint == PhaseTint.Attention || state.status.isBusy)) -> windowHeight - bars
                     else -> maxOf(windowHeight * 0.5f, windowHeight - bars - 104.dp)
                 }
                 val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
