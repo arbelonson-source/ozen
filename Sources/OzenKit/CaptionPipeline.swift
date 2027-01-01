@@ -414,6 +414,7 @@ public final class CaptionPipeline {
     /// lock screen), which SwiftUI's observation doesn't reach while the
     /// app is in the background.
     public var onCaptionsChanged: (() -> Void)?
+    public var onSplitLineRemoved: ((Int, UUID) -> Void)?
 
     public var inputLevel: Float { audio.inputLevel }
     /// The connection as last reported, for diagnostics; nil when unknown.
@@ -565,6 +566,12 @@ public final class CaptionPipeline {
     /// remainder goes to the line `target`.
     private typealias SplitRoute = (target: UUID, spoken: [String], parts: [UUID], reply: [String], cuts: [Int])
     private var splitRoutes: [UUID: SplitRoute] = [:]
+
+    public var pendingSplitIDs: Set<UUID> {
+        var ids = Set(splitRoutes.keys)
+        for route in splitRoutes.values { ids.formUnion(route.parts) }
+        return ids
+    }
     private var splitRouteOwner: [UUID: UUID] = [:]
     private var splitSuccessors: [UUID: UUID] = [:]
     /// Windows in a row of another known voice before a line is split.
@@ -3682,10 +3689,11 @@ public final class CaptionPipeline {
         for (line, end) in zip(ids, cuts + [raw.count]) {
             defer { start = end }
             guard let head = stabilizer.segment(id: line), handFixes[line] == nil,
-                  segments.last(where: { $0.id == line })?.text == head.text else { continue }
+                  let index = segments.lastIndex(where: { $0.id == line }), segments[index].text == head.text else { continue }
             if start == end {
                 stabilizer.commit(id: line)
-                segments.removeAll { $0.id == line }
+                segments.remove(at: index)
+                onSplitLineRemoved?(index, line)
                 keywordHitSegmentIDs.remove(line)
                 incomingText[line] = nil
                 stats.hasOpenLine = stabilizer.hasOpenLine
