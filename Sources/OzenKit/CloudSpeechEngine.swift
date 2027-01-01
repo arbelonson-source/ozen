@@ -182,6 +182,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         let keepSamples = Int(Self.leadingKeepSeconds * rate)
         let maxSamples = Int(Self.maxUtteranceSeconds * rate)
         var utteranceID = UUID()
+        var previousCut: UUID?
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownEnd = 0
@@ -320,7 +321,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             let timestamp = Date().timeIntervalSince1970
             if !isFinal {
                 if let livePass, let turns, let shown = live.line(after: turns.joined(separator: " "), for: livePass) {
-                    continuation.yield(TranscriptToken(utteranceID: utteranceID, text: shown, isFinal: false, timestamp: timestamp))
+                    continuation.yield(TranscriptToken(utteranceID: utteranceID, text: shown, isFinal: false, timestamp: timestamp, continuesAfterCut: previousCut))
                     lastShownText = shown
                     lastShownEnd = livePass.end
                 }
@@ -340,17 +341,22 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                     try await Task.sleep(for: .seconds(failedSegmentPauseSeconds * Double(failuresInARow)))
                     continue
                 }
+                var lastID: UUID?
                 for (index, turn) in finalTurns.enumerated() {
+                    let turnID = index == 0 ? utteranceID : UUID()
+                    lastID = turnID
                     continuation.yield(TranscriptToken(
-                        utteranceID: index == 0 ? utteranceID : UUID(),
+                        utteranceID: turnID,
                         text: turn,
                         isFinal: true,
                         timestamp: timestamp,
-                        startsNewSpeakerTurn: index > 0
+                        startsNewSpeakerTurn: index > 0,
+                        continuesAfterCut: index == 0 ? previousCut : nil
                     ))
                 }
                 // A quiet cut can precede the preview that now stands as the final.
                 let consumed = line.cut && turns?.isEmpty == true ? max(end, lastShownEnd) : end
+                previousCut = line.cut && consumed < speechEnd ? lastID : nil
                 intake.drop(prefix: consumed)
                 utteranceID = UUID()
                 samplesAtLastPass = 0

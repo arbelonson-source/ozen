@@ -98,6 +98,7 @@ class HiddenVoiceLifecycleTest {
     @Test fun aGuestAfterALateReaderFinalKeepsTheReply() = overlappingReadings(guest = true)
 
     private fun overlappingReadings(guest: Boolean) = listening {
+        pipeline.setKeywordAlerts(listOf(KeywordAlert(phrase = "aloud Reading")), reprime = false)
         fun first(final: Boolean) = TranscriptToken(
             reader, "Reading this aloud", final, scope.virtualNow(), speechStartSample = 0, speechEndSample = 48_000,
         )
@@ -117,7 +118,8 @@ class HiddenVoiceLifecycleTest {
         finishVoices()
         val second = UUID.randomUUID()
         emit(TranscriptToken(second, "Reading this aloud", true, scope.virtualNow(),
-            speechStartSample = 48_000, speechEndSample = 96_000))
+            speechStartSample = 48_000, speechEndSample = 96_000, continuesAfterCut = reader))
+        assertTrue(pipeline.keywordHits.isEmpty())
         assertTrue(pipeline.pendingLineIDs().isEmpty())
         if (guest) assertEquals(second, pipeline.segments.single().id) else assertHidden()
         pipeline.stop()

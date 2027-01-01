@@ -1118,6 +1118,8 @@ class Session:
                     "type": "text", "utterance": self.utterance, "text": text,
                     "final": final, "confidence": confidence, "segments": pieces,
                     "end_s": round((self.offset + len(window)) / R, 3)}
+                if final and cut_for_length and len(window) < line_end:
+                    frame["forced_cut"] = True
                 await self.ws.send(json.dumps(frame, ensure_ascii=False))
                 self.live_frame = None if final else frame
             self.live_read = 0 if final else len(window)

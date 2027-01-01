@@ -92,6 +92,8 @@ data class TranscriptToken(
      * the voice heard in its own audio.
      */
     val speechEndSample: Int? = null,
+    /** The exact preceding line when a duration limit divided continuous speech. */
+    val continuesAfterCut: UUID? = null,
 )
 
 /**

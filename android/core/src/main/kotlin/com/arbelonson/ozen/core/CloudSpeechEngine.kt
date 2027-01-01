@@ -177,6 +177,7 @@ class CloudSpeechEngine(
             val keepSamples = (LEADING_KEEP_SECONDS * rate).toInt()
             val maxSamples = (MAX_UTTERANCE_SECONDS * rate).toInt()
             var utteranceID = UUID.randomUUID()
+            var previousCut: UUID? = null
             var samplesAtLastPass = 0
             var lastShownText = ""
             var lastShownEnd = 0
@@ -322,7 +323,7 @@ class CloudSpeechEngine(
                     val pass = livePass ?: continue
                     val shown = live.line(text, pass)
                     if (shown != null) {
-                        tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp))
+                        tokens.trySend(TranscriptToken(utteranceID = utteranceID, text = shown, isFinal = false, timestamp = timestamp, continuesAfterCut = previousCut))
                         lastShownText = shown
                         lastShownEnd = pass.end
                     }
@@ -343,19 +344,24 @@ class CloudSpeechEngine(
                         delay((failedSegmentPauseSeconds * failuresInARow.toDouble() * 1_000).toLong())
                         continue
                     }
+                    var lastID: UUID? = null
                     for ((index, turn) in finalTurns.withIndex()) {
+                        val turnID = if (index == 0) utteranceID else UUID.randomUUID()
+                        lastID = turnID
                         tokens.trySend(
                             TranscriptToken(
-                                utteranceID = if (index == 0) utteranceID else UUID.randomUUID(),
+                                utteranceID = turnID,
                                 text = turn,
                                 isFinal = true,
                                 timestamp = timestamp,
                                 startsNewSpeakerTurn = index > 0,
+                                continuesAfterCut = if (index == 0) previousCut else null,
                             ),
                         )
                     }
                     // A quiet cut can precede the preview that now stands as the final.
                     val consumed = if (line.cut && turns.isEmpty()) maxOf(end, lastShownEnd) else end
+                    previousCut = if (line.cut && consumed < speechEnd) lastID else null
                     intake.drop(consumed)
                     utteranceID = UUID.randomUUID()
                     samplesAtLastPass = 0

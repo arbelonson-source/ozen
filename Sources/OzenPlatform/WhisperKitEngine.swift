@@ -532,6 +532,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         var lastLivePassSeconds: Double?
 
         var utteranceID = UUID()
+        var previousCut: UUID?
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownConfidence: Float?
@@ -659,6 +660,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 report?(gone + (isFinal ? end : max(0, end - keepSamples)), yielded)
                 if isFinal {
                     trim(end)
+                    previousCut = nil
                     utteranceID = UUID()
                     samplesAtLastPass = 0
                     lastLivePassSeconds = nil
@@ -793,7 +795,8 @@ public actor WhisperKitEngine: TranscriptionEngine {
                     uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
                     voicedChunks: text.isEmpty ? nil : voicedChunks,
                     speechStartSample: status.firstSpeechStart.map { gone + $0 },
-                    speechEndSample: gone + end
+                    speechEndSample: gone + end,
+                    continuesAfterCut: previousCut
                 ))
                 yielded += 1
                 lastShownText = shown
@@ -805,6 +808,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             report?(gone + end, yielded)
             if isFinal {
                 trim(end)
+                previousCut = line.cut && end < (lineEndAtPause ?? speechEnd) && !shown.isEmpty ? utteranceID : nil
                 utteranceID = UUID()
                 samplesAtLastPass = 0
                 lastShownText = ""

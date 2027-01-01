@@ -168,7 +168,9 @@ struct CloudSpeechEngineTests {
             let level: Float = index % 6 == 5 ? 0.001 : 0.05
             return (0..<chunk).map { level * sin(Float($0) * 0.3) }
         }
-        _ = try await transcribe(engine(http), talk + silence(seconds: 1))
+        let finals = try await transcribe(engine(http), talk + silence(seconds: 1)).filter(\.isFinal)
+        try #require(finals.count >= 2)
+        #expect(finals[1].continuesAfterCut == finals[0].utteranceID)
         let sent = try http.transcriptionRequests.map(secondsSent)
         #expect(sent.count >= 2)
         #expect(sent.allSatisfy { $0 <= CloudSpeechEngine.maxUtteranceSeconds }, "\(sent)")

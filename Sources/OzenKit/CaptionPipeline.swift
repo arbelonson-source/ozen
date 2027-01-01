@@ -428,6 +428,8 @@ public final class CaptionPipeline {
     private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
+    @ObservationIgnored private var keywordLine: UUID?
+    @ObservationIgnored private var cutBeforeKeywordLine: UUID?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
     /// Reads the line being written for `keywordMatcher` at every word
     /// without working out again the words it already read.
@@ -1881,6 +1883,8 @@ public final class CaptionPipeline {
     }
 
     public func clearTranscript() {
+        keywordLine = nil
+        cutBeforeKeywordLine = nil
         let stillChanging = stabilizer.stillChangingIDs
         historyExcludedIDs.removeAll()
         discardReplay()
@@ -2128,9 +2132,27 @@ public final class CaptionPipeline {
 
     private func scanForKeywords(in segment: TranscriptSegment) {
         guard !withheldLines.contains(segment.id) else { return }
-        let matches = segment.isCommitted
+        var matches = segment.isCommitted
             ? keywordReader.matches(in: segment.text, with: keywordMatcher)
             : keywordReader.matches(inLiveText: segment.text, with: keywordMatcher)
+        if segment.id == keywordLine, let previous = cutBeforeKeywordLine,
+           !withheldLines.contains(previous), segments.count >= 2, let current = segments.last, current.id == segment.id {
+            let left = segments[segments.count - 2]
+            if left.id == previous, left.isSettled, left.languageCode == current.languageCode,
+               left.speakerClusterID == current.speakerClusterID {
+                let crossing = keywordMatcher.matchesAcrossCut(from: left.text, to: segment.text, live: !segment.isCommitted)
+                // A preview can have shown the whole phrase before the engine chose the cut.
+                let reported = crossing.filter { match in
+                    keywordHits.contains { $0.segmentID == previous && $0.match == match }
+                }
+                if !reported.isEmpty { keywordDeduplicator.newMatches(utteranceID: segment.id, matches: reported) }
+                matches = crossing.map { hit in
+                    var moved = hit
+                    moved.wordIndex = 0
+                    return moved
+                } + matches
+            }
+        }
         guard !matches.isEmpty else {
             // The finished text can take back a word a live guess had: the
             // line's bell and highlight follow what the line says now.
@@ -2778,6 +2800,8 @@ public final class CaptionPipeline {
     /// from 1 again (see `EmbeddingClusterer.startNewConversation`), and the
     /// record of which finished line belongs to whom is let go.
     public func startNewConversation() {
+        keywordLine = nil
+        cutBeforeKeywordLine = nil
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = nil
@@ -3655,6 +3679,11 @@ public final class CaptionPipeline {
            let span, hasReplyAfterReader(span) {
             withheldLines.remove(token.utteranceID)
         }
+        if previously == nil {
+            cutBeforeKeywordLine = incoming.continuesAfterCut == keywordLine ? keywordLine : nil
+            keywordLine = token.utteranceID
+        }
+        if keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || cutOff) { cutBeforeKeywordLine = nil }
         let segment = stabilizer.ingest(enriched)
         if voiceGate.checks(span?.start ?? nextVoiceStart) || !voiceChecks.isEmpty {
             checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix, cutOff: cutOff)
@@ -3670,6 +3699,10 @@ public final class CaptionPipeline {
             scanForKeywords(in: withHandFixes(rest))
         } else {
             scanForKeywords(in: withHandFixes(segment))
+            // A timed recognition request can finish after the next one has started.
+            if segment.isSettled, segment.id == cutBeforeKeywordLine, let next = segments.last, next.id == keywordLine {
+                scanForKeywords(in: next)
+            }
         }
     }
 

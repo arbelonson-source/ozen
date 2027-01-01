@@ -76,7 +76,7 @@ struct HomeServerProtocolSharedCasesTests {
             return ["kind": "refused", "code": code, "detail": detail]
         case .reportSaved(let name)?:
             return ["kind": "reportSaved", "name": name]
-        case .text(let utterance, let text, let isFinal, let confidence, let segments, _)?:
+        case .text(let utterance, let text, let isFinal, let confidence, let segments, _, _)?:
             return [
                 "kind": "text", "utterance": utterance, "text": text, "final": isFinal,
                 "confidence": confidence.map { Double($0) } ?? NSNull(),
@@ -138,7 +138,7 @@ struct HomeServerProtocolSharedCasesTests {
             let expected = (item["swift"] ?? item["decoded"]) as Any
             let message = HomeServerMessage(json: Self.text(of: item))
             #expect(Self.canonical(Self.view(message)) == Self.canonical(expected), "\(item["name"] as! String)")
-            if case .text(_, _, _, _, _, let end)? = message {
+            if case .text(_, _, _, _, _, let end, _)? = message {
                 #expect(end == (item["endSample"] as? Int), "\(item["name"] as! String)")
             }
             if item["swift"] != nil { #expect(item["reason"] != nil, "\(item["name"] as! String) differs on this platform without a reason") }

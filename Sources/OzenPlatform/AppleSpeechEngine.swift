@@ -276,23 +276,23 @@ private final class RecognitionSession: @unchecked Sendable {
             request.append(buffer)
         }
 
-        if RecognitionRequestPolicy.rollover(
+        if let reason = RecognitionRequestPolicy.rollover(
             samplesInRequest: samplesInRequest,
             samplesSinceSpeech: samplesSinceSpeech,
             requestHasSpeech: requestHasSpeech
-        ) != nil {
-            rollOverLocked()
+        ) {
+            rollOverLocked(continues: reason == .tooLong)
         }
     }
 
     /// Ends the current request (its final result arrives asynchronously,
     /// tagged with its own utterance id) and opens the next one.
-    private func rollOverLocked() {
+    private func rollOverLocked(continues: Bool = false) {
         request?.endAudio()
-        beginRequestLocked()
+        beginRequestLocked(previousCut: continues ? utteranceID : nil)
     }
 
-    private func beginRequestLocked() {
+    private func beginRequestLocked(previousCut: UUID? = nil) {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = requiresOnDevice
@@ -313,12 +313,12 @@ private final class RecognitionSession: @unchecked Sendable {
         // `SFSpeechRecognitionTask` isn't Sendable; it's only ever touched
         // under this session's lock, which is the real invariant here.
         nonisolated(unsafe) let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            self?.handle(result: result, error: error, utteranceID: id)
+            self?.handle(result: result, error: error, utteranceID: id, previousCut: previousCut)
         }
         self.task = task
     }
 
-    private func handle(result: SFSpeechRecognitionResult?, error: Error?, utteranceID id: UUID) {
+    private func handle(result: SFSpeechRecognitionResult?, error: Error?, utteranceID id: UUID, previousCut: UUID?) {
         lock.lock()
         let stopped = self.stopped
         let isCurrent = id == utteranceID
@@ -401,7 +401,8 @@ private final class RecognitionSession: @unchecked Sendable {
             text: displayText,
             isFinal: result.isFinal,
             timestamp: Date().timeIntervalSince1970,
-            confidence: confidence
+            confidence: confidence,
+            continuesAfterCut: previousCut
         ))
         if result.isFinal {
             lock.withLock {

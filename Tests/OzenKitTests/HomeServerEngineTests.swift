@@ -1114,6 +1114,23 @@ struct HomeServerEngineTests {
         #expect(dropped.summary == DroppedLines().summary)
     }
 
+    @Test("Only a marked time limit links the next home caption", .timeLimit(.minutes(1)))
+    func forcedCut() async throws {
+        let socket = ScriptedSocket(helloReply: ready, afterEnd: [
+            #"{"type":"text","utterance":0,"text":"show your boarding","final":true,"forced_cut":true}"#,
+            text(1, "pass at the gate", final: true),
+            text(2, "thank you very much", final: true),
+        ])
+        let (audio, feed) = AsyncStream<[Float]>.makeStream()
+        let tokens = engine(socket).stream(languageCode: "en", audio: audio)
+        feed.finish()
+        var heard: [TranscriptToken] = []
+        for try await token in tokens { heard.append(token) }
+        try #require(heard.count == 3)
+        #expect(heard[1].continuesAfterCut == heard[0].utteranceID)
+        #expect(heard[2].continuesAfterCut == nil)
+    }
+
     @Test("Delayed home captions follow final audio boundaries even across empty and filtered lines", .timeLimit(.minutes(1)))
     func delayedSpeechBounds() async throws {
         let socket = ScriptedSocket(helloReply: ready, afterEnd: [
@@ -1183,13 +1200,13 @@ struct HomeServerEngineTests {
     @Test("a text frame's sureness, which marks an unsure line, and its per-segment numbers are read; a frame without them still parses")
     func segmentsParse() {
         let frame = #"{"type":"text","utterance":2,"text":"כן","final":true,"confidence":0.8,"segments":[{"text":"כן","no_speech":0.1,"logprob":-0.3,"compression":1.2}]}"#
-        guard case .text(_, _, _, let confidence, let segments, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, let confidence, let segments, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }
         #expect(confidence == 0.8)
         #expect(segments == [WhisperSegmentSummary(text: "כן", noSpeechProb: 0.1, avgLogprob: -0.3, compressionRatio: 1.2)])
-        guard case .text(_, _, _, let unscored, let none, let end)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
+        guard case .text(_, _, _, let unscored, let none, let end, _)? = HomeServerMessage(json: #"{"type":"text","utterance":0,"text":"כן","final":true}"#) else {
             Issue.record("not a text frame")
             return
         }
@@ -1223,7 +1240,7 @@ struct HomeServerEngineTests {
     @Test("a segment missing no_speech, logprob or compression falls back to defaults instead of being dropped")
     func segmentMissingNumbersFallBack() {
         let frame = #"{"type":"text","utterance":0,"text":"כן","final":true,"segments":[{"text":"כן"}]}"#
-        guard case .text(_, _, _, _, let segments, _)? = HomeServerMessage(json: frame) else {
+        guard case .text(_, _, _, _, let segments, _, _)? = HomeServerMessage(json: frame) else {
             Issue.record("not a text frame")
             return
         }

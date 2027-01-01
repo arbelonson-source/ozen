@@ -2045,6 +2045,9 @@ class LongLine(unittest.TestCase):
         self.assertGreaterEqual(len(finals), 3, gpu.passes)
         self.assertTrue(all(n <= 2.0 * S.RATE for n in finals), finals)
         self.assertEqual(sum(finals), session.offset)
+        lines = [json.loads(frame) for frame in session.ws.sent if json.loads(frame).get("final")]
+        self.assertTrue(lines[0].get("forced_cut"))
+        self.assertFalse(lines[-1].get("forced_cut"))
 
 
 class BuriedPause(unittest.TestCase):
@@ -2069,6 +2072,7 @@ class BuriedPause(unittest.TestCase):
         self.assertEqual(len(finals), 2, gpu.passes)
         self.assertTrue(2.1 <= finals[0] <= 3.1, finals)
         self.assertGreaterEqual(finals[1], 1.5, finals)
+        self.assertFalse(any(json.loads(frame).get("forced_cut") for frame in session.ws.sent))
 
 
 class RepeatGPU(SlowGPU):

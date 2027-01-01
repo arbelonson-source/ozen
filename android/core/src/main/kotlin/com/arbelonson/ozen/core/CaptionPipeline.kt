@@ -591,6 +591,8 @@ class CaptionPipeline(
 
     /** The engine of the current run, so vocabulary edits reach it live. */
     private var currentEngine: TranscriptionEngine? = null
+    private var keywordLine: UUID? = null
+    private var cutBeforeKeywordLine: UUID? = null
     private var keywordMatcher = KeywordAlertMatcher(emptyList())
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private var clusterer: EmbeddingClusterer = clusterer
@@ -2067,6 +2069,8 @@ class CaptionPipeline(
     }
 
     fun clearTranscript() {
+        keywordLine = null
+        cutBeforeKeywordLine = null
         shownLines = ChunkedList.empty()
         discardReplay()
         if (earlyCaptureRun == runID) {
@@ -2279,7 +2283,23 @@ class CaptionPipeline(
 
     private fun scanForKeywords(segment: TranscriptSegment) {
         if (visibility.withheld(segment.id)) return
-        val matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
+        var matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
+        val previous = cutBeforeKeywordLine
+        if (segment.id == keywordLine && previous != null && !visibility.withheld(previous) && segments.size >= 2) {
+            val left = segments[segments.size - 2]
+            val current = segments.last()
+            if (current.id == segment.id && left.id == previous && left.isSettled && left.languageCode == current.languageCode &&
+                left.speakerClusterID == current.speakerClusterID
+            ) {
+                val crossing = keywordMatcher.matchesAcrossCut(left.text, segment.text, live = !segment.isCommitted)
+                // A preview can have shown the whole phrase before the engine chose the cut.
+                val reported = crossing.filter { match ->
+                    keywordHits.any { it.segmentID == previous && it.match == match }
+                }
+                if (reported.isNotEmpty()) keywordDeduplicator.newMatches(segment.id, reported)
+                matches = crossing.map { it.copy(wordIndex = 0) } + matches
+            }
+        }
         if (matches.isEmpty()) {
             // The finished text can take back a word a live guess had: the
             // line's bell and highlight follow what the line says now.
@@ -2964,6 +2984,8 @@ class CaptionPipeline(
      * record of which finished line belongs to whom is let go.
      */
     fun startNewConversation() {
+        keywordLine = null
+        cutBeforeKeywordLine = null
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = null
@@ -3393,6 +3415,11 @@ class CaptionPipeline(
         if (token.isFinal && !incoming.isCutOff && !visibility.enabled && visibility.withheld(token.utteranceID) &&
             span != null && hasReplyAfterReader(span)
         ) visibility.showReply(token.utteranceID)
+        if (previously == null) {
+            cutBeforeKeywordLine = incoming.continuesAfterCut?.takeIf { it == keywordLine }
+            keywordLine = token.utteranceID
+        }
+        if (keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || incoming.isCutOff)) cutBeforeKeywordLine = null
         val segment = stabilizer.ingest(enriched)
         acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null, cutOff = incoming.isCutOff)
         statsData.hasOpenLine = stabilizer.hasOpenLine
