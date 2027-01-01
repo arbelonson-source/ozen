@@ -20,6 +20,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.discoverHomePin
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
 import com.arbelonson.ozen.core.AlertSuggestions
@@ -170,7 +171,14 @@ class CaptionSession(
 
     private val lightScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val light = TorchRunner(CameraLight(context.applicationContext), lightScope)
-    private val connector = WebSocketConnector(privateRoute = { host -> homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } } })
+    private val homeRoute: (String) -> PrivatePath? = { host ->
+        homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } }
+    }
+    private val connector = WebSocketConnector(privateRoute = homeRoute)
+    internal val homeAccess = HomeAccess(
+        { context.getSharedPreferences("ozen-home-connection", Context.MODE_PRIVATE) },
+        settings, homeServerCode, connector, { discoverHomePin(it, homeRoute) },
+    )
     private fun homeNetwork(host: String): Network? {
         if (!HomeServer.isPrivate(host)) return null
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
@@ -566,6 +574,7 @@ class CaptionSession(
         val cameBack = !appIsActive
         appIsActive = true
         if (cameBack) {
+            if (pipeline.phase.isListening) scope.launch { reviewHomeComputer(explicit = false) }
             awayAlerts.takePostedIdentifiers().forEach(notifier::withdraw)
             notifier.withdrawAwayAlerts()
             notifier.withdraw(BatteryWarning.NOTIFICATION_IDENTIFIER)
@@ -1125,6 +1134,7 @@ class CaptionSession(
             // checked: a damaged file opened then ends the app once more.
             removeDamagedAfterCrash()
             if (asked != choices) return@launch
+            homeAccess.opened()
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -2405,16 +2415,26 @@ class CaptionSession(
     }
 
     suspend fun checkHomeComputer(): HomeServerCheck {
+        homeAccess.opened()
         val current = settings.current.value
         val started = TimeSource.Monotonic.markNow()
-        val availability = homeComputerEngine(current).checkAvailability(current.languageCode)
+        val availability = homeComputerEngine(current, explicit = true).checkAvailability(current.languageCode)
         return HomeServerCheck.of(availability, started.elapsedNow().toDouble(DurationUnit.SECONDS))
     }
 
-    private fun homeComputerEngine(settings: AppSettings) = HomeServerEngine(
+    internal suspend fun reviewHomeComputer(explicit: Boolean = true) {
+        val current = settings.current.value
+        if (HomeServer.homeLinkIsPlain(current.homeServerAddress, current.homeServerCertificatePin)) {
+            homeComputerEngine(current, explicit = explicit, reviewing = true).checkAvailability(current.languageCode)
+        }
+    }
+
+    private fun homeComputerEngine(settings: AppSettings, explicit: Boolean = false, reviewing: Boolean = false) = HomeServerEngine(
         address = settings.homeServerAddress,
-        token = { homeServerCode.readFor(settings) },
-        connector = connector,
+        token = { homeServerCode.readFor(homeAccess.current(settings)) },
+        connector = homeAccess.connector(settings, reviewing) {
+            explicit || !reviewing && (!pipeline.phase.isListening || pipeline.coverDetail == HomeServer.WAITING_APPROVAL)
+        },
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,

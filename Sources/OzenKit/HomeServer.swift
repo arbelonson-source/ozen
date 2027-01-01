@@ -23,6 +23,17 @@ public enum HomeServer {
     public static let setupFileName = "Ozen-Home-Setup.cmd"
     public static let setupDownload = URL(string: "https://github.com/arbelonson-source/ozen/releases/latest/download/\(setupFileName)")!
     static let noAddress = "no valid server address"
+    public static let waitingApproval = "waiting for home connection approval"
+    static let declined = "unencrypted home connection declined"
+
+    public static func waitingText() -> String {
+        tr("ממתינים לאישור שלכם להתחבר למחשב בבית בלי הצפנה.", "Waiting for your approval to connect to the home computer without encryption.")
+    }
+
+    public static func declinedText() -> String {
+        tr("החיבור לא מוצפן. אפשר לסרוק שוב את קוד ה־QR או לעדכן את אוזן במחשב.", "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.")
+    }
+
     static let noCode = "no pairing code"
     /// The computer's certificate is no longer the one in the QR code: only
     /// scanning the code again helps, so it is a rejection, not a lost link.
@@ -150,6 +161,7 @@ public enum HomeServer {
     /// The headline the caption screen gives a home computer that turned the phone away: the same words Test connection uses.
     public static func rejectionTitle(detail: String?) -> String {
         switch detail {
+        case declined: declinedText()
         case pairingChanged: pairingChangedText()
         case noCode, noAddress: tr("הכתובת או הקוד חסרים", "The address or code is missing")
         default: tr("המחשב בבית לא קיבל את קוד הצימוד", "The home computer didn’t accept the pairing code")
@@ -160,7 +172,7 @@ public enum HomeServer {
     public static func rejectedCoverDetail(detail: String?) -> String {
         let pause = tr("הקישו כדי להשהות", "Tap to pause")
         switch detail {
-        case pairingChanged, noCode:
+        case pairingChanged, noCode, declined:
             return rejectionTitle(detail: detail) + " · " + pause
         default:
             return tr("המחשב בבית לא קיבל את קוד הצימוד, ממשיכים בזיהוי שבטלפון · בקשו עזרה ממי שהגדיר את הטלפון", "The home computer didn’t accept the pairing code, so the phone carries on by itself · Ask whoever set up the phone for help") + " · " + pause
@@ -222,6 +234,9 @@ public enum HomeServer {
 
     /// What a connection error means for the home computer: a failed secure handshake, a certificate the system does not trust, a reply that is not a WebSocket answer, or an HTTP refusal of the upgrade all mean something answered on that port, so the computer is on. Anything else (no route, refused, timed out, name not found) stays "unreachable".
     static func connectionFailure(_ error: any Error, prefix: String = "") -> EngineUnavailability {
+        if let question = error as? HomeQuestion {
+            return question == .waiting ? .homeServerUnreachable(waitingApproval) : .homeServerRejected(declined)
+        }
         if error is SocketRefused { return .homeServerUnreachable("\(secureMismatchPrefix)\(error)") }
         if let code = (error as? URLError)?.code, !droppedMidway(error) {
             switch code {
@@ -261,6 +276,7 @@ public enum HomeServer {
     public static func addressCoverDetail(detail: String?) -> String? {
         let pause = tr("הקישו כדי להשהות", "Tap to pause")
         switch detail {
+        case waitingApproval: return waitingText() + " · " + pause
         case noAddress: return rejectionTitle(detail: noAddress) + " · " + pause
         case needsEncryption: return plainAddressRefusedText() + " · " + pause
         case let detail? where detail.hasPrefix(answeredWronglyPrefix): return answeredWronglyText(detail: detail) + " · " + pause
@@ -510,7 +526,7 @@ public struct HomeServerPairing: Sendable, Equatable {
     /// Without a pin nothing ties the name to a computer at home (anyone
     /// can name a .ts.net computer), so the warning is the internet one.
     public func confirmationText(in language: UILanguage = Localization.language) -> String {
-        if isOutsideHome || pin == nil {
+        if isOutsideHome || pin == nil || computerName.lowercased().hasSuffix(".ts.net") {
             let shown = language.isRightToLeft ? "\u{2066}\(address)\u{2069}" : address
             return tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
@@ -542,6 +558,7 @@ public enum HomeServerCheck: Sendable, Equatable {
     case connected(milliseconds: Int)
     case codeRefused
     case pairingChanged
+    case declined
     case unreachable
     case notSetUp
     case needsEncryptedAddress
@@ -558,6 +575,7 @@ public enum HomeServerCheck: Sendable, Equatable {
             switch why.kind {
             case .homeServerRejected:
                 switch why.detail {
+                case HomeServer.declined: self = .declined
                 case HomeServer.noCode: self = .notSetUp
                 case HomeServer.pairingChanged: self = .pairingChanged
                 default: self = .codeRefused

@@ -15,6 +15,7 @@ import UIKit
 @MainActor
 @Observable
 public final class LiveCaptionViewModel {
+    private(set) var homeAccess = HomeAccess()
     public let pipeline: CaptionPipeline
     public let historyStore: TranscriptHistoryStore
     /// Autosaves off the main thread, final saves in order behind them.
@@ -416,6 +417,7 @@ public final class LiveCaptionViewModel {
         let loadingMarker = WhisperModelStore().loadingMarker
         backgroundState.whenEnteringBackground { loadingMarker.setAside() }
         let audio = AVAudioInputManager()
+        let homeAccess = HomeAccess()
         let previewDemand = PreviewDemandBox()
         let (releases, heardRelease) = AsyncStream.makeStream(of: (String, String?).self)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -439,7 +441,7 @@ public final class LiveCaptionViewModel {
                     return HomeServerEngine(
                         address: settings.homeServerAddress,
                         token: { [settings] in HomeServerCodeStore.read(for: settings) },
-                        connector: URLSessionHomeServerConnector(),
+                        connector: homeAccess.connector(settings),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
                         certificatePin: settings.homeServerCertificatePin,
@@ -486,6 +488,8 @@ public final class LiveCaptionViewModel {
             modelStore: WhisperModelStore(),
             modelLoadingMarker: loadingMarker
         )
+        self.homeAccess = homeAccess
+        homeAccess.owner = self
         builtInWorksOnDevice = { AppleSpeechEngine.worksOnDevice(languageCode: $0) }
         Task { @MainActor [weak self] in
             for await (address, release) in releases {
@@ -797,6 +801,7 @@ public final class LiveCaptionViewModel {
         if isActive != isAppActive {
             note(isActive ? "app back on screen" : "app left the screen (phase \(pipeline.phase.isListening ? "listening" : "not listening"))")
             if !isActive { journal?.flush() }
+            if isActive && isListening { Task { await homeAccess.review(explicit: false) } }
         }
         if !isActive { pipeline.cancelPausedReply() }
         isAppActive = isActive
@@ -1616,6 +1621,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func start() async {
+        homeAccess.opened()
         if !usesRemoteCaptions { modelLoadCrash = nil }
         forgetHandPause()
         await pipeline.start(settings: settings)
@@ -1739,6 +1745,7 @@ public final class LiveCaptionViewModel {
     }
 
     public func retry() async {
+        homeAccess.opened()
         forgetHandPause()
         await pipeline.retryAfterTap(settings: settings)
         historySessionDidChangePhase()
@@ -2099,6 +2106,7 @@ public final class LiveCaptionViewModel {
         guard settings.homeServerAddress != trimmed else {
             return (settingsSaveError == nil || persist(), false)
         }
+        homeAccess.changed()
         settings.typeHomeServerAddress(trimmed)
         let written = persist()
         // The restart that follows carries the current beam too: one still
@@ -2109,6 +2117,7 @@ public final class LiveCaptionViewModel {
 
     /// Captions on the home computer start again with a changed address.
     public func restartForHomeServerAddress() async {
+        Task { await homeAccess.review() }
         if settings.engine == .homeServer {
             await restartIfRunning()
         }
@@ -2122,6 +2131,12 @@ public final class LiveCaptionViewModel {
             await restartForHomeServerAddress()
         }
         return result.written
+    }
+
+    func rememberHomeComputer(_ address: URL, _ pin: String) {
+        settings.homeServerAddress = address.absoluteString
+        settings.homeServerCertificatePin = pin
+        persist()
     }
 
     /// What closing Settings stored: used to start captions again once.
@@ -2153,12 +2168,14 @@ public final class LiveCaptionViewModel {
             stored.codeFailed = !stored.codeSaved
         }
         if stored.codeSaved {
+            homeAccess.changed()
             beamRestart?.cancel()
         }
         return stored
     }
 
     public func restartForHomeServerEntries(_ stored: HomeServerEntriesStored) async {
+        if stored.needsRestart && !stored.codeFailed { Task { await homeAccess.review() } }
         if stored.needsRestart, settings.engine == .homeServer {
             await restartIfRunning()
         }
@@ -2234,6 +2251,7 @@ public final class LiveCaptionViewModel {
             pairingSaveFailed = true
             return false
         }
+        homeAccess.changed()
         settings.usePairing(pairing)
         settings.engine = .homeServer
         adoptFittingBackupSelection()
@@ -2275,7 +2293,7 @@ public final class LiveCaptionViewModel {
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { [settings] in HomeServerCodeStore.read(for: settings) },
-            connector: URLSessionHomeServerConnector(),
+            connector: homeAccess.connector(settings),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin
         )
@@ -2285,11 +2303,12 @@ public final class LiveCaptionViewModel {
     /// "Test connection": says hello to the saved address with the saved
     /// code, the way captions would, and times the answer.
     public func checkHomeServer() async -> HomeServerCheck {
+        homeAccess.opened()
         let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
             token: { [settings] in HomeServerCodeStore.read(for: settings) },
-            connector: URLSessionHomeServerConnector(),
+            connector: homeAccess.connector(settings, explicit: true),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin,
             onRelease: { answered.yield(($0, $1)) }
@@ -2434,6 +2453,8 @@ public final class LiveCaptionViewModel {
 
     /// The home server's pairing code was saved or removed in Settings.
     public func homeServerCodeChanged() async {
+        homeAccess.changed()
+        Task { await homeAccess.review() }
         beamRestart?.cancel()
         if settings.engine == .homeServer {
             await restartIfRunning()

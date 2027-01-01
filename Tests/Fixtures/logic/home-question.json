@@ -1,0 +1,4 @@
+[
+  ["waiting for home connection approval", "Waiting for your approval to connect to the home computer without encryption."],
+  ["unencrypted home connection declined", "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer."]
+]

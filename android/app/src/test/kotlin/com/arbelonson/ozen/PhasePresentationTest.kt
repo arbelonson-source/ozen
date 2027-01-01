@@ -14,6 +14,8 @@ import com.arbelonson.ozen.core.TranslationTable
 import com.arbelonson.ozen.core.CloudKeyCheck
 import com.arbelonson.ozen.core.CloudSpeechError
 import com.arbelonson.ozen.core.tr
+import java.io.File
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +28,23 @@ import kotlin.test.assertTrue
  * doing, so what it says for each state is pinned down here.
  */
 class PhasePresentationTest {
+    @Test fun homeConnectionStatus() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/home-question.json")
+        for ((detail, words) in Json.decodeFromString<List<List<String>>>(file.readText())) {
+            val kind = if (detail == HomeServer.WAITING_APPROVAL) EngineUnavailability.Kind.HomeServerUnreachable
+                       else EngineUnavailability.Kind.HomeServerRejected
+            Localization.withLanguage(UILanguage.English) {
+                val stopped = present(failure(EngineUnavailability(kind, detail)), TranscriptionEngineKind.HomeServer, offerBackup = true)
+                assertEquals(words, stopped.title)
+                val listening = present(
+                    PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit, coveringForCloud = true,
+                    coveredEngine = TranscriptionEngineKind.HomeServer, coverReason = kind, coverDetail = detail,
+                )
+                assertTrue(listening.detail?.contains(words) == true)
+            }
+        }
+    }
+
     private fun failure(why: EngineUnavailability): PipelinePhase =
         PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", why))
 

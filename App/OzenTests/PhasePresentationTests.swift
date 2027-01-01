@@ -8,6 +8,27 @@ import Testing
 @Suite("Status line")
 @MainActor
 struct PhasePresentationTests {
+    @Test func homeConnectionStatus() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/logic/home-question.json")
+        let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: file))
+        for row in cases {
+            let kind: EngineUnavailability.Kind = row[0] == HomeServer.waitingApproval ? .homeServerUnreachable : .homeServerRejected
+            Localization.$override.withValue(.english) {
+                let stopped = PhasePresentation(
+                    phase: failure(EngineUnavailability(kind: kind, detail: row[0])), engine: .homeServer,
+                    interruptedBySystem: false, offerBackup: true
+                )
+                #expect(stopped.title == row[1])
+                let listening = PhasePresentation(
+                    phase: .listening, engine: .whisperKit, interruptedBySystem: false, coveringForCloud: true,
+                    coveredEngine: .homeServer, coverReason: kind, coverDetail: row[0]
+                )
+                #expect(listening.detail?.contains(row[1]) == true)
+            }
+        }
+    }
+
     private func failure(_ why: EngineUnavailability) -> PipelinePhase {
         .failed(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why))
     }

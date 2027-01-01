@@ -1,0 +1,8 @@
+[
+  ["new", "ready", "no", "pinned", "save"],
+  ["new", "refused", "yes", "pinned", "keep"],
+  ["offline", "none", "no", "stop", "keep"],
+  ["offline", "ready", "yes", "plain", "keep"],
+  ["saved", "ready", "no", "pinned", "keep"],
+  ["saved", "changed", "yes", "pinned", "keep"]
+]

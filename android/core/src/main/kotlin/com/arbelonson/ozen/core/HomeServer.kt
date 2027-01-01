@@ -52,6 +52,12 @@ object HomeServer {
      */
     const val CODE_NOT_OPENED = "the saved pairing code could not be opened just now"
 
+    const val WAITING_APPROVAL = "waiting for home connection approval"
+    internal const val DECLINED = "unencrypted home connection declined"
+
+    fun waitingText(): String = tr("ממתינים לאישור שלכם להתחבר למחשב בבית בלי הצפנה.", "Waiting for your approval to connect to the home computer without encryption.")
+    fun declinedText(): String = tr("החיבור לא מוצפן. אפשר לסרוק שוב את קוד ה־QR או לעדכן את אוזן במחשב.", "The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.")
+
     /**
      * The computer's certificate is no longer the one in the QR code: only
      * scanning the code again helps, so it is a rejection, not a lost link.
@@ -175,6 +181,7 @@ object HomeServer {
 
     /** The headline the caption screen gives a home computer that turned the phone away: the same words Test connection uses. */
     fun rejectionTitle(detail: String?): String = when (detail) {
+        DECLINED -> declinedText()
         PAIRING_CHANGED -> pairingChangedText()
         NO_CODE, NO_ADDRESS -> tr("הכתובת או הקוד חסרים", "The address or code is missing")
         else -> tr("המחשב בבית לא קיבל את קוד הצימוד", "The home computer didn’t accept the pairing code")
@@ -184,7 +191,7 @@ object HomeServer {
     fun rejectedCoverDetail(detail: String?): String {
         val pause = tr("הקישו כדי להשהות", "Tap to pause")
         return when (detail) {
-            PAIRING_CHANGED, NO_CODE -> rejectionTitle(detail) + " · " + pause
+            DECLINED, PAIRING_CHANGED, NO_CODE -> rejectionTitle(detail) + " · " + pause
             else -> tr("המחשב בבית לא קיבל את קוד הצימוד, ממשיכים בזיהוי שבטלפון · בקשו עזרה ממי שהגדיר את הטלפון", "The home computer didn’t accept the pairing code, so the phone carries on by itself · Ask whoever set up the phone for help") + " · " + pause
         }
     }
@@ -283,6 +290,10 @@ object HomeServer {
      * found) stays "unreachable".
      */
     fun connectionFailure(error: Throwable, prefix: String = ""): EngineUnavailability {
+        if (error is HomeQuestion) {
+            return if (error.pending) EngineUnavailability.homeServerUnreachable(WAITING_APPROVAL)
+            else EngineUnavailability.homeServerRejected(DECLINED)
+        }
         val chain = generateSequence(error) { it.cause }.toList()
         val timedOut = chain.any { it is java.net.SocketTimeoutException || it is java.net.ConnectException || it is java.net.UnknownHostException }
         val answered = chain.any { it is SocketRefused || it is NotAWebSocketAnswer } ||
@@ -298,6 +309,7 @@ object HomeServer {
     fun addressCoverDetail(detail: String?): String? {
         val pause = tr("הקישו כדי להשהות", "Tap to pause")
         return when {
+            detail == WAITING_APPROVAL -> waitingText() + " · " + pause
             detail == NO_ADDRESS -> rejectionTitle(NO_ADDRESS) + " · " + pause
             detail == NEEDS_ENCRYPTION -> plainAddressRefusedText() + " · " + pause
             detail != null && detail.startsWith(ANSWERED_WRONGLY_PREFIX) -> answeredWronglyText(detail) + " · " + pause
@@ -525,7 +537,7 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
 
     /** Without a pin nothing ties the name to a computer at home (anyone can name a .ts.net computer), so the warning is the internet one. */
     fun confirmationText(language: UILanguage = Localization.language): String =
-        if (isOutsideHome || pin == null) {
+        if (isOutsideHome || pin == null || computerName.endsWith(".ts.net", ignoreCase = true)) {
             val shown = if (language.isRightToLeft) "\u2066$address\u2069" else address
             tr(
                 "המחשב הזה לא ברשת הביתית שלכם: קול השיחות שלכם יישלח דרך האינטרנט אל %1. התחברו רק אם הגדרתם את המחשב הזה בעצמכם.",
@@ -653,6 +665,8 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
 sealed class HomeServerCheck {
     data class Connected(val milliseconds: Int) : HomeServerCheck()
 
+    data object Declined : HomeServerCheck()
+
     data object CodeRefused : HomeServerCheck()
 
     data object PairingChanged : HomeServerCheck()
@@ -680,6 +694,7 @@ sealed class HomeServerCheck {
                 EngineUnavailability.Kind.HomeServerRejected ->
                     when (availability.why.detail) {
                         HomeServer.NO_CODE -> NotSetUp
+                        HomeServer.DECLINED -> Declined
                         HomeServer.PAIRING_CHANGED -> PairingChanged
                         else -> CodeRefused
                     }

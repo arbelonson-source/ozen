@@ -220,6 +220,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             settingsForm
+            .modifier(HomeConnectionDialog(access: viewModel.homeAccess, settings: true))
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
             // The form can check even while the speaker rows are off screen.
@@ -678,8 +679,7 @@ struct SettingsView: View {
                 .onSubmit(saveHomeServerAddressAndSay)
                 .focused($editingField, equals: .address)
                 .accessibilityFocused($savedFieldFocus, equals: .address)
-                .onAppear {
-                    let saved = viewModel.settings.homeServerAddress
+                .onChange(of: viewModel.settings.homeServerAddress, initial: true) { _, saved in
                     homeServerAddressDraft = HomeServer.addressField(draft: homeServerAddressDraft, loaded: homeServerAddressLoaded, saved: saved)
                     if homeServerAddressDraft == saved { homeServerAddressLoaded = saved }
                     hasHomeServerCode = HomeServerCodeStore.hasKey
@@ -858,7 +858,7 @@ struct SettingsView: View {
         case .connected:
             Label(text, systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.readable(.green))
-        case .codeRefused, .pairingChanged:
+        case .codeRefused, .pairingChanged, .declined:
             Label(text, systemImage: "key.slash")
                 .foregroundStyle(.readable(.red))
         case .unreachable:
@@ -882,6 +882,7 @@ struct SettingsView: View {
             tr("מחובר: המחשב ענה תוך %1 אלפיות שנייה", "Connected: the computer answered in %1 ms", args: ["\(milliseconds)"])
         case .codeRefused:
             tr("המחשב ענה, אבל לא קיבל את הקוד. סרקו שוב את קוד ה־QR או הקלידו את הקוד מחדש.", "The computer answered but didn’t accept the code. Scan the QR code again or retype the code.")
+        case .declined: HomeServer.declinedText()
         case .pairingChanged:
             HomeServer.pairingChangedText()
         case .unreachable:

@@ -472,6 +472,10 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
                     "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",
                     "There’s no internet, and cloud transcription needs it. Open Ozen and try again, or ask whoever set up the phone to switch to the phone’s own speech recognition."
                 )
+            case (_, .homeServerUnreachable?) where failure.engineUnavailability?.detail == HomeServer.waitingApproval:
+                return HomeServer.waitingText()
+            case (_, .homeServerRejected?) where failure.engineUnavailability?.detail == HomeServer.declined:
+                return HomeServer.declinedText()
             case (_, .homeServerUnreachable?) where HomeServer.refusedPlainAddress(failure.engineUnavailability):
                 return HomeServer.plainAddressRefusedText()
             case (_, .homeServerUnreachable?) where HomeServer.missingAddress(failure.engineUnavailability):
