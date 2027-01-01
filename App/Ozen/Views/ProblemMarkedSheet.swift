@@ -58,7 +58,8 @@ struct ProblemMarkedSheet: View {
                 notificationReach: notificationReach,
                 modelState: store.state(of: viewModel.settings.whisperModelVariant),
                 tokenizerCached: store.hasCachedTokenizer(for: viewModel.settings.whisperModelVariant),
-                builtInRecognition: builtInRecognition
+                builtInRecognition: builtInRecognition,
+                liveTiming: await viewModel.pipeline.engineLivePassMeasurement()
             ).forHelper(markedAt: viewModel.problemMarkedAt ?? Date().timeIntervalSince1970)
         }
     }
