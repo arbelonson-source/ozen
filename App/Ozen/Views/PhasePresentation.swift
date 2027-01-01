@@ -95,6 +95,7 @@ struct PhasePresentation {
         phase: PipelinePhase,
         engine: TranscriptionEngineKind?,
         interruptedBySystem: Bool,
+        microphoneReply: LiveCaptionViewModel.MicrophoneReply? = nil,
         scheduledRetry: ScheduledRetry? = nil,
         downloadSecondsRemaining: Double? = nil,
         pausedForSpeech: Bool = false,
@@ -114,6 +115,21 @@ struct PhasePresentation {
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
     ) {
+        if interruptedBySystem, let microphoneReply {
+            let trying = tr("מפעילים את המיקרופון", "Starting the microphone")
+            let busy = tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone")
+            let next = tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again.")
+            let sounds = soundsOnlyRequested && !soundsOnly
+            self.init(
+                title: sounds ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app")
+                    : (microphoneReply == .trying ? trying : busy),
+                detail: microphoneReply == .trying ? (sounds ? trying : nil) : (sounds ? busy + ". " + next : next),
+                systemImage: "phone.fill",
+                tint: .orange,
+                action: sounds ? .retrySounds : .resume
+            )
+            return
+        }
         // A night chosen during a call can still have the old listening
         // phase. The choice survives a lost microphone, too. Only actual
         // capture earns the green listening state below.

@@ -166,6 +166,7 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
             interruptedBySystem: viewModel.isInterruptedBySystem,
+            microphoneReply: viewModel.microphoneReply,
             scheduledRetry: viewModel.pipeline.scheduledRetry,
             downloadSecondsRemaining: viewModel.pipeline.downloadSecondsRemaining,
             pausedForSpeech: viewModel.captionsHeldForSpeech,
@@ -2472,7 +2473,8 @@ struct LiveCaptionView: View {
                 }
             }
         case .retry:
-            Task { await viewModel.retry() }
+            if viewModel.isInterruptedBySystem { viewModel.reclaimMicrophoneAfterCall() }
+            else { Task { await viewModel.retry() } }
         case .openSystemSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 openURL(url)

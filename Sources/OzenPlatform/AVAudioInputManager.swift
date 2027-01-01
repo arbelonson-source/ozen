@@ -23,8 +23,10 @@ public final class AVAudioInputManager: AudioCapturing {
     /// `true` when the system took the session away (an incoming call),
     /// `false` when it came back and capture resumed on its own.
     public var onInterruption: (@MainActor (Bool) -> Void)?
+    public var mayRecover: @MainActor () -> Bool = { true }
 
     public enum CaptureError: Error {
+        case activationTimedOut
         case sessionNotPrepared
         case invalidInputFormat
         case converterUnavailable
@@ -115,16 +117,18 @@ public final class AVAudioInputManager: AudioCapturing {
         // the session back once more, queueing a newer deactivation: wait
         // until none is left to come.
         while let pending = deactivation {
-            await pending.value
+            try await boundedSessionWork { await pending.value }
             if deactivation == pending { break }
         }
+        guard mayRecover() else { throw CaptureError.sessionNotPrepared }
         released = false
         // Off the main thread: activating the session waits on the audio
         // server, which can take seconds while AirPods reconnect or another
         // app lets go of the microphone, and captions start right at launch,
         // when a blocked main thread gets the app killed by the watchdog.
         let activate = activateBeforeRecording
-        try await Task.detached(priority: .userInitiated) { try activate() }.value
+        try await boundedSessionWork { try activate() }
+        guard !released, mayRecover() else { throw CaptureError.sessionNotPrepared }
         // Set after the wait, not before: another caller (a voice recording
         // started from Settings) can prepare the session meanwhile, and the
         // input chosen below must be this caller's own.
@@ -136,7 +140,7 @@ public final class AVAudioInputManager: AudioCapturing {
     }
 
     public func startCapture() throws -> AsyncStream<[Float]> {
-        guard sessionPrepared else { throw CaptureError.sessionNotPrepared }
+        guard sessionPrepared, mayRecover() else { throw CaptureError.sessionNotPrepared }
         stopCapture()
 
         // A fresh engine per capture: after a route change the old
@@ -181,6 +185,7 @@ public final class AVAudioInputManager: AudioCapturing {
         // A rebuild still waiting for the session would put a new engine
         // over whatever capture starts next.
         resetRecovery?.cancel()
+        needsRebuild = false
         if engine.isRunning || activeTap != nil {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -262,7 +267,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// pipeline, which restarts capture from scratch (its audio watchdog
     /// would, too, but only after seconds of "Listening" to nothing).
     private func recoverFromConfigurationChange(attempt: Int = 0) {
-        guard let current = activeTap else { return }
+        guard let current = activeTap, mayRecover() else { return }
         engine.inputNode.removeTap(onBus: 0)
         let newFormat = engine.inputNode.outputFormat(forBus: 0)
         if newFormat.sampleRate > 0, newFormat.channelCount > 0,
@@ -300,6 +305,10 @@ public final class AVAudioInputManager: AudioCapturing {
     /// it needs nothing.
     func rebuildAfterMediaServicesReset() {
         guard sessionPrepared, !released else { return }
+        if !mayRecover() {
+            needsRebuild = true
+            return
+        }
         resetRecovery?.cancel()
         recoveriesRunning += 1
         resetRecovery = Task { @MainActor [weak self] in
@@ -309,7 +318,7 @@ public final class AVAudioInputManager: AudioCapturing {
                 guard let self else { return true }
                 return await self.reactivateAfterReset()
             }
-            guard !Task.isCancelled, self.sessionPrepared, !self.released else { return }
+            guard !Task.isCancelled, self.sessionPrepared, !self.released, self.mayRecover() else { return }
             guard back else {
                 if self.activeTap != nil { self.onCaptureLost?() }
                 return
@@ -330,10 +339,10 @@ public final class AVAudioInputManager: AudioCapturing {
     /// microphone the system refuses for now is not a failed activation:
     /// the session is up, and the choice is asked for again soon.
     private func reactivateAfterReset() async -> Bool {
-        guard !released else { return true }
+        guard !released, mayRecover() else { return false }
         let activate = activateBeforeRecording
         do {
-            try await Task.detached(priority: .userInitiated) { try activate() }.value
+            try await boundedSessionWork { try activate() }
         } catch {
             return false
         }
@@ -356,7 +365,8 @@ public final class AVAudioInputManager: AudioCapturing {
         interruptionRecovery?.cancel()
         // A session handed back stays that way: taking it again here would
         // silence the music that just carried on.
-        guard !released, shouldResume || activeTap != nil else {
+        guard mayRecover() else { return }
+        guard sessionPrepared, !released, shouldResume || activeTap != nil else {
             onInterruption?(false)
             return
         }
@@ -366,9 +376,11 @@ public final class AVAudioInputManager: AudioCapturing {
             defer { self.recoveriesRunning -= 1 }
             let back = await self.retry.run(sleep: self.wait) { [weak self] in
                 guard let self else { return true }
+                if self.needsRebuild { return await self.rebuildInterruptedCapture() }
                 return (try? await self.activateSession()) != nil
             }
             guard !Task.isCancelled else { return }
+            guard self.mayRecover() else { return }
             if back, !self.released { self.resumeCaptureAfterInterruption() }
             self.onInterruption?(false)
             if !back, !self.released { self.onCaptureLost?() }
@@ -381,13 +393,15 @@ public final class AVAudioInputManager: AudioCapturing {
     /// the session back fails while the call still holds it, so success
     /// means the interruption is over. Returns whether it is.
     public func reclaimSessionAfterInterruption() async -> Bool {
+        interruptionRecovery?.cancel()
         guard sessionPrepared else { return true }
+        if needsRebuild { return await rebuildInterruptedCapture() }
         do {
             try await activateSession()
         } catch {
             return false
         }
-        if released { return true }
+        guard !released, mayRecover(), !Task.isCancelled else { return false }
         resumeCaptureAfterInterruption()
         return true
     }
@@ -397,17 +411,68 @@ public final class AVAudioInputManager: AudioCapturing {
     /// the late activation would take the session back after the Stop: it
     /// is handed back again.
     private func activateSession() async throws {
-        try await Self.activateSessionOffMain()
+        guard mayRecover() else { throw CaptureError.sessionNotPrepared }
+        try await boundedSessionWork { try AVAudioSession.sharedInstance().setActive(true) }
         if released { endSession() }
     }
 
-    /// Right after a call is exactly when a headset or hearing aid is
-    /// reconnecting and activation can wait seconds on the audio server;
-    /// on the main thread that is a watchdog kill (see `prepareSession`).
-    private static func activateSessionOffMain() async throws {
-        try await Task.detached(priority: .userInitiated) {
-            try AVAudioSession.sharedInstance().setActive(true)
-        }.value
+    private var needsRebuild = false
+
+    // A synchronous audio-server call need not observe cancellation. Race its
+    // result, never join its worker on timeout. Bound stranded workers too.
+    private var workers = 0
+    private func boundedSessionWork(_ work: @escaping @Sendable () async throws -> Void) async throws {
+        guard workers < 3 else { throw CaptureError.activationTimedOut }
+        workers += 1
+        let (results, sender) = AsyncStream<Result<Void, Error>>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            do {
+                try await work()
+                sender.yield(.success(()))
+            } catch {
+                sender.yield(.failure(error))
+            }
+            sender.finish()
+        }
+        Task { [weak self] in
+            await worker.value
+            guard let self else { return }
+            workers -= 1
+            if released && worker.isCancelled { endSession() }
+        }
+        let deadline = Task {
+            try await Task.sleep(for: .milliseconds(1600))
+            sender.finish()
+        }
+        defer { deadline.cancel() }
+        for await result in results { return try result.get() }
+        worker.cancel()
+        throw CaptureError.activationTimedOut
+    }
+
+    public func rebuildInterruptedCapture() async -> Bool {
+        guard sessionPrepared, !released, mayRecover() else { return false }
+        let original = engine
+        let activate = activateBeforeRecording
+        needsRebuild = true
+        if activeTap != nil, engine.isRunning { engine.stop() }
+        do {
+            try await boundedSessionWork {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                try Task.checkCancellation()
+                try activate()
+            }
+        } catch {
+            return false
+        }
+        guard !released else { endSession(); return false }
+        guard !Task.isCancelled, mayRecover(), original === engine else { return false }
+        needsRebuild = false
+        if activeTap != nil {
+            engine = AVAudioEngine()
+            resumeCaptureAfterInterruption()
+        }
+        return true
     }
 
     /// Starts capture again once an interruption is over. The microphone
