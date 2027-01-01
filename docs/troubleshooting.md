@@ -240,7 +240,7 @@ To listen without captions, turn on **Sound alerts** under **Settings →
 Alerts → Sounds at home**. Choose **Sound alerts only, without captions**
 and check that the status reads **Listening for sounds only**.
 
-On both phones, some caption errors also say
+From 0.4.3, some caption errors on both phones also say
 **Sound alerts stopped**. On iPhone and iPad, you can switch to sound
 alerts alone while captions are starting or after they fail. **Alerts through
 the night** also warns when notifications are quiet.
@@ -258,8 +258,8 @@ Under **Apps → Allow Notifications From**, add Ozen and test again.
 On Android, **Before you sleep** can appear when you start listening for
 sounds only.
 
-While listening for sounds only, you may also see
-this warning if you switch to silent or turn off **Alert on phone when
+From build 132, you may also see
+this warning while listening for sounds only if you switch to silent or turn off **Alert on phone when
 the screen is off**. If Ozen can’t check silent mode, check whether the phone is set to vibrate or
 ring. **Close** dismisses the warning without changing any phone settings.
 Listening continues.
@@ -324,7 +324,7 @@ actual doorbell separately to check recognition.
   unlock it first. Changes made while the file is unavailable stay in
   memory while Ozen is open. A later change can save them once the file
   is readable again.
-- If you see **Settings were reset**, Ozen moved
+- From 0.4.3, if you see **Settings were reset**, Ozen moved
   a damaged settings file aside. Check saved voices and alerts before
   starting a conversation. In **Settings → Saved speakers**, add any
   missing voices again and check **Don't caption this person** under
@@ -379,7 +379,7 @@ actual doorbell separately to check recognition.
   recognized**, record it again under the same name. Ozen keeps a numeric
   voiceprint and discards the sample audio.
 - **The reader’s words still appear with “Don't caption this person” on.**
-  Check for a warning under the name in **Settings →
+  From 0.4.3, check for a warning under the name in **Settings →
   Saved speakers**. If Ozen cannot recognize the voice, choose **Add speaker**
   and record the reader again under the same name. Then check the switch and
   [try a short exchange](getting-started.md#when-someone-reads-the-captions-aloud).

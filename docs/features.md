@@ -115,15 +115,15 @@ official emergency alerts turned on.
   match “Ruti.” Every matching line stays highlighted. With Ozen open,
   each word triggers a vibration at most once every 15 seconds. You’ll feel
   three quick taps for your name.
-- In **Ocean** and **Paper**, a border marks lines
-  with important words. Name alerts work better after commas and three dots.
+- From 0.4.3, a border marks lines with important words in **Ocean** and
+  **Paper**, and name alerts work better after commas and three dots.
 - **Sounds at home.** Both apps can alert you to a doorbell, a knock,
   a baby crying or a smoke alarm. The iPhone list also includes
   a civil-defense siren and about 45 more sounds. You can mute individual
   sounds. Alarms take priority over other banners. The screen edges flash
   repeatedly for alarms. They signal the doorbell and a crying baby twice.
   On iPhone, Reduce Motion replaces the flashes with a steady glow.
-- If Ozen flags an ordinary siren and an air raid
+- From 0.4.3, if Ozen flags an ordinary siren and an air raid
   siren at the same time, **Air raid siren** takes priority on both phones.
 - **Carbon monoxide alarms.** Both apps listen for a repeating pattern
   of four short beeps. Ozen cannot detect the gas itself.
@@ -203,7 +203,7 @@ If nothing matches, **Show all conversations** clears both the words and
 the speaker filter. To export a saved conversation, open it and choose
 **Share as subtitles (.srt)**.
 
-History puts the Hebrew name you typed before
+From 0.4.3, History puts the Hebrew name you typed before
 shorter forms of that name. When you export subtitles for a recording, History
 uses each line’s saved end time when available.
 

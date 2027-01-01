@@ -436,7 +436,7 @@ also accepts voice messages saved as Ogg Opus files.
 Under the reader’s name, turn on **Don't caption this person**. It’s off
 by default for each person.
 
-If Ozen warns that it cannot recognize a hidden
+From 0.4.3, if Ozen warns that it cannot recognize a hidden
 voice, the reader’s words may still appear with the switch on. Choose
 **Add speaker** and use the same name to record a new sample. Do the
 same if the switch is dimmed or Ozen often misses the reader’s voice.
