@@ -857,6 +857,7 @@ class Session:
         self.utterance = 0
         self.previous_text = ""
         self.changed = asyncio.Event()
+        self.space = asyncio.Event()
         self.lines = 0
         self.empty_finals = 0
         self.left_to_phone = 0
@@ -887,6 +888,21 @@ class Session:
     def add_audio(self, pcm16: bytes):
         self.add_chunk(self.clean(pcm16))
 
+    async def receive_audio(self, message, worker):
+        chunk = self.clean(message) if self.enhancer is None else await asyncio.to_thread(self.clean, message)
+        limit = int(self.max_backlog * RATE)
+        while len(chunk):
+            room = limit - len(self.buf)
+            if room <= 0:
+                self.space.clear()
+                if worker.done():
+                    await worker
+                    return
+                await self.space.wait()
+                continue
+            self.add_chunk(chunk[:room])
+            chunk = chunk[room:]
+
     def add_chunk(self, chunk):
         # The phone sends whatever it has (Android 100 ms frames); the
         # detector reads DETECTOR_BLOCK samples at a time, carrying what
@@ -907,12 +923,12 @@ class Session:
         self.changed.set()
 
     def skip_backlog(self):
-        """Drops the oldest unprocessed audio when more than max_backlog
+        """Drops the oldest unprocessed audio when max_backlog
         seconds wait, keeping the newest backlog_target seconds. Only
         between passes: a pass in progress holds indices into buf. Returns
         the samples dropped."""
         drop = len(self.buf) - int(self.backlog_target * RATE)
-        if len(self.buf) <= int(self.max_backlog * RATE) or drop <= 0:
+        if len(self.buf) < int(self.max_backlog * RATE) or drop <= 0:
             return 0
         self.buf = self.buf[drop:].copy()
         self.offset += drop
@@ -1030,6 +1046,7 @@ class Session:
             # and the wait still wakes it.
             self.changed.clear()
             skipped = self.skip_backlog()
+            self.space.set()
             if skipped:
                 await self.end_skipped_line(skipped)
             await self.tell_if_behind()
@@ -1465,6 +1482,10 @@ async def wait_for_wrong_code_turn():
     await asyncio.sleep(slot - now)
 
 
+def session_label(value, limit):
+    return "".join(c if c.isprintable() else " " for c in str(value)[:limit])
+
+
 async def handle(ws, transcriber, token, live_interval, make_enhancer=None, general=None):
     global open_sessions
     peer = ws.remote_address
@@ -1508,7 +1529,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     worker = None
     waiting = None
     session = None
-    purpose = str(hello.get("purpose", "captions"))[:20]
+    purpose = session_label(hello.get("purpose", "captions"), 20)
     open_sessions += 1
     try:
         # A check or a report sends no sound: loading for one would take
@@ -1521,7 +1542,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
                           clean_vocabulary(vocabulary),
                           live_interval, make_enhancer() if make_enhancer and purpose == "captions" else None, beam)
         await ws.send(ready_frame(transcriber.name))
-        client = str(hello.get("client", ""))[:80]
+        client = session_label(hello.get("client", ""), 80)
         log.info("session from %s: %s, %s, beam %s", peer, purpose, client or "unknown app", beam or transcriber.beam)
         worker = asyncio.create_task(session.run())
         if on_demand and purpose == "captions":
@@ -1533,6 +1554,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         # open socket that never sends text again would keep the phone waiting
         # instead of switching to its own model.
         def worker_done(task):
+            session.space.set()
             if not task.cancelled() and worker_failed(task.exception()):
                 log.error("session from %s failed: %r", peer, task.exception())
                 loading = getattr(task.exception(), "models_unavailable", False)
@@ -1542,10 +1564,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
         worker.add_done_callback(worker_done)
         async for message in ws:
             if isinstance(message, bytes):
-                if session.enhancer is None:
-                    session.add_audio(message)
-                else:
-                    session.add_chunk(await asyncio.to_thread(session.clean, message))
+                await session.receive_audio(message, worker)
                 continue
             try:
                 msg = json.loads(message)

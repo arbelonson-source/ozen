@@ -3677,6 +3677,47 @@ class OtherLanguages(unittest.TestCase):
 
 
 class SessionAfterHello(unittest.TestCase):
+    def test_session_labels_stay_on_one_line(self):
+        hello = {"type": "hello", "token": "example-code-123", "client": "Test\nPhone", "purpose": "Test\rRun"}
+        ws = PhoneSocket(hello, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO") as logged:
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertIn("Test Run, Test Phone", logged.output[0])
+        self.assertEqual(len(logged.output[0].splitlines()), 1)
+
+    def test_sound_waits_for_space_during_a_pass(self):
+        async def check():
+            started, release = asyncio.Event(), asyncio.Event()
+            class Held(NamesGPU):
+                async def transcribe(self, *args, **kwargs):
+                    started.set()
+                    await release.wait()
+                    return await super().transcribe(*args, **kwargs)
+
+            class Phone(PhoneSocket):
+                async def _messages(self):
+                    yield pcm(2, 0.3)
+                    await started.wait()
+                    for _ in range(10):
+                        yield pcm(60, 0)
+                    yield json.dumps({"type": "end"})
+
+            phone = Phone({"type": "hello", "token": "example-code-123"}, [])
+            sizes = []
+            add = S.Session.add_chunk
+            def record(session, chunk):
+                add(session, chunk)
+                sizes.append(len(session.buf))
+                if sizes[-1] >= 120 * S.RATE:
+                    asyncio.get_running_loop().call_soon(release.set)
+
+            with mock.patch.object(S.Session, "add_chunk", record):
+                await S.handle(phone, Held(), "example-code-123", 1.0)
+            self.assertEqual(max(sizes), 120 * S.RATE)
+            self.assertTrue(release.is_set())
+            self.assertEqual(json.loads(phone.sent[0])["type"], "ready")
+        asyncio.run(asyncio.wait_for(check(), 20))
+
     def test_new_names_reach_the_next_pass_a_report_is_kept_junk_is_skipped_and_end_finishes_the_line(self):
         import os
         import tempfile
