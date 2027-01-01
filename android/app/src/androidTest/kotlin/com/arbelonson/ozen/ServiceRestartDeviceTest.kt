@@ -143,6 +143,8 @@ class ServiceRestartDeviceTest {
             instrumentation.runOnMainSync { captions.appIsActive = true }
             val shown = System.currentTimeMillis() + 5_000
             while (captions.pipeline.phase.failure == null && System.currentTimeMillis() < shown) Thread.sleep(100)
+            // The screen is told after the phase changes, in the same turn of the main thread.
+            instrumentation.runOnMainSync {}
             assertEquals(PipelineFailure.Kind.MicrophonePermissionDenied, captions.pipeline.phase.failure?.kind)
             assertEquals("No microphone access", CaptionState.screen.value.status.title)
         } finally {

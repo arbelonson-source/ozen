@@ -197,7 +197,11 @@ class HistoryBrowseDeviceTest {
         compose.onNodeWithText(title).assertDoesNotExist()
         compose.runOnIdle { failed.value = true }
         compose.onNodeWithText(title).assertIsDisplayed()
+        // Never deletes nothing by age, but cleanup still unfinished is retried and stays reported.
         compose.runOnIdle { retention.value = HistoryRetention.Forever }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.runOnIdle { failed.value = false }
         compose.onNodeWithText(title).assertDoesNotExist()
         compose.onNodeWithText(message).assertDoesNotExist()
         compose.onNodeWithText(settings).assertIsDisplayed()
