@@ -115,7 +115,7 @@ struct PhasePresentation {
         pausedForRecording: Bool = false,
         soundAlertsPaused: Bool = false
     ) {
-        if let microphoneReply, interruptedBySystem || microphoneReply == .stuck {
+        if let microphoneReply, interruptedBySystem || microphoneReply == .stuck, phase.failure?.kind != .microphonePermissionDenied {
             let (title, next): (String, String?) = switch microphoneReply {
             case .trying: (tr("מפעילים את המיקרופון", "Starting the microphone"), nil)
             case .busy: (tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
@@ -123,7 +123,9 @@ struct PhasePresentation {
             case .stuck: (tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
                           tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."))
             }
-            let sounds = soundsOnlyRequested && !soundsOnly
+            // While the phone speaks or records, a tap on "Try again" for
+            // sounds does nothing; taking the microphone back does.
+            let sounds = soundsOnlyRequested && !soundsOnly && !pausedForSpeech && !pausedForRecording
             self.init(
                 title: sounds ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app") : title,
                 detail: sounds ? [title, next].compactMap { $0 }.joined(separator: ". ") : next,
