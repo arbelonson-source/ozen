@@ -318,6 +318,11 @@ public actor HomeServerEngine: TranscriptionEngine {
         var ids: [Int: UUID] = [:]
         var shown: [Int: (words: String, span: AudioSpan?)] = [:]
         var bounds = SpeechBounds()
+        var skipped = false
+        func showGap() {
+            continuation.yield(TranscriptToken(utteranceID: UUID(), text: "[…]", isFinal: true, timestamp: Date().timeIntervalSince1970))
+            skipped = false
+        }
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = Set<Int>()
@@ -358,6 +363,7 @@ public actor HomeServerEngine: TranscriptionEngine {
                         ))
                     }
                 }
+                if !Task.isCancelled && skipped { showGap() }
                 if stalled {
                     verified = nil
                     continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("no reply for \(Int(stallSeconds)) s of speech"))
@@ -384,9 +390,17 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start) = message,
+            if case .skipped = message {
+                // The very next frame settles the preview, if there was one.
+                skipped = !shown.isEmpty
+                if !skipped { showGap() }
+                continue
+            }
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start, let cutOff) = message,
                   !finished.contains(number)
             else { continue }
+            let cut = cutOff || (skipped && isFinal && shown[number] != nil)
+            if skipped && !cut { showGap() }
             // Even a silent or filtered final consumes its audio.
             let span = bounds.span(start: start, end: end, final: isFinal, sent: samplesSent)
             let id = ids[number] ?? UUID()
@@ -413,16 +427,21 @@ public actor HomeServerEngine: TranscriptionEngine {
             } else {
                 shown[number] = (words, span)
             }
-            guard !words.isEmpty else { continue }
+            guard !words.isEmpty else {
+                if skipped { showGap() }
+                continue
+            }
             continuation.yield(TranscriptToken(
                 utteranceID: id,
-                text: words,
+                text: cut ? CaptionStabilizer.markingCutOff(words) : words,
                 isFinal: isFinal,
                 timestamp: Date().timeIntervalSince1970,
                 confidence: confidence,
                 speechStartSample: span?.start,
-                speechEndSample: span?.end
+                speechEndSample: span?.end,
+                isCutOff: cut
             ))
+            if skipped { showGap() }
         }
     }
 

@@ -4430,7 +4430,7 @@ class Backlog(unittest.TestCase):
         shown = [frame for frame in frames[:at] if frame["type"] == "text"]
         # 132 s waited and the newest 30 are kept; the first 7 were read.
         self.assertEqual(frames[at], {"type": "skipped", "seconds": 95, "end_s": 102.0})
-        self.assertEqual(frames[at + 1], {**shown[-1], "final": True})
+        self.assertEqual(frames[at + 1], {**shown[-1], "final": True, "cut_off": True})
         after = [frame for frame in frames[at + 2:] if frame["type"] == "text"]
         self.assertEqual(after[0]["utterance"], shown[-1]["utterance"] + 1)
         self.assertGreater(after[0]["end_s"], 102)

@@ -311,6 +311,11 @@ class HomeServerEngine(
         val ids = HashMap<Long, UUID>()
         val shown = HashMap<Long, String>()
         val spans = HashMap<Long, Pair<Int, Int>>()
+        var skipped = false
+        fun showGap() {
+            tokens.trySend(TranscriptToken(UUID.randomUUID(), "[…]", true, nowSeconds()))
+            skipped = false
+        }
         var previousEnd = 0
         var startKnown = true
         // A frame for a line that already got its final would otherwise
@@ -358,6 +363,7 @@ class HomeServerEngine(
                         )
                     }
                 }
+                if (!cancelled && skipped) showGap()
                 val state = synchronized(lock) {
                     val ended = endSent
                     val reason = when {
@@ -383,8 +389,16 @@ class HomeServerEngine(
             val message = HomeServerMessage.parse(frame) ?: continue
             val sent = noteReply()
             if (message is HomeServerMessage.Refused && message.code.isNotEmpty()) closedBecause = message.code
+            if (message is HomeServerMessage.Skipped) {
+                // The very next frame settles the preview, if there was one.
+                skipped = shown.isNotEmpty()
+                if (!skipped) showGap()
+                continue
+            }
             if (message !is HomeServerMessage.Text || message.utterance in finished) continue
             val number = message.utterance
+            val cut = message.cutOff || (skipped && message.isFinal && number in shown)
+            if (skipped && !cut) showGap()
             // end_s counts from the first sample sent. It rounds to milliseconds,
             // so a valid reply may be up to eight samples ahead at 16 kHz.
             val end = message.endSample?.takeIf { it.toLong() <= sent.toLong() + 8 }
@@ -427,18 +441,23 @@ class HomeServerEngine(
             } else {
                 shown[number] = words
             }
-            if (words.isEmpty()) continue
+            if (words.isEmpty()) {
+                if (skipped) showGap()
+                continue
+            }
             tokens.trySend(
                 TranscriptToken(
                     utteranceID = id,
-                    text = words,
+                    text = if (cut) CaptionStabilizer.markingCutOff(words) else words,
                     isFinal = message.isFinal,
+                    isCutOff = cut,
                     timestamp = nowSeconds(),
                     confidence = message.confidence,
                     speechStartSample = span?.first,
                     speechEndSample = span?.second,
                 ),
             )
+            if (skipped) showGap()
         }
     }
 

@@ -711,6 +711,8 @@ sealed class HomeServerMessage {
 
     data class ReportSaved(val name: String) : HomeServerMessage()
 
+    data object Skipped : HomeServerMessage()
+
     data class Text(
         val utterance: Long,
         val text: String,
@@ -719,6 +721,7 @@ sealed class HomeServerMessage {
         val segments: List<WhisperSegmentSummary>?,
         val endSample: Int? = null,
         val startSample: Int? = null,
+        val cutOff: Boolean = false,
     ) : HomeServerMessage()
 
     companion object {
@@ -734,6 +737,7 @@ sealed class HomeServerMessage {
             return when (type) {
                 "ready" -> Ready(text(root["model"]) ?: "", text(root["server"]))
                 "error" -> Refused(text(root["code"]) ?: "", text(root["detail"]) ?: "")
+                "skipped" -> Skipped
                 "report_saved" -> ReportSaved(text(root["name"]) ?: "")
                 "text" -> {
                     val utterance = integer(root["utterance"]) ?: return null
@@ -744,7 +748,10 @@ sealed class HomeServerMessage {
                     val start = number(root["start_s"])?.times(RecognitionRequestPolicy.SAMPLE_RATE)
                         ?.takeIf { it.isFinite() && it in 0.0..Int.MAX_VALUE.toDouble() }?.roundToInt()
                     val validEnd = end?.takeIf { "start_s" !in root || (start != null && start < it) }
-                    Text(utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]), validEnd, start)
+                    Text(
+                        utterance, said, isFinal, number(root["confidence"])?.toFloat(), segments(root["segments"]),
+                        validEnd, start, isFinal && boolean(root["cut_off"]) == true,
+                    )
                 }
                 else -> null
             }

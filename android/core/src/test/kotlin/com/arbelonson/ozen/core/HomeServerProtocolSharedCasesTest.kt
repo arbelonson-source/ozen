@@ -60,6 +60,7 @@ class HomeServerProtocolSharedCasesTest {
             mapOf("kind" to JsonPrimitive("refused"), "code" to JsonPrimitive(message.code), "detail" to JsonPrimitive(message.detail)),
         )
         is HomeServerMessage.ReportSaved -> JsonObject(mapOf("kind" to JsonPrimitive("reportSaved"), "name" to JsonPrimitive(message.name)))
+        HomeServerMessage.Skipped -> JsonObject(mapOf("kind" to JsonPrimitive("skipped")))
         is HomeServerMessage.Text -> JsonObject(
             mapOf(
                 "kind" to JsonPrimitive("text"),

@@ -49,7 +49,7 @@ Protocol, version 1. Text frames are JSON, binary frames are audio.
       This computer transcribes slower than people talk, and that much
       unread speech (by the energy detector) was skipped by `end_s`. A line
       still changing on the phone gets its final right after this, with the
-      words it showed, and the next words come under a new number.
+      words it showed and "cut_off": true. The next words get a new number.
     {"type": "behind", "seconds": 24}
       That much speech waits unread, sent from 20 s up and again when it
       changes; 0 once it has caught up.
@@ -939,7 +939,7 @@ class Session:
                                        "end_s": round(self.offset / RATE, 3)}))
         if self.live_frame is not None:
             self.remember(self.live_frame["text"])
-            await self.ws.send(json.dumps({**self.live_frame, "final": True}, ensure_ascii=False))
+            await self.ws.send(json.dumps({**self.live_frame, "final": True, "cut_off": True}, ensure_ascii=False))
             self.utterance += 1
             self.live_frame = None
         self.live_read = 0
