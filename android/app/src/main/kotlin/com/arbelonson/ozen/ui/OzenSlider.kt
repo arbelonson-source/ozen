@@ -33,8 +33,8 @@ fun OzenSlider(
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val active = MaterialTheme.colorScheme.primary
-    val inactive = MaterialTheme.colorScheme.surfaceContainerHighest
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    val inactive = MaterialTheme.colorScheme.outline
+    val outline = MaterialTheme.colorScheme.outline
     Slider(
         value = value,
         onValueChange = onValueChange,

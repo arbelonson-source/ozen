@@ -681,7 +681,7 @@ class OnboardingDeviceTest {
             assertFalse(app.captions.firstAppearancePending())
             assertEquals(PipelinePhase.Idle, app.captions.pipeline.phase)
         }
-        compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Start captions")).performClick()
+        compose.onNodeWithTag(STATUS_BUTTON).assert(hasText("Start")).assert(androidx.compose.ui.test.hasContentDescription("Start captions")).performClick()
         compose.waitUntil(10_000) { app.captions.pipeline.phase != PipelinePhase.Idle }
     }
 

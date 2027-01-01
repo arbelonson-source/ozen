@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -34,12 +34,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,7 +84,6 @@ import kotlinx.coroutines.launch
 internal fun StarredLinesRow(count: Int, onOpen: () -> Unit) {
     SettingRow(
         tr("שורות מסומנות", "Starred lines"),
-        icon = Icons.Rounded.Star,
         onClick = onOpen,
         trailing = { StarredCount(count) },
     )
@@ -197,7 +193,6 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
                         }
                     },
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(tr("שיתוף", "Share"))
                 }
@@ -205,14 +200,13 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
         },
     ) {
         when {
-            shown == null -> LoadingNote(Icons.Rounded.Star)
+            shown == null -> LoadingNote()
             shown.isEmpty() -> EmptyState(
                 modifier = Modifier.graphicsLayer {
                     val amount = emptyReveal?.value ?: 1f
                     alpha = amount
                     translationY = (1f - amount) * 10.dp.toPx()
                 }.verticalScroll(rememberScrollState()),
-                icon = Icons.Rounded.Star,
                 title = tr("אין שורות מסומנות", "No starred lines"),
                 body = tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important."),
             )
@@ -315,7 +309,7 @@ private fun StarredLineView(
     val bottom = if (last) 16.dp else 4.dp
     Surface(
         shape = RoundedCornerShape(top, top, bottom, bottom),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -339,7 +333,7 @@ private fun StarredLineView(
             }
             LineDirection(line.rightToLeft) {
                 val words = savedLineStyle(captionSize)
-                Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
                     if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(caption, style = words, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -356,7 +350,7 @@ private fun StarredLineView(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         line.time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
+                        line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = savedSpeakerInk(line.cluster, it, onLightScreen(), line.slot)) }
                     }
                 }
                 Chevron()

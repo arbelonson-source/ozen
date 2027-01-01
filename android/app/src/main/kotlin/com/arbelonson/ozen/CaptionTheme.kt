@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.arbelonson.ozen.core.CaptionColours
@@ -29,21 +28,7 @@ data class CaptionTheme(
     val boxesNumbers: Boolean = false,
     val keyword: CaptionColours.Keyword? = null,
 ) {
-    internal fun controlColors(theme: Theme, base: ColorScheme, highContrast: Boolean): ColorScheme {
-        if (highContrast || (theme != Theme.Paper && theme != Theme.Ocean)) return base
-        val actionInk = if (theme == Theme.Paper) Color.White else background
-        return base.copy(
-            primary = numberText,
-            onPrimary = actionInk,
-            tertiary = if (theme == Theme.Paper) chrome else base.tertiary,
-            onTertiary = actionInk,
-            surfaceContainer = numberText.copy(alpha = 0.10f).compositeOver(background),
-            surfaceContainerHigh = numberText.copy(alpha = 0.14f).compositeOver(background),
-            onSurface = chrome,
-            onSurfaceVariant = pendingText.compositeOver(background),
-            outlineVariant = chrome.copy(alpha = 0.28f).compositeOver(background),
-        )
-    }
+    internal fun controlColors(theme: Theme, base: ColorScheme, highContrast: Boolean): ColorScheme = base
 
     companion object {
         fun of(theme: Theme, systemDark: Boolean, moreContrast: Boolean = false): CaptionTheme =
@@ -96,4 +81,9 @@ fun phoneAsksForMoreContrast(): Boolean {
 }
 
 private fun asksForMoreContrast(context: Context): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && context.getSystemService(UiModeManager::class.java).contrast > 0f
+    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && context.getSystemService(UiModeManager::class.java).contrast > 0f) ||
+        try {
+            android.provider.Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) == 1
+        } catch (_: SecurityException) {
+            false
+        }

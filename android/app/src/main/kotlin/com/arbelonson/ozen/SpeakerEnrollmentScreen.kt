@@ -23,11 +23,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -226,7 +221,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
                 tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", listOf(NumberText.numeral(RECORDING_SECONDS))),
                 record,
                 Modifier.fillMaxWidth().padding(vertical = OzenSpacing.Unit),
-                icon = if (largeText) null else Icons.Rounded.Mic,
                 enabled = name.isNotBlank() && !askingMicrophone,
             )
         }
@@ -241,7 +235,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
     if (noMicrophone) {
         AlertDialog(
             onDismissRequest = { noMicrophone = false },
-            icon = { Icon(Icons.Rounded.MicOff, contentDescription = null) },
             title = { Text(tr("אין גישה למיקרופון", "No microphone access")) },
             text = { DialogText(tr("כדי להקליט קול צריך גישה למיקרופון. אפשר לאשר אותה בהגדרות הטלפון.", "Recording a voice needs microphone access. You can allow it in the phone’s Settings.")) },
             confirmButton = {
@@ -256,7 +249,6 @@ fun SpeakerEnrollmentScreen(speakers: SpeakerBook, onClose: () -> Unit) {
     if (mine?.saved == false) {
         AlertDialog(
             onDismissRequest = { SpeakerRecordings.outcome.value = null },
-            icon = { Icon(Icons.Rounded.Warning, contentDescription = null) },
             title = { Text(tr("ההקלטה קצרה או שקטה מדי", "The recording is too short or too quiet")) },
             text = { DialogText(tr("לא הצלחנו להפיק טביעת קול. ודאו שהמיקרופון הנכון נבחר ושהאדם מדבר לאורך כל ההקלטה.", "A voiceprint couldn’t be made. Make sure the right microphone is selected and the person speaks throughout the recording.")) },
             confirmButton = { TextButton(onClick = { SpeakerRecordings.outcome.value = null }) { Text(tr("אישור", "OK")) } },
@@ -294,7 +286,6 @@ private fun RecordingControls(fraction: Double, speakers: SpeakerBook, stop: () 
                 tr("עצירה בלי לשמור", "Stop without saving"),
                 stop,
                 Modifier.fillMaxWidth().padding(top = OzenSpacing.Unit),
-                icon = if (LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE) null else Icons.Rounded.Stop,
             )
         }
     }

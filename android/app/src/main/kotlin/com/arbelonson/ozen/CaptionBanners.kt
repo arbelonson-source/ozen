@@ -1,5 +1,8 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+import com.arbelonson.ozen.ui.wordWeight
+
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
@@ -21,24 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryAlert
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,7 +45,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -82,7 +68,6 @@ import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
-import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.OzenSpacing
 import com.arbelonson.ozen.ui.PrimaryButton
 import com.arbelonson.ozen.ui.TonalButton
@@ -129,7 +114,6 @@ internal fun ProblemMarkedDialog(keptSound: Boolean, keptCaptions: Boolean, repo
                     PrimaryButton(
                         tr("שליחה למי שעוזר לכם", "Send to whoever helps you"),
                         onClick = { send() },
-                        icon = Icons.Rounded.Share,
                         enabled = !building,
                         modifier = Modifier.fillMaxWidth().semantics { onClick(label = hint) { send(); true } },
                     )
@@ -156,7 +140,6 @@ internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Bo
     val title = SavingTroubleNotice.titleFor(onlyUnreadable, wasReset)
     val detail = SavingTroubleNotice.detailFor(settingsUnreadable, wasReset)
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Warning,
         title,
         detail,
@@ -167,7 +150,6 @@ internal fun SavingTroubleBanner(settingsUnreadable: Boolean, onlyUnreadable: Bo
 @Composable
 internal fun CaptionSourceBanner(onChoose: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.MicOff,
         NoticeTone.Warning,
         PhoneSound.chooseAgain,
         "",
@@ -180,7 +162,6 @@ internal fun CaptionSourceBanner(onChoose: () -> Unit) {
 @Composable
 internal fun PhoneSoundStoppedBanner(onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.MicOff,
         NoticeTone.Warning,
         PhoneSound.stoppedNotice,
         "",
@@ -197,7 +178,6 @@ internal fun HelperMessageButton(message: String) {
         // A phone with no messages app: the words on the status line still say what to do.
         onClick = { runCatching { uris.openUri(message) } },
         modifier = Modifier.fillMaxWidth().testTag("helper-message"),
-        icon = Icons.Rounded.Sms,
     )
 }
 
@@ -205,7 +185,6 @@ internal fun HelperMessageButton(message: String) {
 @Composable
 internal fun SilentRepeatBanner(notice: String, onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.VolumeOff,
         NoticeTone.Warning,
         notice,
         "",
@@ -219,7 +198,6 @@ internal fun SoundAlertsNotWorkingBanner(microphoneSilent: Boolean = false) {
     val title = StoppedCaptionsNotice.soundAlertsNotWorkingTitle()
     val detail = if (microphoneSilent) StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail() else StoppedCaptionsNotice.soundAlertsNotWorkingDetail()
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -233,7 +211,6 @@ internal fun StartRefusedBanner() {
     val title = tr("הכתוביות נעצרו", "Captions stopped")
     val detail = CaptionProblemText.startRefused()
     NoticeBanner(
-        Icons.Rounded.Warning,
         NoticeTone.Emergency,
         title,
         detail,
@@ -321,7 +298,6 @@ internal fun HomeComputerOutOfDateBanner(address: String, onHelp: () -> Unit, on
         AnnouncementHold.waitOut { ScreenReader.saidOnce(context, homeUpdateSaidKey(address), spoken) }
     }
     NoticeBanner(
-        Icons.Rounded.Update,
         NoticeTone.Warning,
         HomeServerUpdateNotice.title(),
         HomeServerUpdateNotice.detail(),
@@ -347,7 +323,6 @@ internal fun BatteryBanner(
         tr("כדאי לחבר את הטלפון למטען.", "Consider plugging in a charger.")
     }
     NoticeBanner(
-        if (critical) Icons.Rounded.BatteryAlert else Icons.Rounded.BatteryChargingFull,
         if (critical) NoticeTone.Emergency else NoticeTone.Warning,
         title,
         detail,
@@ -368,7 +343,6 @@ internal fun BatteryBanner(
 @Composable
 internal fun MicrophoneDropBanner(title: String, detail: String, onChooseMicrophone: () -> Unit, onDismiss: () -> Unit) {
     NoticeBanner(
-        Icons.Rounded.MicOff,
         NoticeTone.Warning,
         title,
         detail,
@@ -395,7 +369,6 @@ internal fun NameAlertOffer(look: CaptionTheme, onOpen: () -> Unit, onDismiss: (
     ) {
         Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onOpen).padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Unit)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = colors.primary, modifier = Modifier.size(24.dp))
                 Text(question, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
             }
             Text(
@@ -425,7 +398,6 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
     ) {
         Column(Modifier.weight(1f).padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Unit)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.primary, modifier = Modifier.size(24.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -445,7 +417,8 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
                 tr("החלפה", "Switch"),
                 color = colors.primary,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = onSwitch).testTag("model-fit-switch").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+                fontWeight = wordWeight(),
+                modifier = Modifier.align(Alignment.End).wordFrame().clickable(role = Role.Button, onClick = onSwitch).testTag("model-fit-switch").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).padding(horizontal = 8.dp).wrapContentSize(Alignment.Center),
             )
         }
         BannerClose(tr("לא עכשיו", "Not now"), colors.onSurfaceVariant, putAway)
@@ -479,7 +452,6 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel?, inUseBy
             .padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Page).testTag("model-load-crash"),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.primary, modifier = Modifier.size(24.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                 Text(
@@ -497,7 +469,8 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel?, inUseBy
                 tr("נסו שוב", "Try again"),
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onRetry).testTag("model-load-crash-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+                fontWeight = wordWeight(),
+                modifier = Modifier.wordFrame().clickable(role = Role.Button, onClick = onRetry).testTag("model-load-crash-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).padding(horizontal = 8.dp).wrapContentSize(Alignment.Center),
             )
             // While the lighter model downloads, or waits for a connection
             // it resumes on by itself, a second tap would do nothing.
@@ -505,7 +478,8 @@ internal fun ModelLoadCrashCard(model: PhoneModel, lighter: PhoneModel?, inUseBy
                 tr("החלפה", "Switch"),
                 color = colors.primary,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onSwitch).testTag("model-load-crash-switch").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+                fontWeight = wordWeight(),
+                modifier = Modifier.wordFrame().clickable(role = Role.Button, onClick = onSwitch).testTag("model-load-crash-switch").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).padding(horizontal = 8.dp).wrapContentSize(Alignment.Center),
             )
         }
     }
@@ -517,7 +491,8 @@ internal fun ModelSwitchRetry(label: String = tr("נסו שוב", "Try again"), 
         label,
         color = MaterialTheme.colorScheme.primary,
         style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.padding(horizontal = OzenSpacing.Page).clickable(role = Role.Button, onClick = onRetry).testTag("model-switch-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+        fontWeight = wordWeight(),
+        modifier = Modifier.padding(horizontal = OzenSpacing.Page).wordFrame().clickable(role = Role.Button, onClick = onRetry).testTag("model-switch-retry").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).padding(horizontal = 8.dp).wrapContentSize(Alignment.Center),
     )
 }
 
@@ -571,14 +546,14 @@ internal fun ListeningCutCard(text: String, onDismiss: () -> Unit) {
             .padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Unit, end = OzenSpacing.Page).testTag("listening-cut"),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.primary, modifier = Modifier.size(24.dp))
             Text(text, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("listening-cut-text"))
         }
         Text(
             tr("אישור", "OK"),
             color = colors.primary,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.align(Alignment.End).clickable(role = Role.Button, onClick = close).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).wrapContentSize(Alignment.Center),
+            fontWeight = wordWeight(),
+            modifier = Modifier.align(Alignment.End).wordFrame().clickable(role = Role.Button, onClick = close).testTag("listening-cut-dismiss").widthIn(min = OzenSpacing.MinTouch).heightIn(min = OzenSpacing.MinTouch).padding(horizontal = 8.dp).wrapContentSize(Alignment.Center),
         )
     }
 }
@@ -613,7 +588,6 @@ internal fun RecentConversationCard(recent: TranscriptSessionSummary, look: Capt
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).clickable(role = Role.Button, onClick = onOpen).semantics { heading() }.padding(start = OzenSpacing.Page, top = OzenSpacing.Page, bottom = OzenSpacing.Page),
         ) {
-            IconBadge(Icons.Rounded.ChatBubble)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
                 Text(CaptionLayout.directed(recent.title ?: recent.preview, recent.languageCode(languageCode)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -633,15 +607,14 @@ internal fun RecentConversationCard(recent: TranscriptSessionSummary, look: Capt
 internal fun HeardPill(text: String, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainerHigh).padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().background(colors.surface).alertRules(colors.onSurface).padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconBadge(Icons.Rounded.Hearing)
         Text(
             text,
             color = colors.onSurface,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
         )
     }
 }

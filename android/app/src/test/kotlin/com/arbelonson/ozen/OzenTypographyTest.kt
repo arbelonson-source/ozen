@@ -36,6 +36,9 @@ class OzenTypographyTest {
     @Test
     fun otherStylesAreKept() {
         val base = Typography()
-        assertEquals(base.bodyLarge, OzenTypography.of(base).bodyLarge)
+        val type = OzenTypography.of(base)
+        assertEquals(base.bodyLarge.copy(fontSize = 17.sp), type.bodyLarge)
+        assertEquals(base.bodyMedium.copy(fontSize = 17.sp, lineHeight = 24.sp), type.bodyMedium)
+        assertEquals(base.titleLarge, type.titleLarge)
     }
 }

@@ -14,15 +14,12 @@ import androidx.compose.ui.unit.dp
 internal val DefaultScrollFade = 56.dp
 
 internal fun Modifier.fadeWhenMoreBelow(scroll: ScrollState, fadeHeight: Dp = DefaultScrollFade): Modifier =
-    graphicsLayer {
-        compositingStrategy = if (scroll.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-    }.drawWithCache {
-        val fade = minOf(fadeHeight.toPx(), size.height / 4)
-        val shade = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height)
+    drawWithCache {
         onDrawWithContent {
             drawContent()
-            if (scroll.canScrollForward && fade > 0f) {
-                drawRect(shade, blendMode = BlendMode.DstIn)
+            if (scroll.canScrollForward && fadeHeight > 0.dp) {
+                val edge = 2.dp.toPx()
+                drawRect(Color.Gray, androidx.compose.ui.geometry.Offset(0f, size.height - edge), androidx.compose.ui.geometry.Size(size.width, edge))
             }
         }
     }

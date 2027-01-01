@@ -35,6 +35,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -1142,7 +1143,7 @@ class SettingsScreenDeviceTest {
         assertFalse(app.settings.current.value.display.keepScreenAwake)
         compose.onNodeWithText("Hide the buttons while captions are running").performScrollTo().performClick()
         assertFalse(app.settings.current.value.display.autoHideControls)
-        compose.onNodeWithText("Question mark next to lines", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("“Unclear” next to lines", substring = true).performScrollTo().performClick()
         assertFalse(app.settings.current.value.display.markUncertainLines)
     }
 
@@ -1150,12 +1151,20 @@ class SettingsScreenDeviceTest {
     fun theColoursChosenInSettingsAreSavedAndTheSampleLineShowsThem() {
         app.settings.change { it.display = DisplayPreferences.default }
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Black on white").performScrollTo().performClick()
+        compose.onNodeWithTag("colorsRow").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasText("Black on white") and hasAnyAncestor(isDialog())).performScrollTo().assertHasClickAction().performClick()
+        compose.onNode(hasText("Black on white") and hasAnyAncestor(isDialog())).assertIsSelected()
+        compose.onNodeWithTag("closeColors").performClick()
+        compose.onNodeWithTag("colorsRow").assert(hasText("Black on white"))
         assertEquals(DisplayPreferences.Theme.Light, app.settings.current.value.display.theme)
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("Hello, Grandma", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(Color.Black, layouts.single().layoutInput.style.color)
-        compose.onNodeWithText("Yellow on black").performScrollTo().performClick()
+        compose.onNodeWithTag("colorsRow").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasText("Yellow on black") and hasAnyAncestor(isDialog())).performScrollTo().assertHasClickAction().performClick()
+        compose.onNode(hasText("Yellow on black") and hasAnyAncestor(isDialog())).assertIsSelected()
+        compose.onNodeWithTag("closeColors").performClick()
+        compose.onNodeWithTag("colorsRow").assert(hasText("Yellow on black"))
         assertEquals(DisplayPreferences.Theme.HighContrast, app.settings.current.value.display.theme)
     }
 
@@ -1370,7 +1379,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Grandma") and isToggleable()).performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to false, "Shira" to true) }
         field.performTextInput("סבתא")
-        compose.onNodeWithText("\u201CGrandma\u201D is already in the list, turned off. Tap the plus to turn it back on.").assertExists()
+        compose.onNodeWithText("\u201CGrandma\u201D is already in the list, turned off. Tap “Turn on” to use it again.").assertExists()
         compose.onNodeWithContentDescription("Turn on").performClick()
         compose.waitUntil(5_000) { phrases() == listOf("סבתא" to true, "Shira" to true) }
 
@@ -2260,7 +2269,7 @@ class SettingsScreenDeviceTest {
                 it.spokenLanguage = UILanguage.Hebrew
             }
             compose.onNodeWithText("Settings").performClick()
-            compose.onNodeWithText("A question mark next to a line means it may not have been heard correctly.", substring = true).performScrollTo()
+            compose.onNodeWithText("“Unclear” next to a line means it may not have been heard correctly.", substring = true).performScrollTo()
             compose.onNodeWithText("plus a notification if captions stopped and didn’t come back on their own.", substring = true).performScrollTo()
             compose.onNodeWithText("The code is saved only on the phone.", substring = true).performScrollTo()
             // Hebrew has a backup to download too, since Ozen's Hebrew model

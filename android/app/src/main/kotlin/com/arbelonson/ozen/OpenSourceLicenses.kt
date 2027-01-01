@@ -3,8 +3,6 @@ package com.arbelonson.ozen
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,12 +24,12 @@ import kotlinx.coroutines.withContext
 internal fun LicenseRow() {
     var open by rememberSaveable { mutableStateOf(false) }
     val title = tr("רישיונות קוד פתוח", "Open source licenses")
-    SettingRow(title, icon = Icons.Rounded.Description, onClick = { open = true }, trailing = { Chevron() })
+    SettingRow(title, onClick = { open = true }, trailing = { Chevron() })
     if (open) {
         Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         TextButton(onClick = { open = false }) { Text(tr("סגירה", "Close")) }
                     }

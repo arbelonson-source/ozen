@@ -37,12 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -93,7 +93,7 @@ internal fun CaptionWelcomeHeader(state: CaptionScreenState, look: CaptionTheme,
         CaptionWelcome.Preparing -> tr("כשהמודל יהיה מוכן, ההאזנה תתחיל אוטומטית.", "Listening starts automatically when the model is ready.")
         CaptionWelcome.Listening -> tr("כשמישהו ידבר, המילים יופיעו כאן בזמן אמת.", "When someone talks, the words will appear here in real time.")
         CaptionWelcome.Paused -> null
-        else -> tr("אפשר לבחור מיקרופון בכפתור המיקרופון שבתחתית המסך, ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone with the microphone button at the bottom, and change the transcription engine in Settings.")
+        else -> tr("אפשר לבחור מיקרופון ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone and change the transcription engine in Settings.")
     }
     Column(
         // A short landscape window can use its extra width before scrolling.
@@ -101,7 +101,6 @@ internal fun CaptionWelcomeHeader(state: CaptionScreenState, look: CaptionTheme,
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (!compact) WelcomeSignal(mode, state.status, look)
         WholeWordsText(
             title,
             modifier = Modifier.semantics { heading() },
@@ -116,113 +115,10 @@ internal fun CaptionWelcomeHeader(state: CaptionScreenState, look: CaptionTheme,
     }
 }
 
-private val waveHeights = floatArrayOf(14f, 30f, 20f, 46f, 28f, 16f, 6f)
-
-@Composable
-private fun WelcomeSignal(mode: CaptionWelcome, status: PhasePresentation, look: CaptionTheme) {
-    val colors = MaterialTheme.colorScheme
-    val contrast = LocalOzenHighContrast.current
-    val reduced = ReducedMotion.isOn()
-    val duration = if (reduced) 0 else 260
-    val accent = when {
-        contrast -> look.text
-        mode == CaptionWelcome.Listening -> OzenColors.statusGood(!look.isLight)
-        status.tint == PhaseTint.Attention -> OzenColors.statusWarn(!look.isLight)
-        status.tint == PhaseTint.Problem -> colors.error
-        else -> colors.primary
-    }
-    val edge = when {
-        contrast -> look.text
-        mode == CaptionWelcome.Listening -> colors.primary
-        status.tint == PhaseTint.Attention -> colors.secondary
-        status.tint == PhaseTint.Problem -> colors.error
-        else -> colors.tertiary
-    }
-    val icon = when (mode) {
-        CaptionWelcome.Preparing -> Icons.Rounded.HourglassEmpty
-        CaptionWelcome.Listening, CaptionWelcome.Idle -> Icons.Rounded.Hearing
-        CaptionWelcome.Paused -> Icons.Rounded.Pause
-        CaptionWelcome.Other -> status.icon
-    }
-    val (innerColor, outerColor) = key(look.isLight, contrast) {
-        animateColorAsState(accent, tween(duration), label = "signal center") to
-            animateColorAsState(edge, tween(duration), label = "signal edge")
-    }
-    val showWave = mode == CaptionWelcome.Listening
-    val waveScale by animateFloatAsState(if (showWave) 1f else 0.06f, tween(duration), label = "signal rest")
-    val entrance = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(reduced) {
-        if (reduced) entrance.snapTo(1f) else entrance.animateTo(1f, tween(400))
-    }
-    // The bars are part of the illustration, never a microphone meter.
-    // Only light travels outwards. No animation survives the first caption.
-    var visible by remember { mutableStateOf(true) }
-    val sweep = if (showWave && visible && !reduced && !contrast) {
-        rememberInfiniteTransition(label = "signal").animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.55f,
-            animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)),
-            label = "wave highlight",
-        )
-    } else null
-    Box(
-        modifier = Modifier.size(264.dp, 88.dp).onGloballyPositioned {
-            visible = !it.boundsInWindow().isEmpty
-        }.graphicsLayer {
-            alpha = entrance.value
-            scaleX = 0.85f + 0.15f * entrance.value
-            scaleY = scaleX
-        }.drawWithCache {
-            val primary = innerColor.value
-            val secondary = outerColor.value
-            val radius = size.minDimension / 2
-            val diagonal = Offset(radius, radius)
-            val origin = Offset(size.width / 2, size.height / 2)
-            val gradient = Brush.linearGradient(listOf(primary, secondary), origin - diagonal, origin + diagonal)
-            val step = (size.width / 2 - radius) / (waveHeights.size + 1)
-            val stroke = step * 0.46f
-            val tones = Array(waveHeights.size) { lerp(primary, secondary, it.toFloat() / waveHeights.lastIndex) }
-            val line = 2.5.dp.toPx()
-            val rim = Stroke(1.dp.toPx())
-            onDrawBehind {
-                if (!contrast) {
-                    drawCircle(gradient, radius, alpha = 0.12f)
-                    drawCircle(gradient, radius - rim.width / 2, alpha = 0.42f, style = rim)
-                }
-                drawCircle(gradient, radius * 0.81f)
-                for (index in 0..1) {
-                    val offset = Offset(0f, (17 + 5 * index).dp.toPx())
-                    val halfWidth = Offset((10 - 3 * index).dp.toPx(), 0f)
-                    drawLine(look.background, center + offset - halfWidth, center + offset + halfWidth, line, StrokeCap.Round)
-                }
-                if (step < 4.dp.toPx()) return@onDrawBehind
-                val light = sweep?.value ?: -1f
-                waveHeights.forEachIndexed { index, bar ->
-                    val position = index.toFloat() / waveHeights.lastIndex
-                    val shine = (1f - abs(position - light) / 0.32f).coerceAtLeast(0f)
-                    val tint = if (shine > 0f) lerp(tones[index], look.text, shine * 0.36f) else tones[index]
-                    val opacity = if (contrast) 1f else (0.75f - 0.42f * position + shine * 0.62f).coerceAtMost(1f)
-                    val distance = Offset(radius + (index + 1) * step, 0f)
-                    val half = Offset(0f, bar.dp.toPx() * waveScale / 2)
-                    drawLine(tint, center + distance - half, center + distance + half, stroke, StrokeCap.Round, alpha = opacity)
-                    drawLine(tint, center - distance - half, center - distance + half, stroke, StrokeCap.Round, alpha = opacity)
-                }
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Crossfade(icon, Modifier.offset(y = (-6).dp), tween(duration), label = "welcome symbol") {
-            Icon(it, contentDescription = null, tint = look.background, modifier = Modifier.size(38.dp))
-        }
-    }
-}
-
 @Composable
 private fun CaptionTips(look: CaptionTheme) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val angle = if (expanded) 180f else 0f
-    val turn = if (ReducedMotion.isOn()) null else animateFloatAsState(angle, tween(160), label = "tips")
-    OutlinedButton(
+    TextButton(
         onClick = { expanded = !expanded },
         modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).semantics {
             if (expanded) collapse { expanded = false; true } else expand { expanded = true; true }
@@ -232,11 +128,10 @@ private fun CaptionTips(look: CaptionTheme) {
             tr("טיפים", "Tips"), MaterialTheme.typography.titleSmall, LocalContentColor.current,
             modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.width(OzenSpacing.Unit))
-        Icon(
-            Icons.Rounded.ExpandMore, contentDescription = null,
-            modifier = Modifier.graphicsLayer { rotationZ = turn?.value ?: angle },
-        )
+        val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+        androidx.compose.foundation.layout.Box(Modifier.graphicsLayer {
+            rotationZ = (if (expanded) -90f else 90f) * (if (direction == androidx.compose.ui.unit.LayoutDirection.Rtl) -1 else 1)
+        }) { com.arbelonson.ozen.ui.Chevron() }
     }
     if (expanded) {
         WholeWordsText(

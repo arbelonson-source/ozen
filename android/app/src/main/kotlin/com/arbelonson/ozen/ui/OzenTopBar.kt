@@ -59,7 +59,7 @@ fun OzenTopBar(
             BesideOrUnder(
                 modifier = Modifier.fillMaxWidth()
                     .heightIn(min = if (back == null) 64.dp else 56.dp)
-                    .padding(start = if (back == null) OzenSpacing.Page else 4.dp, end = 4.dp),
+                    .padding(horizontal = 16.dp),
                 gap = OzenSpacing.Unit,
                 start = {
                     if (back == null) {
@@ -74,7 +74,8 @@ fun OzenTopBar(
                 },
                 end = {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         actions()

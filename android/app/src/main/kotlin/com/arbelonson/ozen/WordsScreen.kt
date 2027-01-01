@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +16,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -107,15 +103,15 @@ internal fun WordsScreen(words: List<String>, speakerNames: List<String>, onChan
         }
         note?.let { WordEntryNote(it) }
         if (VocabularyHints.normalized(words + speakerNames) != words) {
-            SettingsGroup(dividerInset = 56.dp) {
-                item { SettingRow(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), icon = Icons.Rounded.PersonAdd, onClick = { onChange { it + speakerNames } }) }
+            SettingsGroup(dividerInset = 16.dp) {
+                item { SettingRow(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), onClick = { onChange { it + speakerNames } }) }
             }
         }
         WordListHeader(tr("הרשימה", "List"), words.size, VocabularyHints.maximumTerms)
         if (words.isEmpty()) {
-            EmptyState(Icons.Rounded.Spellcheck, tr("עדיין אין שמות", "No names yet"), tr("הוסיפו את השמות שנאמרים הכי הרבה בבית.", "Add the names said most often at home."))
+            EmptyState(tr("עדיין אין שמות", "No names yet"), tr("הוסיפו את השמות שנאמרים הכי הרבה בבית.", "Add the names said most often at home."))
         } else {
-            Surface(modifier = Modifier.heightIn(max = 320.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(modifier = Modifier.heightIn(max = 320.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
                 LazyColumn(state = list) {
                     itemsIndexed(words, key = { _, word -> word }) { at, word ->
                         if (at > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -195,7 +191,7 @@ internal fun WordEntry(
                 keyboardActions = KeyboardActions(onDone = { if (enabled) onAdd() else defaultKeyboardAction(ImeAction.Done) }),
                 modifier = fieldModifier,
             )
-            TonalButton(action, onClick = onAdd, enabled = enabled, icon = Icons.Rounded.Add, modifier = Modifier.semantics { contentDescription = action })
+            TonalButton(action, onClick = onAdd, enabled = enabled, modifier = Modifier.semantics { contentDescription = action })
         },
     ) { (field, button), constraints ->
         val width = constraints.maxWidth
@@ -261,7 +257,6 @@ private fun WordRow(word: String, modifier: Modifier, onMoveUp: (() -> Unit)?, o
             horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
             Text(word, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Icon(Icons.Rounded.MoreHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             for ((label, act) in choices) {

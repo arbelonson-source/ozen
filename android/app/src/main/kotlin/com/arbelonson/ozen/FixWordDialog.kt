@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -269,24 +270,29 @@ private fun CorrectionNote(text: String, modifier: Modifier = Modifier, error: B
 private fun CorrectionWord(word: String, languageCode: String, chosen: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
-    Text(
-        word,
-        style = MaterialTheme.typography.bodyLarge,
-        textAlign = TextAlign.Center,
-        color = if (chosen) colors.onPrimary else colors.onSurface,
+    androidx.compose.foundation.layout.Box(
+        contentAlignment = androidx.compose.ui.Alignment.Center,
         modifier = Modifier
             .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = OzenSpacing.MinTouch)
             .clip(shape)
             .background(if (chosen) colors.primary else colors.surface)
             .then(if (chosen) Modifier else Modifier.border(1.dp, colors.outline, shape))
             .clickable(role = Role.Checkbox, onClick = onClick)
-            .padding(12.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .clearAndSetSemantics {
                 CaptionSpeechText.speak(this, word, word, languageCode)
                 selected = chosen
                 role = Role.Checkbox
             },
-    )
+    ) {
+        Text(word, modifier = Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
+            color = if (chosen) colors.onPrimary else colors.onSurface)
+        if (chosen) androidx.compose.material3.Checkbox(
+            checked = true, onCheckedChange = null,
+            modifier = Modifier.align(androidx.compose.ui.Alignment.CenterStart).size(12.dp),
+            colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = colors.onPrimary, checkmarkColor = colors.primary),
+        )
+    }
 }
 
 @Composable

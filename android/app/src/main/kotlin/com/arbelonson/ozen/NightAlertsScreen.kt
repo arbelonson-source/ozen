@@ -9,13 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -138,7 +132,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
             }
             item {
                 Step(
-                    done = if (ringer == null) null else false,
+                    done = false,
                     title = tr("מצב שקט וטעינה", "Silent mode and charging"),
                     text = ringer?.let { NightStartCheck.text(it) } ?: tr(
                         "במצב שקט ייתכן שגם הרטט של ההתראות יושתק. כדאי להשאיר את הטלפון במצב רטט, בטעינה ובהישג יד.",
@@ -171,11 +165,6 @@ private fun Step(
 ) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val (icon, tint) = when (done) {
-        true -> Icons.Rounded.CheckCircle to savedGreen()
-        false -> Icons.Rounded.ErrorOutline to if (blocking) colors.error else cautionOrange()
-        null -> Icons.Rounded.Info to colors.onSurfaceVariant
-    }
     val label = when (done) {
         true -> tr("הושלם", "Completed")
         false -> tr("דורש בדיקה", "Needs checking")
@@ -187,8 +176,14 @@ private fun Step(
         verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (done != null) {
+                Text(
+                    if (done == true) tr("בוצע", "Item done") else tr("דורש טיפול", "Needs attention"),
+                    color = if (done == true) colors.onSurface else cautionOrange(),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                Icon(icon, contentDescription = null, tint = tint)
                 Text(
                     title,
                     modifier = Modifier.semantics {
@@ -208,12 +203,11 @@ private fun Step(
             )
         }
         if (button != null) {
-            OutlinedButton(
+            TextButton(
                 onClick = onButton,
                 modifier = Modifier.fillMaxWidth().heightIn(min = OzenSpacing.MinTouch).semantics {
                     if (sharesButtonLabel) contentDescription = "$button, $title"
                 },
-                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Text(button, style = type.labelLarge.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)

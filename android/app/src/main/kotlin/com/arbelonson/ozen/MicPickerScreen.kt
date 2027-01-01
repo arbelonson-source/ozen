@@ -16,17 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Headset
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SettingsInputAntenna
-import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +38,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -108,8 +96,7 @@ internal fun MicPickerScreen(
     var refused by rememberSaveable { mutableStateOf<String?>(null) }
     var refusedUid by rememberSaveable { mutableStateOf<String?>(null) }
     val phoneSound = PhoneSound.isPhoneSound(selected?.uid)
-    val largeText = LocalDensity.current.fontScale > LARGEST_ORDINARY_FONT_SCALE
-    val textInset = if (largeText) 16.dp else 56.dp
+    val textInset = 16.dp
     val rows = MicPickerText.rows(inputs, selected)
     val marked = rows.firstOrNull { it.uid == selected?.uid }
     LaunchedEffect(Unit) { onRefresh() }
@@ -119,21 +106,13 @@ internal fun MicPickerScreen(
         closeLabel = tr("סגירה", "Close"),
         actions = {
             val refresh = tr("רענון", "Refresh")
-            if (largeText) {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = refresh, tint = MaterialTheme.colorScheme.primary)
-                }
-            } else {
-                TextButton(onClick = onRefresh, modifier = Modifier.heightIn(min = OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                    Text(refresh)
-                }
+            TextButton(onClick = onRefresh, modifier = Modifier.semantics { contentDescription = refresh }) {
+                Text(refresh)
             }
         },
     ) {
         if (inputs.isEmpty()) {
             EmptyState(
-                Icons.Rounded.MicOff,
                 tr("אין מיקרופונים זמינים", "No microphones available"),
                 tr("אם האפליקציה עדיין עולה, חכו רגע. אחרת, חברו אוזניות או מיקרופון חיצוני והקישו על רענון.", "If the app is still starting up, wait a moment. Otherwise, connect headphones or an external microphone and tap refresh."),
             )
@@ -157,7 +136,6 @@ internal fun MicPickerScreen(
                                 title,
                                 inputSummary(input),
                                 selected = chosen,
-                                icon = if (largeText) null else inputIcon(input),
                             ) {
                                 refused = if (onChoose(input)) null else title
                                 refusedUid = input.uid
@@ -197,13 +175,11 @@ internal fun MicPickerScreen(
         SettingsGroup(dividerInset = textInset) {
             item {
                 Tip(
-                    Icons.Rounded.Usb,
                     tr("מיקרופון USB‑C צריך להיות מסוג ״USB Audio״ (כמו רוב מיקרופוני הדש). אם הוא לא מופיע ברשימה, הטלפון עצמו לא מזהה אותו, ולא רק האפליקציה.", "A USB‑C microphone needs to be of the “USB Audio” type (like most lapel mics). If it doesn’t appear in the list, the phone isn’t recognizing it at all, not just the app."),
                 )
             }
             item {
                 Tip(
-                    Icons.Rounded.Bluetooth,
                     tr("אוזניות Bluetooth מופיעות כשהן מחוברות. איכות ההקלטה דרכן נמוכה יותר מאשר במיקרופון חוטי.", "A Bluetooth headset appears once it’s connected. Recording quality through it is lower than through a wired microphone."),
                 )
             }
@@ -216,7 +192,6 @@ private fun MicNotices(notices: List<String>, modifier: Modifier = Modifier) {
     if (notices.isEmpty()) return
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (LocalDensity.current.fontScale <= LARGEST_ORDINARY_FONT_SCALE) {
-            Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (notice in notices) {
@@ -232,14 +207,13 @@ private fun MicNotices(notices: List<String>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Tip(icon: ImageVector, text: String) {
+private fun Tip(text: String) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(16.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (LocalDensity.current.fontScale <= LARGEST_ORDINARY_FONT_SCALE) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
     }
@@ -292,13 +266,8 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
     }
     val label = tr("עוצמת קליטה", "Input level")
     val percent = tr("%1 אחוז", "%1 percent", listOf(NumberText.numeral((said * 100).roundToInt())))
-    val teal = if (onLightScreen()) Color(0xFF00687B) else Color(0xFF57D7E8)
-    val signal = savedGreen()
-    // The peak is a signal color. High-contrast warning text can be nearly white.
-    val hot = OzenColors.statusWarn(dark = !onLightScreen())
-    val tones = remember(teal, signal, hot) {
-        Brush.horizontalGradient(0f to teal, 0.52f to signal, 0.80f to signal, 0.86f to hot, 1f to hot)
-    }
+    val tones = MaterialTheme.colorScheme.onSurface
+    val tooLoud = MaterialTheme.colorScheme.error
     val track = MaterialTheme.colorScheme.outline
     val marker = MaterialTheme.colorScheme.onSurface
     Column(
@@ -322,7 +291,7 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
                     val height = size.height * (0.25f + 0.75f * amount)
                     val topLeft = Offset(step * index + (step - width) / 2, (size.height - height) / 2)
                     if (amount > 0f) {
-                        drawRoundRect(tones, topLeft, Size(width, height), radius)
+                        drawRoundRect(if (index >= count * 0.9f) tooLoud else tones, topLeft, Size(width, height), radius)
                     } else {
                         drawRoundRect(track, topLeft, Size(width, height), radius)
                     }
@@ -339,18 +308,6 @@ internal fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier 
 
 private fun inputSummary(input: AudioInputDescriptor): String =
     if (PhoneSound.isPhoneSound(input.uid)) PhoneSound.summary else inputTypeName(input.portType)
-
-private fun inputIcon(input: AudioInputDescriptor): ImageVector = if (PhoneSound.isPhoneSound(input.uid)) Icons.Rounded.PhoneAndroid else inputIcon(input.portType)
-
-private fun inputIcon(type: AudioPortType): ImageVector = when (type) {
-    AudioPortType.BuiltInMic -> Icons.Rounded.Mic
-    AudioPortType.Bluetooth -> Icons.Rounded.Bluetooth
-    AudioPortType.Wired -> Icons.Rounded.Headset
-    AudioPortType.Usb -> Icons.Rounded.Usb
-    AudioPortType.HearingAid -> Icons.Rounded.Hearing
-    AudioPortType.RemoteMic -> Icons.Rounded.SettingsInputAntenna
-    AudioPortType.Other -> Icons.Rounded.Mic
-}
 
 internal fun inputTypeName(type: AudioPortType): String = when (type) {
     AudioPortType.BuiltInMic -> tr("מובנה", "Built-in")

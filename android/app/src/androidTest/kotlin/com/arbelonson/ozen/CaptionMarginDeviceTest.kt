@@ -124,9 +124,9 @@ class CaptionMarginDeviceTest {
         compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val text = layouts.single().layoutInput.text
-        val accent = CaptionTheme.of(theme, systemDark = true).numberText
+        val accent = CaptionTheme.of(theme, systemDark = true).text
         for (digit in words.indices.filter { words[it].isDigit() }) {
-            assertTrue("missing time accent in $theme", text.spanStyles.any { digit in it.start until it.end && it.item.color == accent })
+            assertTrue("missing time accent in $theme", text.spanStyles.any { digit in it.start until it.end && it.item.color == accent && it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.ExtraBold })
         }
     }
 
@@ -157,7 +157,7 @@ class CaptionMarginDeviceTest {
             tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
         ).forEach {
             val mark = compose.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertTrue("mark $mark should sit beside $name, above $after", mark.left > name.right && mark.bottom < after.top)
+            assertTrue("mark $mark should sit beside $name, above $after", (mark.left > name.right || mark.top > name.bottom) && mark.bottom < after.top)
         }
     }
 
@@ -180,11 +180,11 @@ class CaptionMarginDeviceTest {
     }
 
     @Test
-    fun oceanFramesEveryLineOfAnEnglishKeywordCaption() =
+    fun oceanLabelsEveryLineOfAnEnglishKeywordCaption() =
         checkKeyword(DisplayPreferences.Theme.Ocean, false, Color(0xFF093C4A), Color(0xFFFFCB66))
 
     @Test
-    fun paperFramesEveryLineOfAHebrewKeywordCaption() =
+    fun paperLabelsEveryLineOfAHebrewKeywordCaption() =
         checkKeyword(DisplayPreferences.Theme.Paper, true, Color(0xFFFFF5AB), Color(0xFF995416))
 
     private fun checkKeyword(theme: DisplayPreferences.Theme, rtl: Boolean, fill: Color, edge: Color) {
@@ -197,7 +197,7 @@ class CaptionMarginDeviceTest {
         )
         val display = DisplayPreferences(theme = theme, fontSize = 24.0, showSpeakerNames = true)
         val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-        // A speaker heading holds the bell, leaving the same space for the words before and after marking.
+        // A speaker heading holds the label, leaving the same space for the words before and after marking.
         show(display, direction, moreContrast = false, density = Density(2f)) { line.value }
         val caption = compose.onNodeWithText(words, substring = true, useUnmergedTree = true)
         fun layout(): TextLayoutResult {
@@ -206,6 +206,7 @@ class CaptionMarginDeviceTest {
             return results.single()
         }
         val before = layout()
+        val original = caption.fetchSemanticsNode().boundsInRoot
         assertTrue(before.lineCount > 1)
         compose.runOnIdle { line.value = line.value.copy(important = true) }
         val after = layout()
@@ -213,16 +214,26 @@ class CaptionMarginDeviceTest {
         val page = compose.onNodeWithTag("page")
         val frame = page.fetchSemanticsNode().boundsInRoot
         val bounds = caption.fetchSemanticsNode().boundsInRoot
+        assertTrue("mark displaced caption from $original to $bounds", bounds.bottom - original.bottom <= 12 * 2f)
         val left = (bounds.left - frame.left).toInt()
         val right = (bounds.right - frame.left).toInt()
         val pixels = page.captureToImage().toPixelMap()
-        // At two pixels per dp the 6 dp overhang ends with exactly three pixels of inner stroke.
-        val expected = List(7) { fill } + List(3) { edge } + CaptionTheme.of(theme, systemDark = true).background
+        val look = CaptionTheme.of(theme, systemDark = true)
+        val expected = List(11) { offset -> if (offset + 2 >= 6) look.text else look.background }
+        val mark = compose.onNodeWithContentDescription(tr("מכילה מילה חשובה", "Contains an important word"), useUnmergedTree = true)
+        val markBounds = mark.fetchSemanticsNode().boundsInRoot
+        assertTrue(markBounds.bottom < bounds.top && markBounds.width > 0f)
+        val markerX = if (rtl) right + 9 else left - 10
+        for (y in (markBounds.top - frame.top).toInt() until (bounds.bottom - frame.top).toInt()) {
+            assertEquals("missing alert edge at $y", look.text, pixels[markerX, y])
+        }
+        val ink = mark.captureToImage().toPixelMap()
+        assertTrue((0 until ink.width).any { x -> (0 until ink.height).any { y -> ink[x, y] != expected.first() } })
         for (row in 0 until after.lineCount) {
             assertEquals(before.getLineStart(row), after.getLineStart(row))
             val y = (bounds.top - frame.top + (after.getLineTop(row) + after.getLineBottom(row)) / 2).toInt()
             val inside = (left until right step 4).map { pixels[it, y] }
-            assertTrue("$theme fill missing behind row $row", inside.count { it == fill } > inside.size / 4)
+            assertTrue("$theme tinted row $row", inside.none { it == fill || it == edge } && inside.count { it == expected.first() } > inside.size / 4)
             val strip = (2..12).map { offset -> pixels[if (rtl) right + offset else left - 1 - offset, y] }
             assertEquals("$theme reading edge on row $row", expected, strip)
         }

@@ -84,9 +84,9 @@ class CaptionWelcomeControlsDeviceTest {
             StatusLine(PhasePresentation(phase, null, false), look, listening.value) { listening.value = !listening.value }
         }
         val button = compose.onNodeWithTag(STATUS_BUTTON)
-        val pause = button.assert(hasText("Pause captions")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val pause = button.assert(hasText("Pause")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         button.performClick()
-        val resume = button.assert(hasText("Continue captions")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val resume = button.assert(hasText("Resume")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(pause, resume)
     }
 
@@ -112,12 +112,12 @@ class CaptionWelcomeControlsDeviceTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
                 .fetchSemanticsNode().boundsInRoot
 
-            val pause = target("Pause captions", "Listening")
+            val pause = target("Pause", "Listening")
             button.performSemanticsAction(SemanticsActions.OnClick)
-            val resume = target("Continue captions", "Paused")
+            val resume = target("Resume", "Paused")
             assertTrue(resume.contains(pause.center))
             button.performKeyInput { pressKey(Key.Enter) }
-            assertEquals(pause, target("Pause captions", "Listening"))
+            assertEquals(pause, target("Pause", "Listening"))
         } finally {
             ReducedMotion.isOn = motion
             previousMode?.let { mode -> compose.runOnIdle { input.requestInputMode(mode) } }
@@ -161,25 +161,25 @@ class CaptionWelcomeControlsDeviceTest {
                     }
                 }
             }
-            // The outer quarter above the heading contains only the wave.
-            fun waveRows(heading: String): Int {
-                val panel = compose.onNodeWithTag("welcome")
-                val top = panel.fetchSemanticsNode().boundsInRoot.top
-                val bottom = compose.onNodeWithText(heading).fetchSemanticsNode().boundsInRoot.top
-                val pixels = panel.captureToImage().toPixelMap()
-                return (0 until (bottom - top).toInt()).count { y ->
-                    (0 until pixels.width / 4).any { x -> pixels[x, y].red > 0.7f }
-                }
+            fun heading(text: String) {
+                val node = compose.onNodeWithText(text).assertIsDisplayed()
+                val panel = compose.onNodeWithTag("welcome").fetchSemanticsNode().boundsInRoot
+                val bounds = node.fetchSemanticsNode().boundsInRoot
+                assertEquals(panel.top, bounds.top, 1f)
+                assertTrue(bounds.width > 0 && bounds.height > 0)
+                assertTrue(node.captureToImage().toPixelMap().let { pixels ->
+                    (0 until pixels.width).any { x -> (0 until pixels.height).any { y -> pixels[x, y].red > 0.7f } }
+                })
             }
-            val idle = waveRows("Captions will appear here.")
+            heading("Captions will appear here.")
             compose.runOnIdle {
                 phase.value = PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.LoadingModel))
             }
-            assertEquals("Preparing should keep the idle dots", idle, waveRows("Preparing captions"))
+            heading("Preparing captions")
             compose.runOnIdle { phase.value = PipelinePhase.Listening }
-            val listening = waveRows("Listening.")
-            assertTrue("No idle dots were visible", idle > 0)
-            assertTrue("Idle occupied $idle rows, listening occupied $listening", listening > idle * 3)
+            heading("Listening.")
+            compose.onNodeWithText("Preparing captions").assertDoesNotExist()
+            compose.onNodeWithText("Captions will appear here.").assertDoesNotExist()
         } finally {
             ReducedMotion.isOn = motion
         }

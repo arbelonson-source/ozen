@@ -159,6 +159,8 @@ class MicrophoneMonitorLayoutDeviceTest {
         assertTrue("Quiet speech lit a peak", quiet.none { it.red > it.blue + 0.25f })
         val loud = bars(1f)
         assertTrue("Peak missing at the left", loud.take(loud.size / 10).any { it.red > it.blue + 0.25f })
-        assertTrue("Cool range missing at the right", loud.takeLast(loud.size / 10).any { it.blue > it.red + 0.25f })
+        val normal = loud.takeLast(loud.size / 10)
+        assertTrue("White bars missing at the right", normal.count { it.red > 0.95f && it.green > 0.95f && it.blue > 0.95f } > normal.size / 2)
+        assertTrue("Only the peaks may be colored", loud.takeLast(loud.size * 8 / 10).all { it.red == it.green && it.green == it.blue })
     }
 }

@@ -10,6 +10,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -89,9 +92,11 @@ class FixedCaptionThemeDeviceTest {
 
     private fun checkSettings(theme: DisplayPreferences.Theme, background: Color, select: Boolean) {
         compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
-        val tile = compose.onNodeWithText(CaptionTheme.name(theme)).performScrollTo()
+        compose.onNodeWithTag("colorsRow").performScrollTo().performClick()
+        val tile = compose.onNode(hasText(CaptionTheme.name(theme)) and hasClickAction(), useUnmergedTree = true).performScrollTo()
         if (select) tile.performClick()
-        tile.assertIsSelected().assertBackground(background, tile = true)
+        tile.assertIsSelected().assertBackground(if (CaptionTheme.of(theme, true).isLight) Color(0xFFF2F2F2) else Color(0xFF282828), tile = true)
+        compose.onNodeWithTag("closeColors").performClick()
         val sample = tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids.")
         compose.onNodeWithText(sample).performScrollTo().assertBackground(background)
         compose.onNodeWithText(tr("סגירה", "Close")).performScrollTo().performClick()

@@ -262,6 +262,7 @@ class ScreenTourDeviceTest {
             backToCaptions()
         }
         step("microphones") {
+            click(tr("הגדרות", "Settings"))
             click(tr("בחירת מיקרופון", "Choose microphone"))
             pages("microphones")
             backToCaptions()
@@ -386,7 +387,7 @@ class ScreenTourDeviceTest {
     }
 
     private fun onCaptionScreen() =
-        compose.onAllNodes(hasContentDescription(tr("בחירת מיקרופון", "Choose microphone"))).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose.onAllNodes(hasContentDescription(tr("להגיד משהו בקול", "Say something out loud"))).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun backToCaptions() {
         repeat(6) {

@@ -51,7 +51,7 @@ class ToolbarButtonDeviceTest {
         Localization.language = before
     }
 
-    private fun checkBar(language: UILanguage, width: Int, scale: Float, rows: Int) {
+    private fun checkBar(language: UILanguage, width: Int, scale: Float, rows: Int?, strong: Boolean = false) {
         lateinit var focus: FocusManager
         lateinit var input: InputModeManager
         compose.runOnUiThread {
@@ -62,11 +62,11 @@ class ToolbarButtonDeviceTest {
                 CompositionLocalProvider(LocalDensity provides density, LocalLayoutDirection provides direction) {
                     focus = LocalFocusManager.current
                     input = LocalInputModeManager.current
-                    OzenTheme(dark = true) {
+                    OzenTheme(dark = true, strongButtons = strong) {
                         Box(Modifier.width(width.dp)) {
                             CaptionToolbar(
-                                input = null, speaking = false, hasLines = true,
-                                onHistory = {}, onMicrophone = {}, onSay = {}, onClear = {}, onSettings = {},
+                                speaking = false, hasLines = true,
+                                onHistory = {}, onSay = {}, onClear = {}, onSettings = {},
                             )
                         }
                     }
@@ -75,23 +75,25 @@ class ToolbarButtonDeviceTest {
         }
         compose.waitForIdle()
         val labels = listOf(
-            tr("היסטוריה", "History"), tr("מיקרופון", "Microphone"), tr("להגיד", "Say"),
-            tr("ניקוי", "Clear"), tr("הגדרות", "Settings"),
+            tr("הגדרות", "Settings"), tr("להגיד", "Say"),
+            tr("היסטוריה", "History"), tr("ניקוי", "Clear"),
         )
         val buttons = labels.map { label ->
             val button = compose.onNodeWithText(label).assertIsDisplayed()
-            button.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            button.assertWidthIsAtLeast(60.dp).assertHeightIsAtLeast(60.dp)
             val layouts = mutableListOf<TextLayoutResult>()
             button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()
-            assertTrue("$label shrank to ${text.layoutInput.style.fontSize}", text.layoutInput.style.fontSize.value >= 14f)
+            assertTrue("$label shrank to ${text.layoutInput.style.fontSize}", text.layoutInput.style.fontSize.value >= (if (rows == null) 13f else 14f))
             assertEquals("$label broke over lines", 1, text.lineCount)
             assertFalse("$label was cut off", text.isLineEllipsized(0))
             button.fetchSemanticsNode()
         }
         assertEquals(buttons.map { it.id }, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.id })
         val bounds = buttons.map { it.boundsInRoot }
-        assertEquals(rows, bounds.distinctBy { it.top }.size)
+        val lines = bounds.groupBy { it.top }
+        if (rows != null) assertEquals(rows, lines.size)
+        else assertTrue("$language $strong $lines", lines.size == 1 || lines.size == 2 && lines.values.all { it.size == 2 })
         bounds.zipWithNext { a, b ->
             val inOrder = if (language.isRightToLeft) b.right <= a.left else a.right <= b.left
             assertTrue("$language buttons out of order: $a then $b", a.bottom <= b.top || a.top == b.top && inOrder)
@@ -128,5 +130,53 @@ class ToolbarButtonDeviceTest {
     @Test
     fun aNarrowHebrewToolbarReadsFromTheRightOnBothRows() {
         checkBar(UILanguage.Hebrew, width = 248, scale = 1.3f, rows = 2)
+    }
+
+    @Test
+    fun visibleButtonWordsAreInTheSpokenNamesInEveryLanguage() {
+        val properties = androidx.compose.ui.semantics.SemanticsProperties
+        for (language in UILanguage.entries) {
+            compose.runOnUiThread {
+                Localization.language = language
+                compose.activity.setContent {
+                    OzenTheme(dark = true) {
+                        androidx.compose.foundation.layout.Column {
+                            for (speaking in listOf(false, true)) {
+                                CaptionToolbar(speaking, true, {}, {}, {}, {})
+                            }
+                        }
+                    }
+                }
+            }
+            val buttons = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+            assertEquals(8, buttons.size)
+            for (button in buttons) {
+                val visible = button.config[properties.Text].single().text
+                val name = if (button.config.contains(properties.ContentDescription)) {
+                    button.config[properties.ContentDescription].joinToString()
+                } else visible
+                assertTrue("$language $visible missing in $name", visible.isNotBlank() && name.contains(visible, ignoreCase = true))
+            }
+            val pairs = listOf(
+                tr("הוספה", "Add") to tr("הוספה למשפטים המוכנים", "Add to quick phrases"),
+                tr("מחיקה", "Delete") to tr("מחיקת התיקון %1", "Delete the fix %1", listOf("A")),
+                tr("לא ברור", "Unclear") to tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
+            ) + PhasePresentation.Action.entries.mapNotNull { action ->
+                val spoken = statusAction(action) ?: return@mapNotNull null
+                statusLabel(action, spoken) to spoken
+            }
+            for ((word, description) in pairs) {
+                val spoken = spokenWithLabel(word, description)
+                assertTrue("$language $word missing in $spoken", word.isNotBlank() && spoken.contains(word, ignoreCase = true))
+                assertTrue(spoken.contains(description))
+            }
+        }
+    }
+
+    @Test
+    fun allLanguagesFitAt360InBothButtonModes() {
+        for (language in UILanguage.entries) for (strong in listOf(false, true)) {
+            checkBar(language, width = 360, scale = 1f, rows = null, strong = strong)
+        }
     }
 }

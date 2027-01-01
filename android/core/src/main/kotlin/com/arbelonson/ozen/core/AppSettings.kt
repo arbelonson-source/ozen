@@ -168,7 +168,11 @@ data class DisplayPreferences(
      * own, so they don't cover the newest line. See `ControlBarAutoHide`.
      */
     val autoHideControls: Boolean = true,
+    val highContrastButtons: Boolean = false,
+    val colorEachSpeaker: Boolean = false,
 ) {
+    fun usesHighContrastButtons(system: Boolean): Boolean = highContrastButtons || system
+
     enum class Theme(val rawValue: String) {
         /**
          * White text on black, the default, easiest on the eyes for a
@@ -206,6 +210,8 @@ data class DisplayPreferences(
         put("fontSize", settingsDouble(fontSize))
         put("theme", theme.rawValue)
         put("boldText", boldText)
+        put("highContrastButtons", highContrastButtons)
+        put("colorEachSpeaker", colorEachSpeaker)
         put("showSpeakerNames", showSpeakerNames)
         put("keepScreenAwake", keepScreenAwake)
         put("markUncertainLines", markUncertainLines)
@@ -256,6 +262,8 @@ data class DisplayPreferences(
             return DisplayPreferences(
                 fontSize = minOf(maxOf(size, minimumFontSize), maximumFontSize),
                 theme = container.lenientString("theme")?.let { Theme.fromRawValue(it) } ?: defaults.theme,
+                colorEachSpeaker = container.lenientBoolean("colorEachSpeaker") ?: defaults.colorEachSpeaker,
+                highContrastButtons = container.lenientBoolean("highContrastButtons") ?: defaults.highContrastButtons,
                 boldText = container.lenientBoolean("boldText") ?: defaults.boldText,
                 showSpeakerNames = container.lenientBoolean("showSpeakerNames") ?: defaults.showSpeakerNames,
                 keepScreenAwake = container.lenientBoolean("keepScreenAwake") ?: defaults.keepScreenAwake,

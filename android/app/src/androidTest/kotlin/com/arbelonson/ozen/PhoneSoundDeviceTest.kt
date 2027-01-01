@@ -113,6 +113,7 @@ class PhoneSoundDeviceTest {
         startOnMicrophone()
         choosePhoneSound()
         compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").performClick()
         if (stop) compose.onNodeWithTag(STATUS_BUTTON).performClick()
         else compose.runOnUiThread { app.captions.pause() }
         assertWithin(10_000, { "the old sharing service never stopped" }) {
@@ -148,6 +149,7 @@ class PhoneSoundDeviceTest {
         startOnMicrophone()
         choosePhoneSound()
         compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").performClick()
         assertTrue(AndroidAudioCapture(app).needsCaptionSource)
         compose.runOnUiThread {
             app.captions.endPhoneSound()
@@ -166,9 +168,10 @@ class PhoneSoundDeviceTest {
     @Test fun startAfterUnexpectedLossOpensPicker() {
         startOnMicrophone()
         choosePhoneSound()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").performClick()
         assertTrue(AndroidAudioCapture(app).needsCaptionSource)
         compose.runOnUiThread { (app.captions.audio as AndroidAudioCapture).projectionEnded() }
-        compose.onNodeWithText("Close").performClick()
         compose.onNodeWithTag(STATUS_BUTTON).performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasText("Sound playing on this phone") and isSelectable()).fetchSemanticsNodes().isNotEmpty()
@@ -186,6 +189,8 @@ class PhoneSoundDeviceTest {
         val roomTone = app.captions.pipeline.inputLevel
 
         choosePhoneSound()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").performClick()
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
 
         assertTrue(AndroidAudioCapture(app).needsCaptionSource)
@@ -207,7 +212,6 @@ class PhoneSoundDeviceTest {
         compose.runOnUiThread { (app.captions.audio as AndroidAudioCapture).projectionEnded() }
         assertTrue("the microphone did not come back", within(10_000) { app.captions.pipeline.selectedInputUID == microphone })
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
-        compose.onNodeWithText("Close").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(PhoneSound.chooseAgain).fetchSemanticsNodes().isNotEmpty()
         }
@@ -237,7 +241,10 @@ class PhoneSoundDeviceTest {
     }
 
     private fun choosePhoneSound(openPicker: Boolean = true) {
-        if (openPicker) compose.onNodeWithContentDescription("Choose microphone").performClick()
+        if (openPicker) {
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Choose microphone").performClick()
+        }
         val playback = hasText("Sound playing on this phone") and isSelectable()
         compose.waitUntil(5_000) { compose.onAllNodes(playback).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(playback).performScrollTo().performClick()

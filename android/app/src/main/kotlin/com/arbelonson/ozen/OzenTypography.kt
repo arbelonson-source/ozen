@@ -6,7 +6,10 @@ import androidx.compose.ui.unit.sp
 
 object OzenTypography {
     fun of(base: Typography): Typography = base.copy(
+        bodyLarge = base.bodyLarge.copy(fontSize = 17.sp),
+        bodyMedium = base.bodyMedium.copy(fontSize = 17.sp, lineHeight = 24.sp),
         bodySmall = base.bodySmall.readable(),
+        labelLarge = base.labelLarge.copy(fontSize = 17.sp, lineHeight = 22.sp),
         labelSmall = base.labelSmall.readable(),
         labelMedium = base.labelMedium.readable(),
     )

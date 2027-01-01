@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -94,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -633,15 +636,15 @@ private fun OzenApp(
     val moreContrast = phoneAsksForMoreContrast()
     val look = CaptionTheme.of(current.display.theme, isSystemInDarkTheme(), moreContrast)
     LaunchedEffect(look.isLight) { onLightScreen(look.isLight) }
-    OzenTheme(dark = !look.isLight, highContrast = moreContrast || current.display.theme == DisplayPreferences.Theme.HighContrast) {
-        CompositionLocalProvider(LocalLayoutDirection provides direction, LocalDecimalComma provides usesDecimalComma(current.spokenLanguage), LocalSpokenLanguage provides current.spokenLanguage.languageCode) {
+    OzenTheme(dark = !look.isLight, strongButtons = current.display.usesHighContrastButtons(moreContrast), highContrast = moreContrast || current.display.theme == DisplayPreferences.Theme.HighContrast) {
+        CompositionLocalProvider(LocalSpeakerColors provides current.display.colorEachSpeaker, LocalLayoutDirection provides direction, LocalDecimalComma provides usesDecimalComma(current.spokenLanguage), LocalSpokenLanguage provides current.spokenLanguage.languageCode) {
             val front = when {
                 !current.hasCompletedOnboarding -> FrontScreen(Front.Walkthrough)
+                choosingMicrophone -> FrontScreen(Front.Microphones)
                 showingSettings.value -> FrontScreen(Front.Settings)
                 recording !is FileTranscription.Idle -> FrontScreen(Front.Transcribe)
                 reading != null -> FrontScreen(Front.Conversation, reading)
                 namingAlert -> FrontScreen(Front.NameAlert)
-                choosingMicrophone -> FrontScreen(Front.Microphones)
                 saying -> FrontScreen(Front.Say)
                 showingHistory -> FrontScreen(Front.History)
                 else -> FrontScreen(Front.Captions)
@@ -685,7 +688,7 @@ private fun OzenApp(
                         }
                         Front.Settings -> {
                             HoldPhoneVoice(app.captions.voice)
-                            SettingsScreen(app.engineSettings, app.settings, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.changeWords(it) }, onWordFixes = { app.captions.changeWordFixes(it) }, onImportantWords = { app.captions.changeImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
+                            SettingsScreen(app.engineSettings, app.settings, microphone = state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput, onMicrophone = { choosingMicrophone = true }, onClose = { showingSettings.value = false; settingsAtBackup.value = false }, onWords = { app.captions.changeWords(it) }, onWordFixes = { app.captions.changeWordFixes(it) }, onImportantWords = { app.captions.changeImportantWords(it) }, canSay = app.captions::canSay, onSpeak = { app.captions.speak(it) }, diagnostics = app.captions, heard = state.recentlyHeard, heardBy = { state.recentlyHeardBy[it.id]?.takeIf { current.display.showSpeakerNames } }, onAppLanguage = onAppLanguage, onShowWalkthrough = {
                                 app.captions.showWalkthroughAgain()
                                 showingSettings.value = false
                                 settingsAtBackup.value = false
@@ -1406,6 +1409,7 @@ private fun CaptionScreen(
     // when the full window is just taller than the compact threshold.
     val insets = WindowInsets.safeDrawing
     val bars = with(density) { (insets.getTop(this) + insets.getBottom(this)).toDp() }
+    val sideways = LocalWindowInfo.current.containerSize.let { it.width > it.height && it.width / density.density >= 600 }
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
@@ -1458,6 +1462,14 @@ private fun CaptionScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .layout { child, limits ->
+                            val margin = if (placement == null && (shownSound != null || state.missedSounds.isNotEmpty())) {
+                                (OzenSpacing.Page + OzenSpacing.Unit).roundToPx()
+                            } else 0
+                            val width = limits.maxWidth + 2 * margin
+                            val banner = child.measure(limits.copy(minWidth = width, maxWidth = width))
+                            layout(limits.maxWidth, banner.height) { banner.place(-margin, 0) }
+                        }
                         .heightIn(max = bannerRoom)
                         .scrollWhenNeeded(bannerScroll, bannerFade),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1648,54 +1660,45 @@ private fun CaptionScreen(
         val toolbar: @Composable () -> Unit = {
             val controls: @Composable () -> Unit = {
                 onScreenPartComposed?.invoke("toolbar")
-                // Extra rows fit on a tall screen. Keep room for the newest
-                // words when the controls wrap on a short one.
                 val density = LocalDensity.current
-                // Turned sideways or in half a split screen at the largest text,
-                // the state, the pause button and the five buttons took the whole
-                // height and no line of captions showed. In a short window they
-                // stay at the labels' size, the screen's margins are halved, and
-                // past half the height they scroll. During model preparation
-                // there may be no words yet. Make space for two full rows of
-                // tools below the progress message at large text sizes.
-                val preparing = !hasLines && state.status.isBusy && !shortWindow
-                val limit = windowHeight * if (preparing) 0.6f else 0.5f
+                val limit = when {
+                    criticalAlarm -> windowHeight * 0.5f
+                    state.status.action == PhasePresentation.Action.Resume ||
+                        (sideways && (state.status.tint == PhaseTint.Problem || state.status.tint == PhaseTint.Attention || state.status.isBusy)) -> windowHeight - bars
+                    else -> maxOf(windowHeight * 0.5f, windowHeight - bars - 104.dp)
+                }
                 val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
                 val barScroll = rememberScrollState()
                 Surface(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = barRoom),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surface,
                 ) {
-                    CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                        Column(Modifier.scrollWhenNeeded(barScroll, fadeHeight = 8.dp)) {
-                            StatusLine(state.status, look, live = state.captionsRunning, destination = state.voiceDestination) {
+                    Column(Modifier.scrollWhenNeeded(barScroll, fadeHeight = 8.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val tools = @Composable {
+                            CaptionToolbar(
+                                speaking = state.speaking,
+                                hasLines = hasLines,
+                                onHistory = onHistory,
+                                onSay = onSay,
+                                onClear = { askingToClear = true },
+                                onSettings = onSettings,
+                            )
+                        }
+                        StatusLine(
+                            state.status, look, live = state.captionsRunning,
+                            input = state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
+                            destination = state.voiceDestination,
+                            sideways = sideways, tools = tools, onTap = {
                                 when (state.status.action) {
                                     PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->
                                         if (state.needsCaptionSource) onMicrophone() else onStatusTap()
                                     else -> onStatusTap()
                                 }
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = OzenSpacing.Page),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-                            val labelScale = if (shortWindow) TOOLBAR_FONT_SCALE else LARGEST_ORDINARY_FONT_SCALE
-                            CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, labelScale))) {
-                                CaptionToolbar(
-                                    input = state.selectedInput,
-                                    speaking = state.speaking,
-                                    hasLines = hasLines,
-                                    onHistory = onHistory,
-                                    onMicrophone = onMicrophone,
-                                    onSay = onSay,
-                                    onClear = { askingToClear = true },
-                                    onSettings = onSettings,
-                                )
-                            }
-                        }
+                            },
+                        )
                     }
                 }
             }
@@ -1766,7 +1769,7 @@ private fun CaptionColumn(
         }
         val controlsRoom = lineHeight?.let { maxOf(STATUS_BUTTON_HEIGHT, maxHeight - it - gap * 3) } ?: Dp.Infinity
         Column(
-            Modifier.fillMaxSize().padding(horizontal = OzenSpacing.Page, vertical = gap),
+            Modifier.fillMaxSize().padding(horizontal = OzenSpacing.Page, vertical = minOf(gap, 6.dp)),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) { content(controlsRoom) }
     }
@@ -1845,7 +1848,6 @@ private const val AWAY_MARK_SEEN_MILLIS = 1_000L
 
 internal const val LARGEST_ORDINARY_FONT_SCALE = 1.5f
 
-private const val TOOLBAR_FONT_SCALE = 1.3f
 
 private const val SHORT_WINDOW_DP = 480
 private const val BANNER_SHARE = 0.65f
@@ -1894,12 +1896,12 @@ private fun ShowButtonsButton(onTap: () -> Unit) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             onClick = onTap,
-            modifier = Modifier.size(width = 80.dp, height = OzenSpacing.MinTouch).semantics { contentDescription = label },
-            shape = CircleShape,
+            modifier = Modifier.heightIn(min = OzenSpacing.MinTouch).wordFrame().semantics { contentDescription = label },
+            shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontWeight = com.arbelonson.ozen.ui.wordWeight())
             }
         }
     }

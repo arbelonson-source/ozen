@@ -1,10 +1,6 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -18,35 +14,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -66,13 +46,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -90,7 +65,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -102,6 +76,8 @@ import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.DialogText
 import com.arbelonson.ozen.ui.OzenTopBar
 import com.arbelonson.ozen.ui.PrimaryButton
+import com.arbelonson.ozen.ui.TonalButton
+import com.arbelonson.ozen.ui.LocalStrongButtons
 import com.arbelonson.ozen.ui.SettingsGroup
 import kotlinx.coroutines.launch
 
@@ -193,8 +169,8 @@ internal fun SayScreen(
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
             ReplyPage(Modifier.weight(1f)) { draftLines ->
-                OzenTopBar(tr("להגיד משהו", "Say something"), onClose = onClose, closeLabel = tr("סגירה", "Close"), insets = false)
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -228,7 +204,6 @@ internal fun SayScreen(
                         PrimaryButton(
                             play,
                             onClick = speakTyped,
-                            icon = Icons.AutoMirrored.Rounded.VolumeUp,
                             enabled = draft.isNotBlank() && canSay(draft),
                         )
                         StopReplyButton(speaking, onStop)
@@ -236,31 +211,25 @@ internal fun SayScreen(
                     // Keep this target in place when the last reply appears. A second tap
                     // in the same spot should never unexpectedly play the reply again.
                     val bigLettersFor = tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote")
-                    TextButton(
+                    TonalButton(
+                        tr("מסך מלא באותיות גדולות", "Full screen, big letters"),
                         onClick = { bigLetters = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
-                    ) {
-                        Icon(Icons.Rounded.Fullscreen, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), textAlign = TextAlign.Center)
-                    }
+                        modifier = Modifier.fillMaxWidth().semantics { onClick(label = bigLettersFor) { bigLetters = true; true } },
+                    )
                     if (UILanguage.isUnreadable(draft, Localization.language)) Text(VoiceNotice.unreadableText(), color = cautionOrange())
                     if (notSpoken) NotSpokenNotice(cautionOrange(), onTryAgain)
                     lastTyped?.let { phrase ->
                         // At large text the whole reply can span several screens.
                         // Keep the replay and save icons beside the first line.
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            TextButton(
                                 onClick = { onSpeak(phrase) },
                                 enabled = canSay(phrase),
-                                shape = MaterialTheme.shapes.large,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)) },
                             ) {
-                                ReplayIcon(phrase, Modifier.align(Alignment.Top))
-                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    phrase,
+                                    tr("השמעה חוזרת: %1", "Play again: %1", listOf(phrase)),
                                     style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content),
                                     maxLines = PhraseLines.limit(LocalDensity.current.fontScale),
                                     overflow = TextOverflow.Ellipsis,
@@ -268,11 +237,11 @@ internal fun SayScreen(
                                 )
                             }
                             if (phrase !in phrases) {
-                                FilledTonalIconButton(
+                                TextButton(
                                     onClick = { addNew(phrase) },
-                                    modifier = Modifier.size(48.dp).semantics { contentDescription = tr("הוספה למשפטים המוכנים", "Add to quick phrases") },
+                                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = spokenWithLabel(tr("הוספה", "Add"), tr("הוספה למשפטים המוכנים", "Add to quick phrases")) },
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Text(tr("הוספה", "Add"))
                                 }
                             }
                         }
@@ -292,10 +261,6 @@ internal fun SayScreen(
                                     if (editing) focusManager.clearFocus()
                                 },
                             ) {
-                                if (!editing) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                }
                                 Text(if (editing) tr("סיום", "Done") else tr("עריכה", "Edit"))
                             }
                         },
@@ -314,12 +279,12 @@ internal fun SayScreen(
                                 keyboardActions = KeyboardActions(onDone = { addPhrase() }),
                                 modifier = Modifier.weight(1f),
                             )
-                            FilledIconButton(
+                            TextButton(
                                 onClick = addPhrase,
                                 enabled = canAdd,
-                                modifier = Modifier.size(48.dp).semantics { contentDescription = tr("הוספה", "Add") },
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = tr("הוספה", "Add") },
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Text(tr("הוספה", "Add"))
                             }
                         }
                         if (!canAdd && newPhrase.isNotBlank()) {
@@ -360,7 +325,6 @@ internal fun SayScreen(
                                 item {
                                     PhraseRow(
                                         phrase = phrase,
-                                        icon = if (sayable) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
                                         enabled = sayable,
                                         modifier = Modifier.clickable(enabled = sayable, onClickLabel = play, role = Role.Button) { onSpeak(phrase) },
                                     )
@@ -444,64 +408,15 @@ private fun ReplyButtons(content: @Composable () -> Unit) {
 
 @Composable
 private fun StopReplyButton(speaking: Boolean, onStop: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val target = if (speaking) 1f else 0f
-    val emphasis = if (ReducedMotion.isOn()) target else animateFloatAsState(
-        target, tween(if (speaking) 300 else 160), label = "Speech playback",
-    ).value
-    val fill = lerp(colors.surfaceContainerHighest, colors.primaryContainer, emphasis)
-    FilledTonalButton(
-        onClick = onStop,
-        enabled = speaking,
-        modifier = Modifier.heightIn(min = 56.dp).semantics { contentDescription = tr("עצירת הדיבור", "Stop speaking") },
-        shape = RoundedCornerShape(28.dp - 12.dp * emphasis),
-        border = BorderStroke(2.dp, colors.primary.copy(alpha = emphasis)),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = fill,
-            contentColor = colors.onPrimaryContainer,
-            disabledContainerColor = fill,
-        ),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-    ) {
-        // One outward pulse on speech start. Only the artwork moves, so Stop
-        // works immediately even if playback ends before the pulse finishes.
-        Icon(
-            Icons.Rounded.Stop,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp).drawBehind {
-                if (speaking && emphasis < 1f) {
-                    drawCircle(
-                        color = colors.primary,
-                        radius = (7.dp + 8.dp * emphasis).toPx(),
-                        alpha = 0.8f * (1f - emphasis),
-                        style = Stroke(1.5.dp.toPx()),
-                    )
-                }
-            },
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(tr("עצירה", "Stop"), style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable
-private fun ReplayIcon(phrase: String, modifier: Modifier) {
-    val turn = if (ReducedMotion.isOn()) null else remember(phrase) { Animatable(0f) }
-    if (turn != null) LaunchedEffect(turn) { turn.animateTo(1f, tween(320)) }
-    Icon(
-        Icons.Rounded.Replay,
-        contentDescription = null,
-        modifier = modifier.size(18.dp).graphicsLayer {
-            val remaining = 1f - (turn?.value ?: 1f)
-            rotationZ = 85f * remaining
-            scaleX = 1f - 0.2f * remaining
-            scaleY = scaleX
-        },
+    TonalButton(
+        tr("עצירה", "Stop"), onStop, enabled = speaking,
+        modifier = Modifier.then(if (speaking) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.medium) else Modifier)
+            .semantics { contentDescription = spokenWithLabel(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")) },
     )
 }
 
 @Composable
-private fun PhraseRow(phrase: String, icon: ImageVector, enabled: Boolean, modifier: Modifier) {
+private fun PhraseRow(phrase: String, enabled: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -511,10 +426,10 @@ private fun PhraseRow(phrase: String, icon: ImageVector, enabled: Boolean, modif
         Text(
             phrase,
             style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-            color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            fontWeight = if (LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else null,
+            color = if (enabled) colors.onSurface else if (colors.onSurface == androidx.compose.ui.graphics.Color.White) androidx.compose.ui.graphics.Color.Gray else androidx.compose.ui.graphics.Color.DarkGray,
             modifier = Modifier.weight(1f),
         )
-        Icon(icon, contentDescription = null, tint = if (enabled) colors.primary else colors.onSurfaceVariant)
     }
 }
 
@@ -531,7 +446,6 @@ private fun EditablePhraseRow(phrase: String, onMoveUp: (() -> Unit)?, onMoveDow
     Box {
         PhraseRow(
             phrase = phrase,
-            icon = Icons.Rounded.MoreVert,
             enabled = true,
             modifier = Modifier
                 .onHold { menu = true }

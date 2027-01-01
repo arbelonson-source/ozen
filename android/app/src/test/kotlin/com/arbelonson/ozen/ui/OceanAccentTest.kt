@@ -12,21 +12,24 @@ import kotlin.test.assertTrue
 
 class OceanAccentTest {
     @Test
-    fun oceanArtworkHasTwoCoolEndpointsAndAWarmAccentInBothModes() {
-        for (dark in listOf(false, true)) {
-            val palette = OzenColors.scheme(dark)
-            with(palette.primary) {
-                assertTrue(green > blue && blue > red + 0.25f, "Expected teal, got $this")
-            }
-            with(palette.tertiary) {
-                assertTrue(blue > green + 0.15f && green > red + 0.15f, "Expected sky blue, got $this")
-            }
-            with(palette.secondary) {
-                assertTrue(red > green + 0.12f && green > blue + 0.14f, "Expected amber, got $this")
+    fun monochromeActionsAndDistinctWarningsInBothModes() {
+        for (dark in listOf(false, true)) for (strong in listOf(false, true)) {
+            val palette = OzenColors.scheme(dark, strong)
+            val ink = if (dark) Color.White else Color.Black
+            for (color in listOf(palette.primary, palette.secondary, palette.tertiary)) {
+                assertEquals(ink, color)
+                readable(color, palette.surface, 7.0)
             }
             val info = palette.secondaryContainer
+            assertEquals(info.red, info.blue)
+            assertEquals(info.red, info.green)
             val warning = OzenColors.warningContainer(dark)
-            assertTrue(info.blue > info.red && warning.red > warning.blue)
+            assertTrue(warning.red > warning.blue)
+            for (ground in listOf(palette.surface, palette.surfaceContainer, palette.surfaceContainerHighest)) {
+                readable(palette.outline, ground, 3.0)
+                readable(palette.primary, ground, 7.0)
+            }
+            readable(palette.primary, palette.outline, 3.0)
         }
     }
 
@@ -63,19 +66,19 @@ class OceanAccentTest {
     }
 
     @Test
-    fun paperAndOceanUseCaptionInkAndReadableAccentsThroughoutPauseAndContinue() {
+    fun paperAndOceanUsePlainInkAndReadableAccentsThroughoutPauseAndContinue() {
         for (choice in listOf(Theme.Paper, Theme.Ocean)) {
             val look = CaptionTheme.of(choice, systemDark = false)
             val base = OzenColors.scheme(!look.isLight)
             val colors = look.controlColors(choice, base, highContrast = false)
             val tray = colors.surfaceContainer
-            val actionInk = if (choice == Theme.Paper) Color.White else look.background
-            assertEquals(actionInk, colors.onPrimary)
-            assertEquals(actionInk, colors.onTertiary)
-            assertEquals(look.chrome, colors.onSurface)
-            assertEquals(look.numberText, colors.primary)
-            assertEquals(if (choice == Theme.Paper) look.chrome else base.tertiary, colors.tertiary)
-            assertTrue(if (choice == Theme.Paper) tray.red > tray.blue else tray.blue > tray.red)
+            assertSame(base, colors)
+            assertEquals(base.onPrimary, colors.onPrimary)
+            assertEquals(base.onTertiary, colors.onTertiary)
+            assertEquals(base.primary, colors.onSurface)
+            assertEquals(base.primary, colors.primary)
+            assertEquals(base.primary, colors.tertiary)
+            assertTrue(tray.red == tray.green && tray.green == tray.blue)
             readable(tray, look.background, 1.15)
             readable(colors.onSurface.copy(alpha = 0.68f), tray)
             readable(colors.onSurface.copy(alpha = 0.52f), tray, 3.0)
@@ -110,15 +113,15 @@ class OceanAccentTest {
     }
 
     @Test
-    fun extraContrastRetainsTheOriginalBlueAccentsOnBlackAndWhite() {
+    fun extraContrastUsesOppositeInkOnBlackAndWhite() {
         val light = OzenColors.scheme(dark = false, highContrast = true)
         val dark = OzenColors.scheme(dark = true, highContrast = true)
         assertEquals(Color.White, light.surface)
         assertEquals(Color.Black, dark.surface)
-        assertEquals(Color(0xFF08327A), light.primary)
-        assertEquals(Color(0xFFD3E2FF), dark.primary)
-        assertEquals(Color(0xFF1A5BC4), light.tertiary)
-        assertEquals(Color(0xFFA9C7FF), dark.tertiary)
+        assertEquals(Color.Black, light.primary)
+        assertEquals(Color.White, dark.primary)
+        assertEquals(Color.Black, light.tertiary)
+        assertEquals(Color.White, dark.tertiary)
     }
 
     private fun readable(foreground: Color, background: Color, minimum: Double = 4.5) {

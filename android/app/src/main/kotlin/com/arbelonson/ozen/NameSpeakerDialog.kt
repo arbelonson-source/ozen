@@ -99,7 +99,6 @@ internal fun NameSpeakerDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
         title = { Text(tr("שם לדובר", "Name the speaker"), modifier = Modifier.semantics { heading() }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -153,15 +152,20 @@ internal fun NameSpeakerDialog(
                     savedNames.forEach { saved ->
                         val chosen = saved == chosenName
                         FilterChip(
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            ),
+                            leadingIcon = { androidx.compose.material3.RadioButton(chosen, onClick = null) },
+                            border = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
                             selected = chosen,
                             onClick = { name = saved },
                             label = {
                                 Column {
-                                    Text(saved)
+                                    Text(saved, fontWeight = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else null)
                                     if (saved in hiddenNames) Text(hiddenStatus, style = MaterialTheme.typography.labelSmall)
                                 }
                             },
-                            leadingIcon = { Icon(if (chosen) Icons.Rounded.Check else Icons.Rounded.Person, contentDescription = null) },
                         )
                     }
                 }

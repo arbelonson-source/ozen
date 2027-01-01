@@ -173,7 +173,7 @@ class LargestTextNewPiecesDeviceTest {
     }
 
     private fun onCaptionScreen() =
-        compose.onAllNodes(hasContentDescription(tr("בחירת מיקרופון", "Choose microphone"))).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose.onAllNodes(hasContentDescription(tr("להגיד משהו בקול", "Say something out loud"))).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun backToCaptions() {
         repeat(6) {

@@ -31,23 +31,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
@@ -146,7 +131,6 @@ import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.audioLeavesPhone
 import com.arbelonson.ozen.core.firstRunNote
 import com.arbelonson.ozen.core.tr
-import com.arbelonson.ozen.ui.IconBadge
 import com.arbelonson.ozen.ui.LocalOzenHighContrast
 import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
@@ -277,16 +261,17 @@ internal fun OnboardingScreen(
             HorizontalPager(state = pager, userScrollEnabled = !finishing, modifier = Modifier.weight(1f)) { page ->
                 CompositionLocalProvider(LocalPageActive provides (page == pager.currentPage)) {
                     when (pages[page]) {
-                        OnboardingPage.Welcome -> Page(null, pageTitle(OnboardingPage.Welcome), fadeHeight = 24.dp) {
+                        OnboardingPage.Welcome -> Page(pageTitle(OnboardingPage.Welcome), fadeHeight = 24.dp) {
                             Text(
                                 tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."),
                                 style = MaterialTheme.typography.titleLarge.copy(lineBreak = LineBreak.Heading),
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
+                                textAlign = TextAlign.Start,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            CaptionSizeControl(settings.display, onFontSize)
+                            val compact = LocalDensity.current.fontScale > 1.2f
+                            if (compact) CaptionSizeControl(settings.display, onFontSize)
                             Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                                 Body(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
                                 Body(voiceDestination(settings.engine, settings.cloudProvider))
@@ -296,13 +281,14 @@ internal fun OnboardingScreen(
                                     Body(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."))
                                 }
                             }
+                            if (!compact) CaptionSizeControl(settings.display, onFontSize)
                         }
-                        OnboardingPage.HowItWorks -> Page(Icons.Rounded.Forum, pageTitle(OnboardingPage.HowItWorks)) {
-                            SettingsGroup(dividerInset = 72.dp) {
-                                item { Point(Icons.Rounded.Mic, tr("מניחים את הטלפון על השולחן, והכתוביות מופיעות מעצמן.", "Set the phone on the table, and the captions run on their own.")) }
-                                item { Point(Icons.Rounded.Groups, tr("האפליקציה מבדילה בין דוברים ויכולה ללמוד את השמות שלהם.", "The app tells speakers apart and can learn their names.")) }
-                                item { Point(Icons.Rounded.NotificationsActive, tr("היא מתריעה כשאומרים שמות שחשובים לכם, כשמצלצלים בדלת או כשיש אזעקה, ברטט שונה לכל אחד מהם.", "It alerts you to names that matter to you, and to a doorbell or alarm, with a different vibration for each.")) }
-                                item { Point(Icons.Rounded.Keyboard, tr("ואפשר גם להקליד תשובה, והטלפון יקריא אותה בקול.", "And you can type a reply, and the phone will speak it aloud.")) }
+                        OnboardingPage.HowItWorks -> Page(pageTitle(OnboardingPage.HowItWorks)) {
+                            SettingsGroup(dividerInset = 16.dp) {
+                                item { Point(tr("מניחים את הטלפון על השולחן, והכתוביות מופיעות מעצמן.", "Set the phone on the table, and the captions run on their own.")) }
+                                item { Point(tr("האפליקציה מבדילה בין דוברים ויכולה ללמוד את השמות שלהם.", "The app tells speakers apart and can learn their names.")) }
+                                item { Point(tr("היא מתריעה כשאומרים שמות שחשובים לכם, כשמצלצלים בדלת או כשיש אזעקה, ברטט שונה לכל אחד מהם.", "It alerts you to names that matter to you, and to a doorbell or alarm, with a different vibration for each.")) }
+                                item { Point(tr("ואפשר גם להקליד תשובה, והטלפון יקריא אותה בקול.", "And you can type a reply, and the phone will speak it aloud.")) }
                             }
                         }
                         OnboardingPage.Language -> LanguagePage(settings.spokenLanguage, onSpokenLanguage)
@@ -368,11 +354,6 @@ private fun SummaryPage(
     onApproveMicrophone: () -> Unit,
     onOpenPhoneSettings: () -> Unit,
 ) {
-    val symbol = when (readiness) {
-        OnboardingReadiness.MicrophoneDenied -> Icons.Rounded.MicOff
-        OnboardingReadiness.Pending -> Icons.Rounded.Forum
-        OnboardingReadiness.Ready -> Icons.Rounded.CheckCircle
-    }
     // A second refusal replaces Approve with Settings without changing the page title.
     val shown = microphone?.let { MicrophoneAsk.next(granted = it, canAskAgain = canAskAgain) }
     if (LocalPageActive.current) {
@@ -389,24 +370,23 @@ private fun SummaryPage(
             }
         }
     }
-    Page(symbol, summaryTitle(readiness)) {
+    Page(summaryTitle(readiness)) {
         if (shown != MicrophoneAsk.Granted) {
             val action = Modifier.fillMaxWidth().testTag("onboarding-summary-microphone")
             if (shown == MicrophoneAsk.OpenSettings) {
                 Body(WalkthroughAnswers.blockedDetail())
-                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, action, icon = Icons.Rounded.Settings)
+                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, action)
             } else {
                 Body(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
-                TonalButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, action, icon = Icons.Rounded.Mic)
+                TonalButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, action)
             }
         }
         SettingsGroup(dividerInset = 60.dp) {
-            item { SummaryRow(Icons.Rounded.Translate, tr("שפת הדיבור", "Spoken language"), settings.spokenLanguage.spokenName) }
+            item { SummaryRow(tr("שפת הדיבור", "Spoken language"), settings.spokenLanguage.spokenName) }
             if (settings.engine.firstRunNote == FirstRunNote.ModelDownload) {
                 item {
                     val model = settings.phoneModel
                     SummaryRow(
-                        Icons.Rounded.Speed,
                         tr("מודל הדיבור", "The speech model"),
                         model.displayName,
                         if (needsDownload) tr("הורדה של %1", "Download of %1", listOf(ByteSize.text(model.bytes))) else tr("כבר בטלפון", "Already on the phone"),
@@ -415,7 +395,7 @@ private fun SummaryPage(
                 }
             }
             if (microphone == true) {
-                item { SummaryRow(Icons.Rounded.Mic, tr("מיקרופון", "Microphone"), WalkthroughAnswers.microphoneApproved()) }
+                item { SummaryRow(tr("מיקרופון", "Microphone"), WalkthroughAnswers.microphoneApproved()) }
             }
         }
         if (needsDownload) {
@@ -430,13 +410,12 @@ private fun SummaryPage(
 }
 
 @Composable
-private fun SummaryRow(icon: ImageVector, label: String, value: String, detail: String? = null, downloadOnStart: Boolean = false) {
+private fun SummaryRow(label: String, value: String, detail: String? = null, downloadOnStart: Boolean = false) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium)
@@ -475,7 +454,7 @@ private fun MicrophonePage(
     }
     // And brought into view: at large text, or held sideways, the answer and
     // the notification button landed below the screen's edge.
-    Page(Icons.Rounded.Mic, pageTitle(OnboardingPage.Microphone), scrollsDownOn = shown?.let { "$it-$notifications" }) {
+    Page(pageTitle(OnboardingPage.Microphone), scrollsDownOn = shown?.let { "$it-$notifications" }) {
         Body(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
         if (!settings.audioLeavesPhone) {
             Body(tr("הקול לא יוצא מהטלפון, ולא נשמר אלא אם מסמנים בעיה.", "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem."))
@@ -494,21 +473,21 @@ private fun MicrophonePage(
                     false -> {
                         Body(WalkthroughAnswers.noNotifications())
                         if (OnboardingNotificationAdvice.showsSettingsButton(notifications)) {
-                            TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenNotificationSettings, Modifier.fillMaxWidth().testTag("onboarding-open-notification-settings"), icon = Icons.Rounded.Settings)
+                            TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenNotificationSettings, Modifier.fillMaxWidth().testTag("onboarding-open-notification-settings"))
                         }
                     }
-                    null -> TonalButton(tr("לאשר התראות", "Approve notifications"), onApproveNotifications, Modifier.fillMaxWidth(), icon = Icons.Rounded.NotificationsActive)
+                    null -> TonalButton(tr("לאשר התראות", "Approve notifications"), onApproveNotifications, Modifier.fillMaxWidth())
                 }
             }
             MicrophoneAsk.OpenSettings -> {
                 Status("✕ " + WalkthroughAnswers.microphoneBlocked(), good = false)
                 Body(WalkthroughAnswers.blockedDetail())
-                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, Modifier.fillMaxWidth(), icon = Icons.Rounded.Settings)
+                TonalButton(tr("פתיחת הגדרות הטלפון", "Open phone settings"), onOpenPhoneSettings, Modifier.fillMaxWidth())
             }
             MicrophoneAsk.AskAgain -> {
                 if (microphone == false) Body(WalkthroughAnswers.noMicrophone())
                 Body(WalkthroughAnswers.microphoneChoice())
-                PrimaryButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, Modifier.fillMaxWidth(), icon = Icons.Rounded.Mic)
+                PrimaryButton(tr("לאשר את המיקרופון", "Approve the microphone"), onApproveMicrophone, Modifier.fillMaxWidth())
             }
         }
     }
@@ -521,7 +500,7 @@ private fun MicrophonePage(
  */
 @Composable
 private fun NamePage(settings: AppSettings, draft: MutableState<String>, addDraft: () -> Unit, onAddAlert: (String) -> Unit) {
-    Page(Icons.Rounded.NotificationsActive, pageTitle(OnboardingPage.Name)) {
+    Page(pageTitle(OnboardingPage.Name)) {
         Body(tr("כשמישהו אומר את השם שלכם, הטלפון רוטט והשורה מסומנת, גם כשלא מסתכלים על המסך.", "When someone says your name, the phone vibrates and the line is highlighted, even when no one is looking at the screen."))
         NameAlertForm(settings, draft, addDraft, onAddAlert)
         Text(
@@ -632,19 +611,14 @@ internal fun NameAlertForm(settings: AppSettings, draft: MutableState<String>, a
                 val added = settings.keywordAlerts.any { it.isEnabled && HebrewText.normalize(it.phrase) == HebrewText.normalize(word) }
                 val label = AlertSuggestions.label(word, Localization.language)
                 val onTheList = tr("כבר ברשימה", "Already on the list")
-                OutlinedButton(
+                TextButton(
                     onClick = {
                         onAddAlert(word)
                         sayAdded(label)
                     },
                     enabled = !added,
-                    shape = MaterialTheme.shapes.extraLarge,
                     modifier = modifier.heightIn(min = 48.dp).semantics { if (added) stateDescription = onTheList },
                 ) {
-                    // A symbol, not "+" or "✓" in the text, which a screen
-                    // reader spoke aloud and a braille display showed bare.
-                    Icon(if (added) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(label, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -673,7 +647,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
     val missing by produceState<Int?>(null, chosen, installed, partial, resumes) {
         value = withContext(Dispatchers.IO) { models.shortfallMegabytes(chosen) }
     }
-    Page(Icons.Rounded.Speed, pageTitle(OnboardingPage.Model)) {
+    Page(pageTitle(OnboardingPage.Model)) {
         Body(PhoneModelLanguage.modelPageIntro(settings.spokenLanguage, tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון. היא בודקת כמה הטלפון הזה מהיר ובוחרת מודל שמתאים לו. אפשר לבחור מודל אחר.", "Ozen writes the captions with a model that runs inside the phone. It tests how fast this phone is and chooses a model that suits it. You can pick another."), tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון.", "Ozen writes the captions with a model that runs inside the phone.")))
         PhoneModelPicker(settings, models, chooseBestAfterTest = true)
         if (OnboardingModelNote.showsWifiNote(chosen, installed, settings.allowCellularModelDownload)) {
@@ -700,7 +674,6 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
                 }
             },
             modifier = Modifier.fillMaxWidth().testTag("model-page-keep"),
-            icon = Icons.Rounded.Check,
         )
         Body(tr("אם מדלגים, המודל שנבחר נשאר. אפשר לשנות אותו בכל רגע בהגדרות.", "Skipping keeps the chosen model. You can change it anytime in Settings."))
     }
@@ -721,14 +694,14 @@ private fun LanguagePage(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
         if (note != null) selection.bringIntoView(warningBounds ?: return@LaunchedEffect)
         previous = chosen
     }
-    Page(Icons.Rounded.Translate, pageTitle(OnboardingPage.Language)) {
+    Page(pageTitle(OnboardingPage.Language)) {
         SettingsGroup(modifier = Modifier.selectableGroup()) {
             for (language in UILanguage.entries) {
                 item {
                     val selected = language == chosen
                     val scheme = MaterialTheme.colorScheme
                     val background by animateColorAsState(
-                        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
+                        targetValue = if (selected) scheme.primaryContainer else scheme.secondaryContainer,
                         animationSpec = if (still) snap() else tween(220),
                         label = "language selection",
                     )
@@ -762,7 +735,7 @@ private fun LanguagePage(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
                             Text(
                                 note,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = scheme.onErrorContainer,
+                                color = cautionOrange(),
                                 modifier = Modifier.fillMaxWidth().background(scheme.errorContainer)
                                     .padding(OzenSpacing.Page).semantics { liveRegion = LiveRegionMode.Polite },
                             )
@@ -778,7 +751,6 @@ private fun LanguagePage(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Page(
-    icon: ImageVector?,
     title: String,
     scrollsDownOn: String? = null,
     fadeHeight: Dp = DefaultScrollFade,
@@ -802,140 +774,28 @@ private fun Page(
         verticalArrangement = Arrangement.spacedBy(if (roomy) 16.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Share the first line on a short screen, letting longer titles
-        // move below the symbol with the full width available.
-        FlowRow(
-            modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(if (roomy) 12.dp else OzenSpacing.Unit),
-            maxItemsInEachRow = if (roomy) 1 else 2,
-        ) {
-            StepIllustration(icon, roomy, Modifier.align(Alignment.CenterVertically))
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.CenterVertically).semantics { heading() },
-            )
-        }
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading),
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth().semantics { heading() },
+        )
         Column(modifier = Modifier.widthIn(max = PageContentWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
-    }
-}
-
-private val WaveHeights = intArrayOf(10, 24, 40, 18, 30, 8)
-private val BadgeSettle = CubicBezierEasing(0.22f, 1.35f, 0.43f, 1f)
-
-@Composable
-private fun StepIllustration(icon: ImageVector?, roomy: Boolean, modifier: Modifier) {
-    val active = LocalPageActive.current
-    val still = ReducedMotion.isOn()
-    // Adjacent pages are composed before they arrive. Wait for the turn,
-    // then run once and leave the illustration still while people read.
-    var arrived by remember(icon) { mutableStateOf(false) }
-    LaunchedEffect(active, icon) { if (active) arrived = true }
-    val phase by animateFloatAsState(
-        targetValue = if (arrived || still) 1f else 0f,
-        animationSpec = if (still) snap() else tween(460, easing = LinearEasing),
-        label = "setup illustration",
-    )
-    val scheme = MaterialTheme.colorScheme
-    val contrast = LocalOzenHighContrast.current
-    val ink = if (contrast) scheme.surface else Color(0xFFFFF8E6)
-    val waves = icon == null
-    val diameter = when {
-        !roomy -> 48.dp
-        waves -> 80.dp
-        else -> 64.dp
-    }
-    val badge = if (contrast) {
-        Modifier.background(scheme.onSurface, CircleShape)
-    } else {
-        val wash = remember { Brush.linearGradient(listOf(OzenColors.Light.tertiary, OzenColors.Light.primary)) }
-        Modifier.shadow(4.dp, CircleShape, clip = false).background(wash, CircleShape)
-    }
-    Box(
-        modifier = modifier.size(if (waves) diameter * 2.5f else diameter, diameter).drawBehind {
-            if (!waves || size.width < size.height * 2.4f) return@drawBehind
-            val elapsed = phase * 460f
-            val unit = size.height / 80f
-            WaveHeights.forEachIndexed { index, height ->
-                val reveal = ((elapsed - 35f * index) / 285f).coerceIn(0f, 1f)
-                val half = (height - 4) * unit * 0.5f * BadgeSettle.transform(reveal)
-                val distance = (54 + 8 * index) * unit
-                val opacity = if (contrast) 1f else (1f - 0.13f * index) * LinearOutSlowInEasing.transform(reveal)
-                for (side in -1..1 step 2) {
-                    val x = center.x + side * distance
-                    drawLine(
-                        color = if (contrast) scheme.onSurface else if (side < 0) scheme.tertiary else scheme.primary,
-                        start = Offset(x, center.y - half),
-                        end = Offset(x, center.y + half),
-                        strokeWidth = 4f * unit,
-                        cap = StrokeCap.Round,
-                        alpha = opacity,
-                    )
-                }
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier.size(diameter)
-                .graphicsLayer {
-                    val scale = 0.78f + 0.22f * BadgeSettle.transform(phase)
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .then(badge),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (icon == null) {
-                OzenMark(if (contrast) ink else Color(0xFFFFCA28), ink) { phase }
-            } else {
-                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(diameter * 0.55f))
-            }
-        }
-    }
-}
-
-// The mark from docs/assets/icon.svg, with the two caption strokes drawn in.
-@Composable
-private fun OzenMark(gold: Color, ink: Color, phase: () -> Float) {
-    val ear = remember {
-        Path().apply {
-            moveTo(352f, 470f)
-            cubicTo(352f, 330f, 430f, 236f, 530f, 236f)
-            cubicTo(640f, 236f, 700f, 322f, 700f, 420f)
-            cubicTo(700f, 520f, 640f, 560f, 610f, 620f)
-            cubicTo(585f, 670f, 590f, 760f, 500f, 778f)
-            cubicTo(440f, 790f, 400f, 760f, 386f, 720f)
-        }
-    }
-    Canvas(Modifier.fillMaxSize()) {
-        val elapsed = phase() * 460f
-        scale(size.minDimension / 1024f, pivot = Offset.Zero) {
-            drawPath(ear, gold, style = Stroke(66f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            val top = LinearOutSlowInEasing.transform(((elapsed - 220f) / 160f).coerceIn(0f, 1f))
-            val bottom = LinearOutSlowInEasing.transform(((elapsed - 260f) / 160f).coerceIn(0f, 1f))
-            drawLine(ink, Offset(468f, 410f), Offset(468f + top * 132f, 410f), 48f, StrokeCap.Round, alpha = top)
-            drawLine(ink, Offset(468f, 512f), Offset(468f + bottom * 88f, 512f), 48f, StrokeCap.Round, alpha = bottom)
-        }
     }
 }
 
 @Composable
 private fun Body(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = modifier.fillMaxWidth())
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start, modifier = modifier.fillMaxWidth())
 }
 
 @Composable
-private fun Point(icon: ImageVector, text: String) {
+private fun Point(text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
     ) {
-        IconBadge(icon)
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
     }
 }
@@ -946,7 +806,7 @@ private fun Status(text: String, good: Boolean) {
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = if (good) scheme.primaryContainer else scheme.errorContainer,
-        contentColor = if (good) scheme.onPrimaryContainer else scheme.onErrorContainer,
+        contentColor = if (good) scheme.onPrimaryContainer else scheme.error,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp))
@@ -955,7 +815,6 @@ private fun Status(text: String, good: Boolean) {
 
 @Composable
 private fun PageProgress(pager: PagerState, count: Int) {
-    val still = ReducedMotion.isOn()
     val position = tr("%1 מתוך %2", "%1 of %2", listOf("${pager.currentPage + 1}", "$count"))
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -971,7 +830,7 @@ private fun PageProgress(pager: PagerState, count: Int) {
         repeat(count) { page ->
             val current = page == pager.currentPage
             val colour = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-            val width by animateDpAsState(if (current) 24.dp else 8.dp, if (still) snap() else tween(200), label = "page dot")
+            val width = if (current) 24.dp else 8.dp
             Box(Modifier.width(width).height(8.dp).background(colour, CircleShape))
         }
     }
@@ -1007,7 +866,6 @@ private fun Footer(pager: PagerState, count: Int, enabled: Boolean, advance: Foc
                 if (microphoneDenied) tr("סיום", "Done") else tr("התחלה", "Start"),
                 onFinish,
                 Modifier.focusRequester(advance).fillMaxWidth(),
-                icon = if (microphoneDenied) Icons.Rounded.Check else Icons.Rounded.PlayArrow,
                 enabled = enabled,
             )
         }

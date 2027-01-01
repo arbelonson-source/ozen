@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -90,7 +88,6 @@ private fun SetupDownload() {
     PrimaryButton(
         tr("שליחת קישור ההורדה", "Send the download link"),
         onClick = { HomeServerGuide.sendLink(context) },
-        icon = Icons.Rounded.Share,
         modifier = Modifier.fillMaxWidth(),
     )
     SelectionContainer {

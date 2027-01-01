@@ -33,11 +33,11 @@ class CaptionLineReadabilityDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun show(following: Boolean = false, line: () -> CaptionLine) {
-        val display = DisplayPreferences(fontSize = DisplayPreferences.maximumFontSize, markUncertainLines = true, showSpeakerNames = true)
+    private fun show(following: Boolean = false, usual: Boolean = false, line: () -> CaptionLine) {
+        val display = DisplayPreferences(fontSize = if (usual) 30.0 else DisplayPreferences.maximumFontSize, markUncertainLines = true, showSpeakerNames = true)
         compose.runOnUiThread {
             compose.activity.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = if (usual) 1f else 2f)) {
                     Box(Modifier.width(300.dp).height(240.dp)) {
                         CaptionLines(
                             { listOf(line()) }, null, null, display, CaptionTheme.of(display.theme, systemDark = true), rememberLazyListState(),
@@ -71,10 +71,11 @@ class CaptionLineReadabilityDeviceTest {
             tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
         ).map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
         for (mark in marks) {
-            assertTrue("mark $mark beside $caption", if (rtl) mark.left >= caption.right else mark.right <= caption.left)
-            assertEquals(marks.first().center.x, mark.center.x, 1f)
+            assertTrue("mark $mark above $caption", mark.bottom < caption.top && mark.width > 0 && mark.height > 0)
         }
-        marks.zipWithNext { first, next -> assertTrue("overlapping marks $first and $next", first.bottom < next.top) }
+        for (one in marks) for (other in marks) if (one !== other) {
+            assertTrue("overlapping marks $one and $other", !one.overlaps(other))
+        }
     }
 
     @Test
@@ -82,6 +83,33 @@ class CaptionLineReadabilityDeviceTest {
 
     @Test
     fun simultaneousMarksKeepRoomForLargeHebrewWords() = checkMarks("ניפגש כאן", rtl = true)
+
+    @Test
+    fun marksAddAtMostTwelveDpAtTheUsualSize() {
+        val words = "Meet here"
+        val line = mutableStateOf(CaptionLine(UUID.randomUUID(), words, true, speaker = "Sam", showsSpeaker = true, rightToLeft = false))
+        show(usual = true) { line.value }
+        fun bounds() = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().boundsInRoot
+        val plain = bounds()
+        compose.runOnIdle { line.value = line.value.copy(important = true, starred = true, unsure = true) }
+        val marked = bounds()
+        assertEquals(plain.height, marked.height, 1f)
+        assertTrue("$plain became $marked", marked.bottom - plain.bottom <= with(compose.density) { 12.dp.toPx() })
+    }
+
+    @Test
+    fun unnamedMarksCostAtMostTwentyDpAtUsualSize() {
+        val words = "Meet here after the evening lecture"
+        val base = CaptionLine(UUID.randomUUID(), words, true, rightToLeft = false)
+        val line = mutableStateOf(base)
+        show(usual = true) { line.value }
+        fun bottom() = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().boundsInRoot.bottom
+        val plain = bottom()
+        for (marked in listOf(base.copy(important = true), base.copy(unsure = true))) {
+            compose.runOnIdle { line.value = marked }
+            assertTrue("Extra height ${bottom() - plain}", bottom() - plain <= with(compose.density) { 20.dp.toPx() } + 1)
+        }
+    }
 
     @Test
     fun addingAStarToAKeywordKeepsTheReadingEdgeStill() {

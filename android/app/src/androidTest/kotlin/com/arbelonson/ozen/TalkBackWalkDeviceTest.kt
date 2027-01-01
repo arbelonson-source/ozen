@@ -224,7 +224,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         }
         waitFor("10:30")
         val stops = walk("the caption screen")
-        for (button in listOf(tr("היסטוריה", "History"), tr("בחירת מיקרופון", "Choose microphone"), tr("להגיד משהו בקול", "Say something out loud"), tr("ניקוי", "Clear"), tr("הגדרות", "Settings"))) {
+        for (button in listOf(tr("היסטוריה", "History"), tr("להגיד משהו בקול", "Say something out loud"), tr("ניקוי", "Clear"), tr("הגדרות", "Settings"))) {
             val stop = stops.named(button)
             assertTrue(stop.actionable)
             assertTrue("a plain button is announced as a choice: $stop", !stop.checkable && !stop.selected)
@@ -232,6 +232,11 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
         val first = stops.indexOfFirst { "10:30" in it.label }
         val second = stops.indexOfFirst { "שלום לכולם" in it.label }
         assertTrue(first in 0 until second)
+        compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
+        val choose = tr("בחירת מיקרופון", "Choose microphone")
+        waitFor(choose)
+        val mic = walk("microphone in settings").named(choose)
+        assertTrue(mic.actionable && !mic.checkable && !mic.selected)
     }
 
     private fun modelPicker(spoken: UILanguage) {

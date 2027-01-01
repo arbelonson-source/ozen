@@ -64,7 +64,7 @@ class SoundBannerReadabilityDeviceTest {
                 OzenTheme(dark = false) {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.2f)) {
                         Column(Modifier.width(280.dp)) {
-                            NoticeBanner(soundIcon("alarm"), NoticeTone.Emergency, title, "Try again", Modifier.testTag("warning"))
+                            NoticeBanner(NoticeTone.Emergency, title, "Try again", Modifier.testTag("warning"))
                         }
                     }
                 }
