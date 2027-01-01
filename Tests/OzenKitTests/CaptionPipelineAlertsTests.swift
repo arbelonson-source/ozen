@@ -850,6 +850,9 @@ struct CaptionPipelineAlertHookTests {
         #expect(pipeline.takeOwnCueSoundAlerts().map(\.event.identifier) == ["door_bell"])
         #expect(pipeline.takeOwnCueSoundAlerts().isEmpty)
         detector.push(SoundObservation(identifier: "door_bell", confidence: 0.8, timestamp: 1_001))
+        detector.push(SoundObservation(identifier: "alarm_clock", confidence: 0.95, timestamp: 1_002))
+        #expect(await eventually { pipeline.soundAlerts.last?.event.identifier == "alarm_clock" })
+        #expect(pipeline.soundAlerts.count == 3)
         #expect(pipeline.takeOwnCueSoundAlerts().isEmpty)
     }
 

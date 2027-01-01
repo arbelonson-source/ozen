@@ -462,18 +462,39 @@ struct CaptionPipelineLifecycleTests {
     }
 
     @Test("progress from a superseded run cannot clobber the new run's phase")
-    func staleProgressIsIgnored() async {
-        let slow = FakeEngine(progressUpdates: [EnginePreparationProgress(stage: .downloadingModel, fraction: 0.1)])
-        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: slow])
+    func staleProgressIsIgnored() async throws {
+        struct Fractions: Decodable { let old, replacement: Double }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/restarted-download.json")
+        let fractions = try JSONDecoder().decode(Fractions.self, from: Data(contentsOf: file))
+        let old = FakeEngine()
+        let replacement = FakeEngine(kind: .appleSpeech)
+        let gate = PrepareGate()
+        replacement.prepareGate = gate
+        let (pipeline, _, _) = makePipeline(engines: [.whisperKit: old, .appleSpeech: replacement])
         defer { pipeline.stop() }
-        let first = Task { await pipeline.start(settings: .default) }
-        // Let the first run get as far as requesting permission, then
-        // restart underneath it.
-        await Task.yield()
-        pipeline.stop()
         await pipeline.start(settings: .default)
-        await first.value
+        #expect(old.prepareCount == 1)
+        pipeline.stop()
+        var settings = AppSettings.default
+        settings.engine = .appleSpeech
+        let second = Task { await pipeline.start(settings: settings) }
+        #expect(await eventually { replacement.heldPrepares == 1 })
 
+        // Record even a brief switch before the replacement's own report arrives.
+        var seen: [EnginePreparationProgress] = []
+        pipeline.onEvent = { [weak pipeline] event in
+            if case .step = event.kind, case .preparingEngine(let update) = pipeline?.phase {
+                seen.append(update)
+            }
+        }
+        let current = EnginePreparationProgress(stage: .downloadingModel, fraction: fractions.replacement, detail: "current")
+        old.reportLate(EnginePreparationProgress(stage: .downloadingModel, fraction: fractions.old, detail: "old"))
+        replacement.reportLate(current)
+        #expect(await eventually { pipeline.phase == .preparingEngine(current) })
+        #expect(seen == [current])
+        await gate.open()
+        await second.value
         #expect(pipeline.phase == .listening)
     }
 

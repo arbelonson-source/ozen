@@ -23,8 +23,8 @@ import kotlinx.coroutines.test.runTest
  * the engine's own waiting: the pause, the pad and the hand-over to the
  * model. The time a real model takes depends on the phone and is not in it.
  *
- * Measured 2026-12-20: median 0.85 s, worst 0.99 s. The budget is 1.3 s,
- * 0.45 s over the median. This runs in virtual time, so it hardly varies from
+ * Measured 2026-12-20: median 0.85 s, worst 0.99 s. The budget is 1.0 s,
+ * 0.15 s over the median. This runs in virtual time, so it hardly varies from
  * machine to machine; the headroom is for small, deliberate changes to the
  * frame size or the pass cadence, while a longer pause or an extra wait
  * before the pass is a change of a quarter second or more, and fails.
@@ -37,7 +37,7 @@ class FinalLineDelayTest {
         const val LOUDEST_FRAME_RMS = 0.1f
         const val QUIET_AFTER_SECONDS = 1.5
         const val PASS_MILLISECONDS = 50L
-        const val MEDIAN_BUDGET_SECONDS = 1.3
+        const val MEDIAN_BUDGET_SECONDS = 1.0
     }
 
     private class Passes : WhisperPasses {

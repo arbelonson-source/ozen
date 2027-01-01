@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import re
 import runpy
+import selectors
 import shlex
 import shutil
 import socket
@@ -1578,25 +1579,23 @@ def voice_by_loudness(audio, options=None):
 class FinalLineDelay(unittest.TestCase):
     """How long after someone stops talking the finished line is sent.
 
-    The five clips of scripts/model-release/clips are played in real time in
+    The five clips of scripts/model-release/clips are played in virtual time in
     100 ms frames, as the phone sends them, each followed by 1.5 s of quiet.
     The model is stood in for by a pass that takes 0.05 s, and Silero by the
     clip's own loudness, so what is timed is this server's own waiting: the
     pause, the voice check at its end and the hand-over to the model. The
     time the model itself takes depends on the computer and is not in it.
 
-    Measured 2026-12-20 on a 16-core builder laptop: median 0.84 s, worst
-    0.98 s. The budget is 1.3 s, 0.46 s over the median: a busy CI machine
-    shifts these timings by tens of milliseconds, while a longer pause or an
-    extra wait before the pass is a change of a quarter second or more, and
-    that is what should fail."""
+    The median is about 0.84 s. Allow a little more than one frame,
+    so a quarter-second wait fails even on an otherwise idle machine."""
 
     CLIPS = ("00.wav", "01.wav", "02.wav", "03.wav", "04.wav")
     QUIET_AFTER = 1.5
     FRAME_SECONDS = 0.1
-    MEDIAN_BUDGET_SECONDS = 1.3
+    MEDIAN_BUDGET_SECONDS = 1.0
 
     async def delay_after(self, name):
+        clock = asyncio.get_running_loop().time
         audio = read_clip(name)
         speech_end = voice_by_loudness(audio)[-1]["end"] / S.RATE
         sent = []
@@ -1604,17 +1603,17 @@ class FinalLineDelay(unittest.TestCase):
         class Clocked:
             async def send(self, text):
                 if json.loads(text)["final"]:
-                    sent.append(time.monotonic())
+                    sent.append(clock())
 
         session = S.Session(Clocked(), SlowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
         samples = np.concatenate([audio, np.zeros(int(self.QUIET_AFTER * S.RATE), dtype=np.float32)])
         step = int(self.FRAME_SECONDS * S.RATE)
         worker = asyncio.create_task(session.run())
-        start = time.monotonic()
+        start = clock()
         for i in range(0, len(samples), step):
-            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - time.monotonic()))
+            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - clock()))
             session.add_chunk(samples[i:i + step])
-        at_end = time.monotonic()
+        at_end = clock()
         session.finished = True
         session.changed.set()
         await asyncio.wait_for(worker, 10)
@@ -1625,8 +1624,27 @@ class FinalLineDelay(unittest.TestCase):
     def play_all(self):
         async def together():
             return await asyncio.gather(*(self.delay_after(name) for name in self.CLIPS))
-        with mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
-            return asyncio.run(together())
+
+        # No network or real model here. Advance only by the requested
+        # wait, and run the fake voice check before advancing again.
+        class Clock(selectors.DefaultSelector):
+            now = 0.0
+
+            def select(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("no pending frame or pass")
+                self.now += timeout
+                return []
+
+        async def inline(executor, function, *args):
+            return function(*args)
+
+        clock = Clock()
+        with contextlib.closing(asyncio.SelectorEventLoop(clock)) as loop, \
+                mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
+            loop.time = lambda: clock.now
+            loop.run_in_executor = inline
+            return loop.run_until_complete(together())
 
     def test_the_median_wait_for_a_finished_line_stays_in_budget(self):
         delays = sorted(float(d) for d in self.play_all())
@@ -3470,8 +3488,13 @@ class LanguageCheck(unittest.TestCase):
         self.assertEqual((sent[0]["type"], made[0].language), ("ready", "he"))
 
     def test_every_language_code_faster_whisper_accepts_is_accepted(self):
-        self.assertEqual(len(S.WHISPER_LANGUAGES), 100)
-        for code in S.WHISPER_LANGUAGES:
+        expected = set(
+            "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy "
+            "id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru "
+            "sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh yue".split())
+        self.assertEqual(len(expected), 100)
+        self.assertEqual(S.WHISPER_LANGUAGES, expected)
+        for code in expected:
             self.assertEqual(S.whisper_language(code), code)
 
 
