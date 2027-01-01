@@ -101,6 +101,16 @@ struct SmokeAlarmSharedCasesTests {
         var yes = 0, no = 0
         for item in table["cases"] as! [[String: Any]] {
             var sound = build(item["signal"] as! [[String: Any]])
+            if let echo = item["echo"] as? [String: Any] {
+                let delay = echo["delaySamples"] as! Int
+                let gain = Float(number(echo["gain"]))
+                for i in delay..<sound.count { sound[i] += gain * sound[i - delay] }
+                // Verify that the first gap really contains a fading tail.
+                let end = rate / 10
+                let first = sound[end..<(end + delay)].map { abs($0) }.max()!
+                let next = sound[(end + delay)..<(end + 2 * delay)].map { abs($0) }.max()!
+                #expect(first > 0 && abs(next / first - gain) < 0.001)
+            }
             if let level = item["noise"] { sound = withNoise(sound, number(level), seed: UInt64(table["noiseSeed"] as! Int)) }
             let heard = heardAt(sound, chunk: table["chunk"] as! Int, add: listen())
             let id = item["id"] as! String
