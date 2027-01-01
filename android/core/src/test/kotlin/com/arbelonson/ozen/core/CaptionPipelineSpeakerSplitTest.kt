@@ -82,6 +82,33 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun addedReplyWords() = runTest {
+        repeat(64) { seed ->
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            val question = listOf(
+                "Can you come", "Ready", "Need help", "Is the train here", "Can you come on Friday",
+                "Will it rain", "Did Jo call", "Is it 50",
+            )[seed / 8]
+            engine.say(id, question)
+            audio.window(voiceA)
+            engine.say(id, "$question sorry")
+            audio.window(voiceB)
+            audio.window(voiceB)
+            assertEquals(2, pipeline.segments.size)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            assertNotEquals(speakers[0], speakers[1])
+            val head = question + if (seed % 2 == 0) "?" else ""
+            val reply = listOf("No,", "No thanks,", "Not today,", "Well,")[seed / 2 % 4] + " sorry."
+            engine.say(id, "$head $reply", final = true)
+            assertEquals(listOf(head, reply), pipeline.segments.map { it.text })
+            assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun removedBeforeForcedCut() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })

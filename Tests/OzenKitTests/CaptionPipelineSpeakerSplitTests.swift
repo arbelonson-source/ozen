@@ -103,6 +103,26 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: texts, speakers: speakers)
     }
 
+    @Test func addedReplyWords() async throws {
+        for seed in 0..<64 {
+            let (pipeline, engine, audio) = await start()
+            defer { pipeline.stop() }
+            let question = ["Can you come", "Ready", "Need help", "Is the train here", "Can you come on Friday",
+                            "Will it rain", "Did Jo call", "Is it 50"][seed / 8]
+            let id = await startLine(pipeline, engine, audio, text: question, voice: voiceA)
+            pipeline.handle(token: token(id, question + " sorry"))
+            audio.push(voiceB)
+            audio.push(voiceB)
+            try #require(await eventually { pipeline.segments.count == 2 })
+            let speakers = pipeline.segments.map(\.speakerClusterID)
+            #expect(speakers[0] != speakers[1])
+            let head = question + (seed % 2 == 0 ? "?" : "")
+            let reply = ["No,", "No thanks,", "Not today,", "Well,"][seed / 2 % 4] + " sorry."
+            pipeline.handle(token: token(id, head + " " + reply, final: true))
+            try checkSaved(pipeline, texts: [head, reply], speakers: speakers)
+        }
+    }
+
     @Test func announceCorrectedPrice() async throws {
         let (pipeline, engine, audio) = await start()
         defer { pipeline.stop() }

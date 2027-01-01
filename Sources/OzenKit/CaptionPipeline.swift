@@ -3648,7 +3648,7 @@ public final class CaptionPipeline {
 
     // Align the entire draft, including the replies. A cut is a position in
     // the final, never a reason to keep words from an earlier pass.
-    private static func finalCuts(_ cuts: [Int], draft: [String], final: [String]) -> [Int] {
+    private static func finalCuts(_ cuts: [Int], draft: [String], final: [String], raw: [Substring]) -> [Int] {
         let m = draft.count, n = final.count
         guard m <= 1_000_000 / max(1, n) else { return cuts.map { min($0, n) } }
         var cost = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
@@ -3677,8 +3677,10 @@ public final class CaptionPipeline {
                     j += 1
                 }
             }
-            // Extra words before the next speaker's unchanged opening
-            // complete the current line.
+            // A complete question keeps its boundary. New words such as
+            // “No” before “sorry” start the answer.
+            if j > 0, let last = raw[j - 1].last, ".!?؟。！？".contains(last) { return j }
+            if cut == cuts.first, j == cut, draft.prefix(cut).elementsEqual(final.prefix(j)) { return j }
             while i == cut, j < n, draft[i] != final[j], cost[i][j] == 1 + cost[i][j + 1],
                   cost[i][j] != 1 + cost[i + 1][j + 1] {
                 j += 1
@@ -3692,7 +3694,7 @@ public final class CaptionPipeline {
         let ids = [id] + route.parts
         guard !raw.isEmpty, ids.allSatisfy({ !withheldLines.contains($0) && stabilizer.segment(id: $0) != nil }) else { return nil }
         let cuts = Self.finalCuts(route.cuts, draft: (route.spoken + route.reply).map { $0.lowercased() },
-                                  final: Self.comparableWords(text.lowercased()))
+                                  final: Self.comparableWords(text.lowercased()), raw: raw)
         var start = 0
         for (line, end) in zip(ids, cuts + [raw.count]) {
             defer { start = end }
