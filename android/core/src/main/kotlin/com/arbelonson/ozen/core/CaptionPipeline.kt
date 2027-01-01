@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -626,8 +627,18 @@ class CaptionPipeline(
                             // End the audio but keep the last reply for live captions.
                             finishing?.cancel()
                             finishing = active.second
-                            active.first.close()
                             origin = position
+                            active.first.close()
+                            if (engine.kind == TranscriptionEngineKind.AppleSpeech) {
+                                // Android needs the previous recognizer released first.
+                                // The fan-out holds 3,000 chunks (normally 25 in this wait).
+                                val previous = active.second
+                                if (withTimeoutOrNull(2_500L) { previous.join() } == null) {
+                                    // Pause already bounds both readers with one four-second deadline.
+                                    if (pausedRun == run) previous.join() else previous.cancelAndJoin()
+                                }
+                                finishing = null
+                            }
                             active = request(origin)
                         }
                         active.first.trySend(chunk)

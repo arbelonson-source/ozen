@@ -153,6 +153,7 @@ class ConversationSaverReplayTest {
                     if (row.endsWith("after")) speech()
                     old.send(TranscriptToken(UUID.randomUUID(), "Private appointment", true, now(),
                         speechStartSample = if (timed) 0 else null, speechEndSample = if (timed) 24_000 else null))
+                    if (kind == TranscriptionEngineKind.AppleSpeech) old.close()
                     testScheduler.runCurrent()
                     if (row.endsWith("before")) speech()
                     home.words("Lunch is ready", 24_000)
