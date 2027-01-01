@@ -6,11 +6,12 @@ import time
 
 import numpy as np
 import soundfile as sf
-import websockets
+
+import wait_ready
 
 RATE = 16_000
 CHUNK = 688
-USAGE = "usage: python try_server.py ws://localhost:8765 CODE speech.wav [reference.txt]"
+USAGE = "usage: python try_server.py ws://localhost:8765 CODE_FILE speech.wav [reference.txt]"
 
 
 def normalized(text):
@@ -35,7 +36,7 @@ async def main(url, token, wav, reference=None):
         raise SystemExit(f"{wav} is {rate} Hz; this needs 16 kHz mono")
     finals, first_words, delays = [], [], []
     live = 0
-    async with websockets.connect(url, max_size=2**22) as ws:
+    async with wait_ready.direct_connection(url) as ws:
         await ws.send(json.dumps({"type": "hello", "version": 1, "token": token, "language": "he", "vocabulary": []}))
         reply = json.loads(await ws.recv())
         if reply.get("type") != "ready":
@@ -89,4 +90,4 @@ async def main(url, token, wav, reference=None):
 if __name__ == "__main__":
     if not 4 <= len(sys.argv) <= 5:
         raise SystemExit(USAGE)
-    asyncio.run(main(*sys.argv[1:]))
+    asyncio.run(main(sys.argv[1], wait_ready.read_code(sys.argv[2]), *sys.argv[3:]))

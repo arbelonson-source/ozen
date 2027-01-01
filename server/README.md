@@ -504,7 +504,7 @@ with your actual Funnel address.
 ## Checking it
 
 ```
-cd ~/ozen-server && venv/bin/python try_server.py ws://localhost:8765 "$(cat pairing-code)" some-hebrew-16k.wav
+cd ~/ozen-server && venv/bin/python try_server.py ws://localhost:8765 pairing-code some-hebrew-16k.wav
 ```
 
 This sends a 16 kHz recording to the server in real time, the way the phone sends
