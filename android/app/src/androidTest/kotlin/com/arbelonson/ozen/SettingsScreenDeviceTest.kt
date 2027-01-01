@@ -35,6 +35,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -1150,12 +1151,20 @@ class SettingsScreenDeviceTest {
     fun theColoursChosenInSettingsAreSavedAndTheSampleLineShowsThem() {
         app.settings.change { it.display = DisplayPreferences.default }
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Black on white").performScrollTo().performClick()
+        compose.onNodeWithTag("colorsRow").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasText("Black on white") and hasAnyAncestor(isDialog())).performScrollTo().assertHasClickAction().performClick()
+        compose.onNode(hasText("Black on white") and hasAnyAncestor(isDialog())).assertIsSelected()
+        compose.onNodeWithTag("closeColors").performClick()
+        compose.onNodeWithTag("colorsRow").assert(hasText("Black on white"))
         assertEquals(DisplayPreferences.Theme.Light, app.settings.current.value.display.theme)
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("Hello, Grandma", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(Color.Black, layouts.single().layoutInput.style.color)
-        compose.onNodeWithText("Yellow on black").performScrollTo().performClick()
+        compose.onNodeWithTag("colorsRow").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasText("Yellow on black") and hasAnyAncestor(isDialog())).performScrollTo().assertHasClickAction().performClick()
+        compose.onNode(hasText("Yellow on black") and hasAnyAncestor(isDialog())).assertIsSelected()
+        compose.onNodeWithTag("closeColors").performClick()
+        compose.onNodeWithTag("colorsRow").assert(hasText("Yellow on black"))
         assertEquals(DisplayPreferences.Theme.HighContrast, app.settings.current.value.display.theme)
     }
 

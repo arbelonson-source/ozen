@@ -1214,7 +1214,7 @@ internal fun ConversationScreen(
                     val room = maxHeight
                     val largeText = LocalDensity.current.fontScale >= 1.3f
                     val shortWindow = shortHistoryWindow()
-                    val compact = shortWindow || room < 480.dp || maxWidth < 600.dp
+                    val compact = shortWindow || room < 480.dp || maxWidth < 300.dp
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                         // Held above the lines, unlike the name: opened at a line far
                         // down, the conversation can still be shared, named or deleted,

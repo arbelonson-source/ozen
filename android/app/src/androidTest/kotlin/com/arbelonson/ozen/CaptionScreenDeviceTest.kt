@@ -1165,7 +1165,7 @@ class CaptionScreenDeviceTest {
             assertTrue("the quick phrase was never said", within(10_000) { app.captions.isSpeaking })
             assertTrue(within(15_000) { !app.captions.isSpeaking })
 
-            compose.onNodeWithText("Close").performScrollTo().performClick()
+            compose.onNodeWithText("Close").assertIsDisplayed().assertHasClickAction().assertIsEnabled().performClick()
             compose.onNodeWithText("Say something").assertDoesNotExist()
             // The keyboard the Say screen had up slides away over the bottom
             // row; a press before it has gone lands on the keyboard.
@@ -1202,7 +1202,7 @@ class CaptionScreenDeviceTest {
             compose.onNodeWithText("Slower, please").performScrollTo().performClick()
             assertTrue("the quick phrase was never said", within(10_000) { app.captions.isSpeaking })
             assertTrue("never finished", within(15_000) { !app.captions.isSpeaking })
-            compose.onNodeWithText("Close").performScrollTo().performClick()
+            compose.onNodeWithText("Close").assertIsDisplayed().assertHasClickAction().assertIsEnabled().performClick()
             compose.onNodeWithText("Say something").assertDoesNotExist()
             assertWithin(40_000, { "the phone's voice was still held after the Say screen closed" }) { voice.isResting }
 
@@ -1278,7 +1278,7 @@ class CaptionScreenDeviceTest {
                     val label = "$language rotation $rotation: field ${field.left.toInt()}..${field.right.toInt()} of $width, bar insets left ${inset.first} right ${inset.second}"
                     if (inset.first + inset.second == 0) problems += "$label (no side bar to test against)"
                     if (field.left < inset.first || field.right > width - inset.second) problems += label
-                    compose.onNodeWithText(tr("סגירה", "Close")).performScrollTo().performClick()
+                    compose.onNodeWithText(tr("סגירה", "Close")).assertIsDisplayed().assertHasClickAction().assertIsEnabled().performClick()
                     compose.waitUntil(5_000) { compose.onAllNodesWithText(tr("להגיד משהו", "Say something")).fetchSemanticsNodes().isEmpty() }
                     compose.waitUntil(5_000) {
                         compose.runOnUiThread { (ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) == 0 }
