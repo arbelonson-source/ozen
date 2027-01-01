@@ -233,13 +233,16 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
             toldCause = nil
             if !isEnabled { return withdrawIfPosted(now: now) }
         }
-        if isEnabled, cause.isSoundWarning, soundAlertsDelivered, soundAlertsRecoveredAt.map({ now - $0 <= Self.soundAlertsWindow }) ?? true {
+        if isEnabled, cause.isSoundWarning, keepsDeliveredNotice(now: now) {
             soundAlertsRecoveredAt = nil
             toldCause = cause
             let action = Self.action(for: cause)
             guard shownAction != action else { return nil }
             shownAction = action
-            return .revise(Self.content(for: cause))
+            let content = Self.content(for: cause)
+            guard action == .checkMicrophone, !realerted else { return .revise(content) }
+            realerted = true
+            return .realert(content)
         }
         if isEnabled, posted, !postedAsSchedule, !Self.isDelayed(cause), let shown = postedContent {
             let content = Self.content(for: cause)
@@ -299,8 +302,8 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
         return max(Self.soundAlertsMinimumDelay, min(Self.soundAlertsDelay, Self.soundAlertsDelay - used))
     }
 
-    /// Sound alerts work again. A notice that already went out stays until
-    /// they have worked for the whole window; otherwise it is dropped as usual.
+    /// A notice that already went out stays until
+    /// sound alerts have worked for the whole window; otherwise it is dropped as usual.
     private mutating func keepsDeliveredNotice(now: TimeInterval) -> Bool {
         if !soundAlertsDelivered, posted, let since = soundAlertsScheduledAt, now - since >= soundAlertsScheduledDelay {
             soundAlertsDelivered = true
