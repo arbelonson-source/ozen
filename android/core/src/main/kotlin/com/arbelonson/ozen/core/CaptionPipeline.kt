@@ -3385,6 +3385,7 @@ class CaptionPipeline(
         var i = 0
         var j = 0
         return cuts.map { cut ->
+            val lineStart = j
             while (i < cut && j < n) {
                 // After a shortened, heavily rewritten head, keep the last
                 // word for the reply if both placements cost the same.
@@ -3410,7 +3411,7 @@ class CaptionPipeline(
             val added = final[j]
             val period = raw[j - 1].last() == '.'
             val title = period && left in listOf("mr", "mrs", "ms", "dr", "prof")
-            val marker = period && left.isNotEmpty() && left.all(Char::isDigit)
+            val marker = j == lineStart + 1 && period && left.isNotEmpty() && left.all(Char::isDigit)
             val number = left.any(Char::isDigit) || NumberWordProfile.isCountingWordInAnyLanguage(left)
             val unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
             val courtesy = left in listOf("yes", "no", "כן", "לא") && added in listOf("please", "thanks", "בבקשה", "תודה")

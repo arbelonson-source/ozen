@@ -3753,7 +3753,9 @@ public final class LiveCaptionViewModel {
         defer { refreshSavingTrouble() }
         guard let segment = pipeline.segments.first(where: { $0.id == segmentID }) else {
             guard sessionID != historySessionID else { return false }
-            return historyWriter.toggleStarNow(sessionID: sessionID, segmentID: segmentID, keepingRefused: false, to: wanted) != nil
+            guard let starred = historyWriter.toggleStarNow(sessionID: sessionID, segmentID: segmentID, keepingRefused: false, to: wanted) else { return false }
+            if starred { starredSegmentIDs.insert(segmentID) } else { starredSegmentIDs.remove(segmentID) }
+            return true
         }
         let had = starredSegmentIDs.contains(segmentID)
         setStar(segment, to: wanted ?? !had)
@@ -3876,7 +3878,7 @@ public final class LiveCaptionViewModel {
         if !earlierLineIDs.contains(lineID) { return excluded ? nil : historySessionID }
         guard let closed = closedHistorySessions.last(where: { $0.lines.contains { $0.id == lineID } }) else { return nil }
         // Navigation opens the saved prefix. A problem report refers to the full line on screen.
-        guard !excluded || (includingPublicPrefix && closed.frozen) else { return nil }
+        guard closed.frozen ? includingPublicPrefix : !excluded else { return nil }
         return closed.id
     }
 

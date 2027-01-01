@@ -7,6 +7,7 @@ import Testing
 @MainActor
 struct HiddenVoiceHistoryTests {
     @Test func frozenWords() async throws {
+        var reported = 0, lostStars = 0, starred = 0
         var changed = 0, leaked = 0, seed = 1453
         func draw(_ n: Int) -> Int {
             seed = seed * 48271 % 2147483647
@@ -26,7 +27,8 @@ struct HiddenVoiceHistoryTests {
             let cloud = FakeEngine(kind: .cloud), phone = FakeEngine(kind: .whisperKit)
             let now = Date().timeIntervalSince1970
             let (pipeline, audio, _) = makePipeline(engines: [.cloud: cloud, .whisperKit: phone], now: { now })
-            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+            let journal = SessionJournal(fileURL: root.appendingPathComponent("events"))
+            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history, journal: journal)
             await model.start()
             defer { pipeline.stop() }
             let id = UUID()
@@ -53,6 +55,7 @@ struct HiddenVoiceHistoryTests {
                 try await hear(-0.5)
             }
             let owner = try #require(model.savedConversationID(holdingLineAt: 0))
+            let frozen = model.segments
             var expected = model.segments.map(\.text)
             model.saveHistory = false
             if turn % 2 == 0 { _ = pipeline.replaceText(ofSegment: finished, with: "private replacement") }
@@ -68,6 +71,16 @@ struct HiddenVoiceHistoryTests {
             try await hear(0.25)
             say(UUID(), "private speech", true)
             model.saveHistory = true
+            if turn % 10 == 0 {
+                model.markProblem(heldLine: turn % 20 == 0 ? model.segments.first : nil)
+                if journal.entries().contains(where: { ProblemSnapshot.isCaptionLine($0.text) }) { reported += 1 }
+                #expect(model.savedConversationID(holdingLineAt: 0) == owner)
+            }
+            let gone = frozen.first { old in !model.segments.contains { $0.id == old.id } }
+            if let gone {
+                try #require(model.toggleStarInHistory(sessionID: owner, segmentID: gone.id))
+                starred += 1
+            }
             if turn % 3 != 2 {
                 let shown = model.segments.map(\.text)
                 _ = model.applyWordFix(WordFix(heard: "settled", written: "fixed"), always: true, lineID: finished, sessionID: turn % 3 == 0 ? owner : nil)
@@ -94,6 +107,7 @@ struct HiddenVoiceHistoryTests {
                 expected[0] = "fixed"
             }
             let record = try #require(reopened.load(id: owner))
+            if let gone, !record.segments.contains(where: { $0.id == gone.id && $0.isStarred }) { lostStars += 1 }
             if record.segments.map(\.text) != expected { changed += 1 }
             if turn % 20 == 0 {
                 let exported = try #require(TranscriptHistoryStore.exportAllText([record], utcOffsetAt: { _ in 0 }, marksUncertain: false))
@@ -103,6 +117,9 @@ struct HiddenVoiceHistoryTests {
                 reopened.load(id: file.id)?.segments.contains { $0.text.contains("private") } == true
             }) { leaked += 1 }
         }
+        #expect(reported == 0)
+        #expect(starred > 0)
+        #expect(lostStars == 0)
         #expect(changed == 0)
         #expect(leaked == 0)
     }

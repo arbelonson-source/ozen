@@ -10,6 +10,9 @@ import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SerialQueue
 import com.arbelonson.ozen.core.SettingsStore
+import com.arbelonson.ozen.core.SessionJournal
+import com.arbelonson.ozen.core.PipelineStats
+import com.arbelonson.ozen.core.ProblemSnapshot
 import com.arbelonson.ozen.core.TranscribedLine
 import com.arbelonson.ozen.core.TranscriptHistoryStore
 import com.arbelonson.ozen.core.TranscriptHistoryWriter
@@ -128,6 +131,7 @@ class ConversationSaverTest {
     fun frozenWords() {
         settings.saveHistory = true
         start()
+        val journal = SessionJournal(File(folder, "journal"))
         val random = kotlin.random.Random(1453)
         val reopened = TranscriptHistoryWriter(TranscriptHistoryStore(folder))
         val rules = SettingsLists(SettingsHolder(SettingsStore(File(folder, "settings.json")), writer = { it.run() }))
@@ -151,6 +155,14 @@ class ConversationSaverTest {
             }
             if (!settings.saveHistory) say("private speech")
             saver.switchSaving(true)()
+            if (turn % 10 == 0) {
+                val report = ProblemSnapshot.lines(settings, null, null, PipelineStats(), lines, "-", 0,
+                    held = if (turn % 20 == 0) lines.first() else null, conversationId = saver.currentId,
+                    conversationOf = { saver.conversationOfLine(lines.indexOf(it)) })
+                report.forEach { journal.append(it, clock) }
+                assertFalse(report.any(ProblemSnapshot::isCaptionLine))
+                assertEquals(owner, saver.savedConversation(0))
+            }
             if (turn % 3 != 2) {
                 val fix = WordFix("PIN", "code")
                 if (turn % 3 == 0) {
@@ -188,7 +200,41 @@ class ConversationSaverTest {
             saver.delete(owner)
             if (lines.isNotEmpty()) saver.clear { lines.clear() }
         }
+        assertFalse(journal.entries().any { it.text.contains("private") })
         assertEquals(listOf(0, 0), listOf(changed, privateFiles))
+    }
+
+    @Test
+    fun offReachesDiskBeforeWaitingForHistory() {
+        val queue = SerialQueue()
+        val file = File(folder, "settings.json")
+        val holder = SettingsHolder(SettingsStore(file))
+        holder.changeInTurn { it.saveHistory = true }()
+        val stored = CountDownLatch(1)
+        val history = ConversationSaver(
+            writer = TranscriptHistoryWriter(store, queue), lines = { lines.toList() }, isListening = { true },
+            settings = { holder.current.value }, transcribing = { settings }, speakerName = { null }, inputName = { null },
+            startNewConversation = {}, scope = scope, saveHistoryInTurn = { on ->
+                holder.changeInTurn { it.saveHistory = on }.let { save ->
+                    {
+                        save()
+                        stored.countDown()
+                    }
+                }
+            },
+        )
+        history.listeningChanged()
+        say("public")
+        queue.suspend()
+        val finish = history.switchSaving(false)
+        val worker = thread { finish() }
+        try {
+            assertTrue(stored.await(2, TimeUnit.SECONDS))
+            assertFalse(SettingsStore(file).load().saveHistory)
+        } finally {
+            queue.resume()
+            worker.join()
+        }
     }
 
     @Test

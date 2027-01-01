@@ -3656,6 +3656,7 @@ public final class CaptionPipeline {
         }
         var i = 0, j = 0
         return cuts.map { cut in
+            let lineStart = j
             while i < cut && j < n {
                 // After a shortened, heavily rewritten head, keep the last
                 // word for the reply if both placements cost the same.
@@ -3678,7 +3679,7 @@ public final class CaptionPipeline {
             let left = final[j - 1], added = final[j]
             let period = raw[j - 1].last == "."
             let title = period && ["mr", "mrs", "ms", "dr", "prof"].contains(left)
-            let marker = period && !left.isEmpty && left.allSatisfy(\.isNumber)
+            let marker = j == lineStart + 1 && period && !left.isEmpty && left.allSatisfy(\.isNumber)
             let number = left.contains(where: { $0.isNumber }) || NumberWordProfile.isCountingWordInAnyLanguage(left)
             let unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
             let courtesy = ["yes", "no", "כן", "לא"].contains(left) && ["please", "thanks", "בבקשה", "תודה"].contains(added)
