@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 
@@ -221,7 +222,12 @@ class CaptionPipelineCorrectedLineVoiceTest {
 
     @Test
     fun `a corrected line stays corrected when captions pause`() = runTest {
-        staysCorrected { pipeline.pause() }
+        staysCorrected {
+            pipeline.pause()
+            assertEquals("Yossi", name(0))
+            // The last reply has up to four seconds to arrive; its line closes then.
+            delay(4_001)
+        }
     }
 
     @Test
