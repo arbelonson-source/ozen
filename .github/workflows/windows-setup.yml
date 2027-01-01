@@ -226,6 +226,23 @@ jobs:
               Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
               Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
           }
+      - name: Show every network before changing its category
+        shell: powershell
+        run: |
+          $text = Get-Content -Raw server\setup-windows.ps1
+          $first = $text.IndexOf('$publicNets =')
+          $last = $text.IndexOf('# Asleep', $first)
+          function Get-NetConnectionProfile {
+              foreach ($name in 'Home Wi-Fi', 'Wired connection') {
+                  [pscustomobject]@{Name=$name; NetworkCategory='Public'}
+              }
+          }
+          function Ask($message) {
+              $script:question = $message
+              return $false
+          }
+          & ([scriptblock]::Create($text.Substring($first, $last - $first)))
+          if ($question -notmatch 'Home Wi-Fi' -or $question -notmatch 'Wired connection') { throw 'Missing network name' }
       - name: Uninstall removes what setup created, and only that
         shell: powershell
         run: |

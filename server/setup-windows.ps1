@@ -379,13 +379,14 @@ if (-not (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorActio
 # doesn't apply and the phone at home finds nothing.
 $publicNets = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
 if ($publicNets.Count -gt 0) {
-    if (Ask ("Windows treats this computer's network ($($publicNets[0].Name)) as a public one, so the phone on the home Wi-Fi can't reach it.`n`n" +
-            "Is this your home network? Choose Yes to mark it as a home (private) network. Choose No if this is a cafe, office or other shared network.")) {
+    $names = $publicNets.Name -join "`n"
+    if (Ask ("Windows marks these networks as public, so the phone may not reach this computer:`n$names`n`n" +
+            "Choose Yes to mark all of them as private. Choose No if any is a cafe, office or other shared network.")) {
         $publicNets | ForEach-Object { Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private -ErrorAction SilentlyContinue }
     } elseif ($Quiet) {
         # A quiet re-run asks nothing, but a network Windows re-filed as
         # public (after a new router, say) still has to be reported.
-        Tell "Warning: Windows treats the network $($publicNets[0].Name) as public, so a phone on it can't reach this computer. Run the setup without -Quiet to fix it." 'Warning'
+        Tell "Warning: Windows marks these networks as public:`n$names`nA phone on them may not reach this computer. Run the setup without -Quiet to fix it." 'Warning'
     }
 }
 # Asleep, the computer answers nothing, and nothing wakes it for the phone.
