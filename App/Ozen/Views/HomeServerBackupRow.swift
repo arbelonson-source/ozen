@@ -13,7 +13,7 @@ struct HomeServerBackupRow: View {
                 EmptyView()
             case .ready:
                 statusLabel(status, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.readable(.green))
+                    .foregroundStyle(.primary)
             case .heldAfterCrash:
                 note(Self.message(status) ?? "")
             case .missing(let megabytes):
@@ -50,7 +50,7 @@ struct HomeServerBackupRow: View {
                 note(languageNote)
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(OzenButtonStyle())
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("homeServerBackupRow")
         .confirmationDialog(tr("להוריד את המודל בחבילת הגלישה?", "Download the model over cellular data?"), isPresented: $confirmingCellular, titleVisibility: .visible) {
@@ -90,7 +90,7 @@ struct HomeServerBackupRow: View {
 
     private func statusLabel(_ status: BackupModelStatus, systemImage: String) -> some View {
         let message = Self.message(status) ?? ""
-        return Text("\(Image(systemName: systemImage)) \(message)")
+        return Text(message)
             .accessibilityLabel(message)
     }
 

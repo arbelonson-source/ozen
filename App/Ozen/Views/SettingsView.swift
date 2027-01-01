@@ -570,7 +570,7 @@ struct SettingsView: View {
                     cloudKeyCheckLabel(cloudKeyCheck)
                 } else {
                     Text(tr("מפתח שמור בטלפון", "Key saved on the phone"))
-                        .foregroundStyle(.readable(.green))
+                        .foregroundStyle(.primary)
                 }
             } else {
                 Text(tr("המפתח הוא קוד ארוך שמקבלים באתר של %1 אחרי שפותחים שם חשבון.", "A key is a long code you get from the %1 website after opening an account there.", args: ["\(viewModel.settings.cloudProvider.name)"]))
@@ -706,7 +706,7 @@ struct SettingsView: View {
             }
             if hasHomeServerCode {
                 Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"))
-                    .foregroundStyle(.readable(.green))
+                    .foregroundStyle(.primary)
             }
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
@@ -862,7 +862,7 @@ struct SettingsView: View {
         switch check {
         case .connected:
             Text(text)
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(.primary)
         case .codeRefused, .pairingChanged:
             Text(text)
                 .foregroundStyle(.readable(.red))
@@ -1104,7 +1104,7 @@ struct SettingsView: View {
         switch result {
         case .accepted:
             Text(result.message)
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(.primary)
         case .rejected:
             Text(result.message)
                 .foregroundStyle(.readable(.red))

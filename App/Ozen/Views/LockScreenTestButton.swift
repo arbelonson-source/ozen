@@ -19,17 +19,17 @@ struct LockScreenTestButton: View {
                 Announcement.post(LockScreenTest.instructions)
             }
         } label: {
-            Label(
+            Text(
                 deadline == nil
                     ? tr("בדיקה שהתראה מגיעה כשהטלפון נעול", "Test that an alert arrives when the phone is locked")
-                    : LockScreenTest.instructions,
-                systemImage: deadline == nil ? "bell.and.waves.left.and.right" : "clock"
+                    : LockScreenTest.instructions
             )
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
+        .buttonStyle(OzenButtonStyle())
         .onChange(of: scenePhase, initial: true) { _, phase in
             deadline = phase == .background ? nil : AlertNotifier.shared.lockScreenTestDeadline
         }

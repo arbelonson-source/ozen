@@ -137,16 +137,15 @@ struct NightAlertStep: View {
             if dynamicTypeSize.isAccessibilitySize {
                 Text(title).font(.headline)
             } else {
-                Label(title, systemImage: image)
+                Text(title)
                     .font(.headline)
             }
             if let done {
-                Label(
-                    done ? tr("בוצע", "Item done") : tr("דורש טיפול", "Needs attention"),
-                    systemImage: done ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
+                Text(
+                    done ? tr("בוצע", "Item done") : tr("דורש טיפול", "Needs attention")
                 )
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.readable(done ? .green : .orange))
+                .foregroundStyle(done ? OzenPalette.ink : OzenPalette.amber)
             }
             Text(text)
                 .foregroundStyle(.readable(.secondary))

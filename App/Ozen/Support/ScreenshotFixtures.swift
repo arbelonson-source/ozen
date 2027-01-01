@@ -123,6 +123,9 @@ enum ScreenshotFixtures {
             synthesizer: ProcessInfo.processInfo.arguments.contains("-uiTestHoldReply") ? HeldReplyVoice() : nil
         )
 
+        if ProcessInfo.processInfo.arguments.contains("-uiTestPlainStrong") {
+            viewModel.display.highContrastButtons = true
+        }
         switch variant {
         case .onboardingFromPhone:
             return viewModel

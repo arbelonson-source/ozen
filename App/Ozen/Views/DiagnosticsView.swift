@@ -44,7 +44,7 @@ struct DiagnosticsView: View {
         Form {
             Section {
                 ShareLink(item: report.text, subject: Text(tr("דוח אבחון של אוזן", "Ozen diagnostics report"))) {
-                    Label(tr("שליחת הדוח", "Send report"), systemImage: "square.and.arrow.up")
+                    Text(tr("שליחת הדוח", "Send report"))
                 }
                 .disabled(!report.canShare)
                 Button {
@@ -52,7 +52,7 @@ struct DiagnosticsView: View {
                     PrivateClipboard.copy(report.text)
                     copied = true
                 } label: {
-                    Label(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Text(copied ? tr("הועתק", "Copied") : tr("העתקת הדוח", "Copy report"))
                 }
                 if viewModel.canSendReportToHomeServer {
                     Button {
@@ -65,11 +65,11 @@ struct DiagnosticsView: View {
                     } label: {
                         switch reportSentHome {
                         case true?:
-                            Label(tr("הדוח נשמר במחשב בבית", "Saved on the home computer"), systemImage: "checkmark")
+                            Text(tr("הדוח נשמר במחשב בבית", "Saved on the home computer"))
                         case false?:
-                            Label(tr("המחשב בבית לא קיבל את הדוח. נסו שוב", "The home computer didn’t get it. Try again"), systemImage: "exclamationmark.triangle")
+                            Text(tr("המחשב בבית לא קיבל את הדוח. נסו שוב", "The home computer didn’t get it. Try again"))
                         case nil:
-                            Label(tr("שליחת הדוח למחשב בבית", "Send the report to the home computer"), systemImage: "desktopcomputer")
+                            Text(tr("שליחת הדוח למחשב בבית", "Send the report to the home computer"))
                         }
                     }
                     .disabled(sendingHome)
@@ -131,7 +131,7 @@ struct DiagnosticsView: View {
                     problemClips = viewModel.problemAudio?.clips() ?? []
                     refreshReport()
                 } label: {
-                    Label(tr("לסמן בעיה עכשיו", "Mark a problem now"), systemImage: "exclamationmark.bubble")
+                    Text(tr("לסמן בעיה עכשיו", "Mark a problem now"))
                 }
                 ForEach(Array(journalLines.suffix(15).reversed().enumerated()), id: \.offset) { _, line in
                     logLine(line)
@@ -142,7 +142,7 @@ struct DiagnosticsView: View {
                         reloadJournal()
                         refreshReport()
                     } label: {
-                        Label(tr("מחיקת שורות הכתוביות שנשמרו כאן", "Delete the caption lines kept here"), systemImage: "trash")
+                        Text(tr("מחיקת שורות הכתוביות שנשמרו כאן", "Delete the caption lines kept here"))
                     }
                 }
             } header: {
@@ -157,7 +157,7 @@ struct DiagnosticsView: View {
                 Section {
                     ForEach(problemClips, id: \.self) { clip in
                         ShareLink(item: clip) {
-                            Label(Self.clipTitle(clip), systemImage: "waveform")
+                            Text(Self.clipTitle(clip))
                         }
                     }
                     .onDelete { offsets in

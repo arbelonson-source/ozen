@@ -23,8 +23,6 @@ struct AwayAlertsBlockedBanner: View {
             }
         } label: {
             iconLayout {
-                Image(systemName: "bell.slash.fill")
-                    .font(.system(size: iconSize, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
                     BannerTitle(AwayAlertsNotice.title(for: reach))
                     Text(AwayAlertsNotice.detail(for: reach))
@@ -37,11 +35,10 @@ struct AwayAlertsBlockedBanner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .frame(maxWidth: .infinity)
-            .background(Color.red.deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+            .background(OzenPalette.paper)
+        .foregroundStyle(OzenPalette.danger)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits([.isButton, .isHeader])

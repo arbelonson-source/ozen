@@ -18,14 +18,14 @@ struct NightAlertsRow: View {
         } label: {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(tr("התראות במהלך הלילה", "Alerts through the night"), systemImage: "moon.zzz")
+                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
                     Text(value).foregroundStyle(.secondary)
                 }
             } else {
                 LabeledContent {
                     Text(value).foregroundStyle(.secondary)
                 } label: {
-                    Label(tr("התראות במהלך הלילה", "Alerts through the night"), systemImage: "moon.zzz")
+                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
                 }
             }
         }

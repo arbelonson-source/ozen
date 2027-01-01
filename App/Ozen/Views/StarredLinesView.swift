@@ -126,7 +126,7 @@ struct StarredLinesView: View {
                         subject: Text(subject),
                         preview: SharePreview(subject)
                     ) {
-                        Label(tr("שיתוף", "Share"), systemImage: "square.and.arrow.up")
+                        Text(tr("שיתוף", "Share"))
                     }
                 }
             }
@@ -161,7 +161,7 @@ struct StarredLinesView: View {
         Button {
             PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
-            Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
+            Text(tr("העתקה", "Copy"))
         }
     }
 
@@ -203,7 +203,7 @@ struct StarredLinesView: View {
             onHistoryChanged()
             Task { await load() }
         } label: {
-            Label(tr("הסרת הסימון", "Remove the star"), systemImage: "star.slash")
+            Text(tr("הסרת הסימון", "Remove the star"))
         }
     }
 

@@ -79,9 +79,6 @@ struct SoundAlertsView: View {
 
     private func alertNote(_ message: String, systemImage: String) -> some View {
         iconAndText {
-            Image(systemName: systemImage)
-                .foregroundStyle(.readable(.orange))
-                .accessibilityHidden(true)
             Text(message)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -101,7 +98,7 @@ struct SoundAlertsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Label(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"), systemImage: "flashlight.off.fill")
+                Text(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"))
             }
             if advice != nil {
                 NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground)
@@ -143,13 +140,7 @@ struct SoundAlertsView: View {
                 .accessibilityHint(note ?? "")
             }
         } header: {
-            Label {
-                Text(Self.groupName(importance))
-            } icon: {
-                Image(systemName: Self.groupImage(importance))
-                    .foregroundStyle(.readable(Self.tint(importance)))
-                    .accessibilityHidden(true)
-            }
+            Text(Self.groupName(importance))
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
         }
@@ -179,8 +170,6 @@ struct SoundAlertsView: View {
             viewModel.flashCameraLight(for: vibration, importance: importance)
         } label: {
             iconAndText {
-                Image(systemName: "iphone.radiowaves.left.and.right")
-                    .accessibilityHidden(true)
                 Text(title)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -245,10 +234,6 @@ struct SoundEventLabel: View {
     var body: some View {
         let layout = BannerIconLayout.layout(at: dynamicTypeSize)
         layout {
-            Image(systemName: event.systemImage)
-                .accessibilityHidden(true)
-                .foregroundStyle(.readable(SoundAlertsView.tint(event.importance)))
-                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : iconWidth)
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.name)
                 if !isSupported {

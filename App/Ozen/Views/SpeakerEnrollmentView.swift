@@ -103,7 +103,7 @@ struct SpeakerEnrollmentView: View {
                 Button(action: record) {
                     actionLabel(tr("הקלטה ושמירה (%1 שניות)", "Record and save (%1 seconds)", args: ["\(NumberText.numeral(Int(targetSeconds)))"]), systemImage: "record.circle")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(OzenButtonStyle(kind: .main))
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || askingForMicrophone)
             } else {
                 recordingProgress
@@ -114,7 +114,7 @@ struct SpeakerEnrollmentView: View {
                     } label: {
                         actionLabel(tr("עצירה בלי לשמור", "Stop without saving"), systemImage: "stop.fill")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(OzenButtonStyle(kind: .grey))
                 }
             }
         }
@@ -148,7 +148,7 @@ struct SpeakerEnrollmentView: View {
             if dynamicTypeSize.isAccessibilitySize {
                 Text(title)
             } else {
-                Label(title, systemImage: systemImage)
+                Text(title)
             }
         }
         .font(.headline)
@@ -212,7 +212,7 @@ private struct SpeakerRecordingProgress: View {
             ZStack(alignment: .leading) {
                 Color.primary.opacity(contrast == .increased ? 0.36 : 0.16)
                 Rectangle()
-                    .fill(.readable(.blue))
+                    .fill(Color.primary)
                     .frame(width: geometry.size.width * CGFloat(fraction))
                     .animation(reduceMotion ? nil : .linear(duration: 0.08), value: fraction)
                 ForEach(1..<max(1, Int(targetSeconds / 5)), id: \.self) { interval in

@@ -72,7 +72,7 @@ struct KeywordAlertsView: View {
                         Button(role: .destructive) {
                             pendingDelete = alert
                         } label: {
-                            Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                            Text(tr("מחיקה", "Delete"))
                         }
                     }
                 }
@@ -87,7 +87,7 @@ struct KeywordAlertsView: View {
                             viewModel.addKeywordAlert(phrase: word)
                             Announcement.added(title)
                         } label: {
-                            Label(title, systemImage: "plus.circle")
+                            Text(title)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())

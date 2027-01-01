@@ -180,27 +180,25 @@ struct OnboardingView: View {
 
     private var welcomePage: some View {
         walkthroughPage(.welcome) {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text(tr("כתוביות בזמן אמת לכל שיחה.", "Live captions for conversation."))
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(OzenPalette.sky)
                 Text(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
                     .font(.body)
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            CaptionSizeControl(viewModel: viewModel, identifier: "onboardingTextSize")
-                .font(.body)
-                .tint(OzenPalette.teal)
-                .padding(12)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if viewModel.settings.engine == .homeServer {
-                Label(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."), systemImage: "desktopcomputer")
+                Text(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."))
                     .font(.body)
             } else if !viewModel.settings.audioLeavesPhone {
-                Label(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."), systemImage: "lock.shield")
+                Text(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."))
                     .font(.body)
             }
+            CaptionSizeControl(viewModel: viewModel, identifier: "onboardingTextSize")
+                .font(.body)
+                .padding(.top, 16)
         }
     }
 
@@ -271,7 +269,7 @@ struct OnboardingView: View {
             }
             if viewModel.settings.engine == .whisperKit {
                 if let missing = modelStorageShortfall {
-                    Label(tr("אין מספיק מקום בטלפון למודל הזה. צריך לפנות עוד %1.", "Not enough room on the phone for this model. %1 more needs to be freed up.", args: ["\(PhasePresentation.sizeText(megabytes: missing))"]), systemImage: "externaldrive.badge.exclamationmark")
+                    Text(tr("אין מספיק מקום בטלפון למודל הזה. צריך לפנות עוד %1.", "Not enough room on the phone for this model. %1 more needs to be freed up.", args: ["\(PhasePresentation.sizeText(megabytes: missing))"]))
                         .font(.callout)
                         .foregroundStyle(.readable(.red))
                 }
@@ -301,14 +299,14 @@ struct OnboardingView: View {
                 Task { await viewModel.setWhisperModel(variant, byHand: true) }
             }
             if let missing = modelStorageShortfall {
-                Label(tr("אין מספיק מקום בטלפון למודל הזה. צריך לפנות עוד %1.", "Not enough room on the phone for this model. %1 more needs to be freed up.", args: ["\(PhasePresentation.sizeText(megabytes: missing))"]), systemImage: "externaldrive.badge.exclamationmark")
+                Text(tr("אין מספיק מקום בטלפון למודל הזה. צריך לפנות עוד %1.", "Not enough room on the phone for this model. %1 more needs to be freed up.", args: ["\(PhasePresentation.sizeText(megabytes: missing))"]))
                     .font(.callout)
                     .foregroundStyle(.readable(.red))
             }
             Button {
                 Task { await checkPhone() }
             } label: {
-                Label(tr("בדיקת הטלפון הזה", "Test this phone"), systemImage: "speedometer")
+                Text(tr("בדיקת הטלפון הזה", "Test this phone"))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -318,13 +316,13 @@ struct OnboardingView: View {
             Button {
                 pickedModel = false
                 Task { await viewModel.setWhisperModel(viewModel.settings.recommendedWhisperVariant) }
-                withAnimation(reduceMotion ? nil : .default) { page += 1 }
+                withAnimation(nil) { page += 1 }
             } label: {
-                Label(PhoneModelLanguage.keepModelTitle(for: viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage), systemImage: "checkmark")
+                Text(PhoneModelLanguage.keepModelTitle(for: viewModel.settings.recommendedWhisperVariant, language: viewModel.settings.spokenLanguage))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .ozenGlassButton(prominent: true)
+            .ozenGlassButton()
             .controlSize(.large)
             .accessibilityIdentifier("onboardingModelKeepRecommended")
         }
@@ -353,14 +351,14 @@ struct OnboardingView: View {
             }
             switch microphone {
             case .granted:
-                Label(tr("המיקרופון מאושר", "Microphone approved"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.readable(.green))
+                Text(tr("המיקרופון מאושר", "Microphone approved"))
+                    .foregroundStyle(.primary)
                     .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("onboardingMicrophoneApproved")
                 Text(tr("ועוד דבר אחד: כשהטלפון בכיס או נעול, אוזן יכולה להודיע לכם על צלצול בדלת, על אזעקה או על קריאה בשמכם.", "One more thing: when the phone is in a pocket or locked, Ozen can notify you about a doorbell, an alarm, or your name."))
                 if let notificationReach {
-                    Label(OnboardingNotificationAdvice.message(notificationReach), systemImage: notificationReach == .full ? "checkmark.circle.fill" : "bell.slash")
-                        .foregroundStyle(.readable(notificationReach == .full ? .green : .secondary))
+                    Text(OnboardingNotificationAdvice.message(notificationReach))
+                        .foregroundStyle(.readable(notificationReach == .full ? .primary : .secondary))
                         .accessibilityIdentifier("onboardingNotificationsAnswered")
                     if OnboardingNotificationAdvice.showsSettingsButton(allowed: notificationReach == .full) {
                         Button {
@@ -368,7 +366,7 @@ struct OnboardingView: View {
                                 openURL(url)
                             }
                         } label: {
-                            Label(tr("פתיחת הגדרות הטלפון", "Open phone settings"), systemImage: "gear")
+                            Text(tr("פתיחת הגדרות הטלפון", "Open phone settings"))
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -379,7 +377,7 @@ struct OnboardingView: View {
                 }
             case .denied:
                 VStack(alignment: .leading, spacing: 12) {
-                    Label(tr("המיקרופון חסום", "Microphone blocked"), systemImage: "xmark.circle.fill")
+                    Text(tr("המיקרופון חסום", "Microphone blocked"))
                         .foregroundStyle(.readable(.red))
                         .font(.title3.weight(.semibold))
                     Text(tr("בלי מיקרופון אין כתוביות. אפשר לאשר גישה למיקרופון בהגדרות הטלפון.", "Without a microphone there are no captions. You can allow microphone access in the phone’s Settings."))
@@ -388,7 +386,7 @@ struct OnboardingView: View {
                             openURL(url)
                         }
                     } label: {
-                        Label(tr("פתיחת הגדרות הטלפון", "Open phone settings"), systemImage: "gear")
+                        Text(tr("פתיחת הגדרות הטלפון", "Open phone settings"))
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -452,7 +450,7 @@ struct OnboardingView: View {
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 } label: {
-                    Label(tr("פתיחת הגדרות הטלפון", "Open phone settings"), systemImage: "gear")
+                    Text(tr("פתיחת הגדרות הטלפון", "Open phone settings"))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
@@ -505,7 +503,6 @@ struct OnboardingView: View {
             }
         }
         .padding(16)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     // MARK: - Footer
@@ -536,14 +533,14 @@ struct OnboardingView: View {
                 Button {
                     finish()
                 } label: {
-                    Label(microphone == .denied ? tr("סיום", "Done") : tr("התחלה", "Start"), systemImage: microphone == .denied ? "checkmark" : "captions.bubble.fill")
+                    Text(microphone == .denied ? tr("סיום", "Done") : tr("התחלה", "Start"))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("onboardingFinishButton")
                 .ozenGlassButton(prominent: true)
-                .tint(OzenPalette.skyFill)
+                .tint(.primary)
                 .controlSize(.large)
             }
         }
@@ -564,7 +561,7 @@ struct OnboardingView: View {
     private var skipButton: some View {
         Button {
             if let languagePage = skipsToLanguage {
-                withAnimation(reduceMotion ? nil : .default) { page = languagePage }
+                withAnimation(nil) { page = languagePage }
             } else {
                 finish()
             }
@@ -585,7 +582,7 @@ struct OnboardingView: View {
             if let pendingPermission {
                 ask(pendingPermission)
             } else {
-                withAnimation(reduceMotion ? nil : .default) { page += 1 }
+                withAnimation(nil) { page += 1 }
             }
         } label: {
             Text(tr("הבא", "Next"))
@@ -597,10 +594,10 @@ struct OnboardingView: View {
         // the far side of .glassProminent, the identifier stopped
         // reaching XCUITest even though the button rendered and
         // worked fine -- unlike the caption screen's own buttons,
-        // which use .buttonStyle(.plain) and never had the issue.
+        // which use .buttonStyle(OzenButtonStyle()) and never had the issue.
         .accessibilityIdentifier("onboardingNextButton")
         .ozenGlassButton(prominent: true)
-        .tint(OzenPalette.skyFill)
+        .tint(.primary)
         .controlSize(.large)
         .disabled(requesting)
     }
@@ -649,7 +646,7 @@ struct OnboardingView: View {
         finishing = true
         Task {
             await viewModel.checkPhoneIfNeverChecked(modelPicked: pickedModel)
-            withAnimation(reduceMotion ? nil : .default) {
+            withAnimation(nil) {
                 viewModel.completeOnboarding(microphoneDenied: microphone == .denied)
             }
         }
@@ -761,13 +758,6 @@ private struct OnboardingSummaryRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: symbol)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(.tint)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(label).font(.subheadline).foregroundStyle(.secondary)
                 Text(value).font(.headline)
@@ -821,7 +811,7 @@ private struct OnboardingPage<Content: View>: View {
             .padding(.bottom, Self.dotsClearance)
             .onChange(of: reveal) { _, target in
                 guard let target else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                withAnimation(nil) {
                     switch target {
                     case .permission: proxy.scrollTo(Self.pageEnd, anchor: .bottom)
                     case .language(let language): proxy.scrollTo(language, anchor: compact ? .top : nil)
@@ -833,17 +823,14 @@ private struct OnboardingPage<Content: View>: View {
 
     private var pageContent: some View {
         VStack(alignment: .leading, spacing: compact ? 12 : 16) {
-            VStack(spacing: 10) {
-                if verticalSizeClass != .compact && dynamicTypeSize < .accessibility3 {
-                    OnboardingIllustration(symbol: symbol, active: active, compact: compact)
-                }
+            VStack(alignment: .leading, spacing: 10) {
                 Text(title)
                     .font(.largeTitle.bold())
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, compact ? 10 : 20)
             content
                 .font(.title3)
@@ -856,99 +843,6 @@ private struct OnboardingPage<Content: View>: View {
     }
 }
 
-private struct OnboardingIllustration: View {
-    let symbol: String?
-    let active: Bool
-    let compact: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @State private var appeared = false
-
-    private var settled: Bool { reduceMotion || (appeared && active) }
-    private var diameter: CGFloat { compact ? 48 : (symbol == nil ? 80 : 64) }
-    private var solid: Bool { reduceTransparency || contrast == .increased }
-    private var ink: Color { solid ? Color(.systemBackground) : .white }
-
-    @ViewBuilder private var badge: some View {
-        if solid {
-            Circle().fill(.primary)
-        } else {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [OzenPalette.skyFill, OzenPalette.tealFill],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-                .shadow(color: OzenPalette.skyFill.opacity(0.22), radius: 8, y: 4)
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if symbol == nil { wave(OzenPalette.sky).scaleEffect(x: -1, y: 1) }
-            badge
-                .frame(width: diameter, height: diameter)
-                .overlay {
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: diameter * 0.45, weight: .medium))
-                            .foregroundStyle(ink)
-                    } else {
-                        logo
-                    }
-                }
-                .scaleEffect(settled ? 1 : 0.84)
-                .animation(reduceMotion ? nil : .spring(duration: 0.46, bounce: 0.18), value: settled)
-            if symbol == nil { wave(OzenPalette.teal) }
-        }
-        .environment(\.layoutDirection, .leftToRight)
-        .onAppear { appeared = true }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func wave(_ color: Color) -> some View {
-        let heights: [CGFloat] = [10, 24, 40, 18, 30, 8]
-        return HStack(spacing: 4) {
-            ForEach(heights.indices, id: \.self) { index in
-                Capsule()
-                    .fill(solid ? Color.primary : color)
-                    .frame(width: 4, height: heights[index] * diameter / 80)
-                    .opacity(solid ? 1 : 0.9 - 0.12 * Double(index))
-                    .scaleEffect(x: 1, y: settled ? 1 : 0.2)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.22)
-                        .delay(0.035 * Double(index)), value: settled)
-            }
-        }
-    }
-
-    // Match the ear and two caption strokes in docs/assets/icon.svg.
-    private var logo: some View {
-        let scale = diameter / 1024
-        let ear = Path { path in
-            path.move(to: CGPoint(x: 352, y: 470))
-            path.addCurve(to: CGPoint(x: 530, y: 236), control1: CGPoint(x: 352, y: 330), control2: CGPoint(x: 430, y: 236))
-            path.addCurve(to: CGPoint(x: 700, y: 420), control1: CGPoint(x: 640, y: 236), control2: CGPoint(x: 700, y: 322))
-            path.addCurve(to: CGPoint(x: 610, y: 620), control1: CGPoint(x: 700, y: 520), control2: CGPoint(x: 640, y: 560))
-            path.addCurve(to: CGPoint(x: 500, y: 778), control1: CGPoint(x: 585, y: 670), control2: CGPoint(x: 590, y: 760))
-            path.addCurve(to: CGPoint(x: 386, y: 720), control1: CGPoint(x: 440, y: 790), control2: CGPoint(x: 400, y: 760))
-        }.applying(CGAffineTransform(scaleX: scale, y: scale))
-        return ZStack {
-            ear.stroke(solid ? ink : Color(red: 1, green: 0.792, blue: 0.157),
-                       style: StrokeStyle(lineWidth: 66 * scale, lineCap: .round))
-            VStack(alignment: .leading, spacing: 54 * scale) {
-                Capsule().frame(width: 180 * scale, height: 48 * scale)
-                Capsule().frame(width: 136 * scale, height: 48 * scale)
-            }
-            .foregroundStyle(solid ? ink : Color(red: 1, green: 0.973, blue: 0.902))
-            .scaleEffect(x: settled ? 1 : 0, y: 1, anchor: .leading)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(0.22), value: settled)
-            .position(x: 534 * scale, y: 461 * scale)
-        }
-        .frame(width: diameter, height: diameter)
-    }
-}
-
 private struct OnboardingRow: View {
     let symbol: String
     let text: String
@@ -956,33 +850,10 @@ private struct OnboardingRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.tint)
-                    .frame(width: 30)
-                    .accessibilityHidden(true)
-            }
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-}
-
-private struct OnboardingChoiceMark: View {
-    let selected: Bool
-    var symbol = "circle"
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Image(systemName: selected ? "checkmark.circle.fill" : symbol)
-            .font(.system(size: 23))
-            .foregroundStyle(selected ? OzenPalette.teal : Color.secondary)
-            .frame(width: 28)
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selected)
-            .accessibilityHidden(true)
     }
 }
 
@@ -994,8 +865,8 @@ private struct LanguageChoiceRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                OnboardingChoiceMark(selected: selected)
                 Text(name)
+                    .underline(selected)
                     .font(.title3.weight(selected ? .semibold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1003,17 +874,9 @@ private struct LanguageChoiceRow: View {
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(.secondarySystemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(selected ? OzenPalette.teal : .clear, lineWidth: 2)
-            )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -1029,8 +892,8 @@ private struct EngineCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    OnboardingChoiceMark(selected: selected, symbol: symbol)
                     Text(title)
+                        .underline(selected)
                         .font(.title3.weight(.semibold))
                 }
                 Text(subtitle)
@@ -1041,17 +904,9 @@ private struct EngineCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(selected ? OzenPalette.teal : .clear, lineWidth: 2)
-            )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

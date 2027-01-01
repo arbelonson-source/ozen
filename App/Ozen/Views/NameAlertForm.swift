@@ -39,13 +39,13 @@ struct AlertPhraseEntry: View {
                     .submitLabel(.done)
                     .onSubmit(add)
                 Button(action: add) {
-                    Label(actionTitle, systemImage: "plus")
+                    Text(actionTitle)
                         .labelStyle(ListActionLabel())
                         .lineLimit(nil)
                         .fixedSize(horizontal: !stacked, vertical: true)
                         .frame(maxWidth: stacked ? .infinity : nil)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(OzenButtonStyle(kind: .main))
                 .controlSize(.large)
                 .disabled(!canAdd)
             }
@@ -82,8 +82,8 @@ struct NameAlertForm: View {
                 VStack(spacing: 10) { suggestions }
             }
             if let addedText = AlertSuggestions.vibrationNote(for: viewModel.settings.keywordAlerts, in: viewModel.uiLanguage, captionLanguage: viewModel.settings.languageCode) {
-                Label(addedText, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.readable(.green))
+                Text(addedText)
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -125,12 +125,12 @@ struct NameAlertForm: View {
             viewModel.addKeywordAlert(phrase: word)
             Announcement.added(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
         } label: {
-            Label(AlertSuggestions.label(for: word, in: viewModel.uiLanguage), systemImage: added ? "checkmark" : "plus")
+            Text(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(OzenButtonStyle(kind: .grey))
         .controlSize(.large)
         .disabled(added)
         .accessibilityAddTraits(added ? .isSelected : [])

@@ -54,4 +54,24 @@ extension OzenScreenshotUITests {
             }
         }
     }
+
+    func testMicrophoneKeepsItsSpokenNameAtTheTopOfDisplay() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused", "-uiTestPlainStrong"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let microphone = app.buttons["micPickerButton"].firstMatch
+        XCTAssertTrue(microphone.waitForExistence(timeout: 10))
+        XCTAssertEqual(microphone.label, "Choose microphone")
+        XCTAssertTrue(microphone.isHittable)
+        XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
+        let size = app.descendants(matching: .any)["settingsTextSize"].firstMatch
+        XCTAssertTrue(size.exists)
+        XCTAssertLessThanOrEqual(microphone.frame.maxY, size.frame.minY)
+        microphone.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["micPickerScreen"].waitForExistence(timeout: 10))
+    }
 }

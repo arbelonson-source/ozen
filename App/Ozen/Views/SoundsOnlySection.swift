@@ -10,7 +10,7 @@ struct SoundsOnlySection: View {
                 Button {
                     Task { await viewModel.listenForSoundsOnly() }
                 } label: {
-                    Label(tr("התראות על צלילים בלבד, בלי כתוביות", "Sound alerts only, without captions"), systemImage: "ear.badge.waveform")
+                    Text(tr("התראות על צלילים בלבד, בלי כתוביות", "Sound alerts only, without captions"))
                 }
                 .disabled(!viewModel.canChooseSoundsOnly)
                 .accessibilityIdentifier("soundsOnlyButton")

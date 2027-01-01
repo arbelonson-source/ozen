@@ -171,6 +171,7 @@ struct FixWordSheet: View {
         let selected = picked?.contains(index) == true
         return Button { tap(index) } label: {
             Text(word)
+                .underline(selected)
                 .font(.body.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
@@ -182,17 +183,9 @@ struct FixWordSheet: View {
                 // 42.25 points under the finger. At 48, as Android's words
                 // to tap, it stays above 44 on every iPhone.
                 .frame(minWidth: 48, minHeight: 48)
-                .background(selected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                // The tint alone was hard to see with low vision or in a
-                // bright room.
-                .overlay {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 12).strokeBorder(.readable(.blue), lineWidth: 3)
-                    }
-                }
                 .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .accessibilityLabel(Text(CaptionSpeechText.label(before: "", caption: word, languageCode: languageCode)))
         .accessibilityHint(Self.wordHint(index: index, picked: picked))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -262,7 +255,7 @@ struct WordFixPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(tr("מה שייכתב", "Written"), systemImage: "captions.bubble")
+            Text(tr("מה שייכתב", "Written"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.readable(.secondary))
             Text(CaptionSpeechText.preview(text, languageCode: languageCode))
@@ -279,7 +272,7 @@ struct WordFixWarning: View {
     let note: String
 
     var body: some View {
-        Label(note, systemImage: "exclamationmark.circle")
+        Text(note)
             .font(.subheadline)
             .foregroundStyle(.readable(.red))
             .fixedSize(horizontal: false, vertical: true)
@@ -308,12 +301,12 @@ struct WordFixField: View {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Text(tr("ניקוי", "Clear"))
                         .foregroundStyle(.readable(.secondary))
                         .frame(minWidth: 48, minHeight: 48)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(OzenButtonStyle())
                 .accessibilityLabel(tr("ניקוי", "Clear"))
                 .accessibilityValue(title)
             }
@@ -346,7 +339,7 @@ struct WordEntryBox<Content: View>: View {
             .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(.readable(focused ? .blue : Color(.separator)), lineWidth: focused ? 2 : 1)
+                    .strokeBorder(.readable(focused ? .primary : Color.clear), lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
         }

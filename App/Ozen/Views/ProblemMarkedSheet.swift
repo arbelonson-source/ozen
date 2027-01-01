@@ -81,7 +81,7 @@ struct ProblemMarkedSheet: View {
     }
 
     private var sendLabel: some View {
-        Label(tr("שליחה למי שעוזר לכם", "Send to whoever helps you"), systemImage: "square.and.arrow.up")
+        Text(tr("שליחה למי שעוזר לכם", "Send to whoever helps you"))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)

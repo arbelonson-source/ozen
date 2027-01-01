@@ -40,7 +40,7 @@ struct CaptionWelcomeHeader: View {
                         .multilineTextAlignment(.leading)
                         .padding(.bottom, 12)
                 } label: {
-                    Label(tr("טיפים", "Tips"), systemImage: "lightbulb")
+                    Text(tr("טיפים", "Tips"))
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
