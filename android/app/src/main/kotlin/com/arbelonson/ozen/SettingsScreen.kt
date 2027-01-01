@@ -1,5 +1,8 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+import com.arbelonson.ozen.ui.wordWeight
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -565,19 +568,18 @@ private fun SettingsSectionMenu(sections: SettingsSections, scroll: ScrollState)
     Box {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .clickable(role = Role.Button) { open = true }
+                .wordFrame().clickable(role = Role.Button) { open = true }
                 .padding(horizontal = OzenSpacing.Page, vertical = OzenSpacing.Unit),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
                 tr("חלקי ההגדרות", "Settings sections"),
+                fontWeight = wordWeight(),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
-            Icon(Icons.Rounded.ExpandLess, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val input = LocalInputModeManager.current
@@ -633,9 +635,6 @@ private fun SettingsMenuChoice(title: String, current: Boolean, modifier: Modifi
                 modifier = Modifier.padding(vertical = OzenSpacing.Unit),
             )
         },
-        trailingIcon = if (current) {
-            { Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onSecondaryContainer) }
-        } else null,
         onClick = onClick,
     )
 }
@@ -652,177 +651,80 @@ internal fun CaptionSizeControl(display: DisplayPreferences, onSize: (Double) ->
     val drawnSize = DrawnCaptionSize.label(size.roundToInt().toDouble()) { with(density) { it.sp.toDp().value.toDouble() } }
     val sizeLabel = tr("גודל טקסט", "Text size")
     val look = CaptionTheme.of(display.theme, isSystemInDarkTheme(), phoneAsksForMoreContrast())
-    SettingsGroup(modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                LabelAndValue(
-                    label = { Text(sizeLabel, style = MaterialTheme.typography.bodyLarge) },
-                    value = {
-                        Text(
-                            "$drawnSize",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    },
-                    modifier = Modifier.clearAndSetSemantics {},
+    val compact = density.fontScale > 1.2f
+    val preview = @Composable {
+        var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
+        Text(
+            captionText(
+                tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
+                display.emphasizeNumbers,
+                look.text,
+                decimalComma = LocalDecimalComma.current,
+                languageCode = Localization.language.languageCode,
+                boxNumbers = look.boxesNumbers,
+            ),
+            onTextLayout = { sample = it },
+            color = look.text,
+            fontSize = size.sp,
+            lineHeight = (size * 1.25f).sp,
+            fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(look.background)
+                .then(if (compact) Modifier else Modifier.height(144.dp).verticalScroll(rememberScrollState()))
+                .padding(horizontal = OzenSpacing.Unit, vertical = 4.dp)
+                .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
+        )
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LabelAndValue(
+            label = { Text(sizeLabel, style = MaterialTheme.typography.bodyLarge) },
+            value = {
+                Text(
+                    "$drawnSize",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("A", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
-                    OzenSlider(
-                        value = size,
-                        onValueChange = { size = it },
-                        onValueChangeFinished = { onSize(size.roundToInt().toDouble()) },
-                        valueRange = DisplayPreferences.minimumFontSize.toFloat()..DisplayPreferences.maximumFontSize.toFloat(),
-                        steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
-                        modifier = Modifier.weight(1f).semantics {
-                            contentDescription = sizeLabel
-                            stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
-                        },
-                    )
-                    Text("A", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
-                }
-                if (size.roundToInt() != DisplayPreferences.default.fontSize.roundToInt()) {
-                    TextButton(
-                        onClick = { onSize(DisplayPreferences.default.fontSize) },
-                    ) { Text(tr("חזרה לגודל הרגיל", "Back to the usual size")) }
-                }
-            }
-        }
-        item {
-            var sample by remember { mutableStateOf<TextLayoutResult?>(null) }
-            Text(
-                captionText(
-                    tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids."),
-                    display.emphasizeNumbers,
-                    look.numberText,
-                    decimalComma = LocalDecimalComma.current,
-                    languageCode = Localization.language.languageCode,
-                    boxNumbers = look.boxesNumbers,
-                ),
-                onTextLayout = { sample = it },
-                color = look.text,
-                fontSize = size.sp,
-                lineHeight = (size * 1.25f).sp,
-                fontWeight = if (display.boldText) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(look.background)
-                    .padding(OzenSpacing.Page)
-                    .drawBehind { sample?.let { drawNumberBoxes(it, look.numberText) } },
-            )
+            },
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+        if (!compact) preview()
+        OzenSlider(
+            value = size,
+            onValueChange = { size = it },
+            onValueChangeFinished = { onSize(size.roundToInt().toDouble()) },
+            valueRange = DisplayPreferences.minimumFontSize.toFloat()..DisplayPreferences.maximumFontSize.toFloat(),
+            steps = ((DisplayPreferences.maximumFontSize - DisplayPreferences.minimumFontSize) / 2).toInt() - 1,
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = sizeLabel
+                stateDescription = SliderSpeech.textSize(drawnSize.toDouble())
+            },
+        )
+        if (compact) preview()
+        if (size.roundToInt() != DisplayPreferences.default.fontSize.roundToInt()) {
+            TextButton(
+                onClick = { onSize(DisplayPreferences.default.fontSize) },
+            ) { Text(tr("חזרה לגודל הרגיל", "Back to the usual size")) }
         }
     }
 }
 
 @Composable
 private fun CaptionThemeChoices(display: DisplayPreferences, onChoose: (DisplayPreferences.Theme) -> Unit) {
-    val systemDark = isSystemInDarkTheme()
-    val themes = DisplayPreferences.Theme.entries
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        val tileWidth = 138.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val gap = 12.dp
-        val columns = when {
-            themes.size % 3 == 0 && maxWidth >= tileWidth * 3 + gap * 2 -> 3
-            maxWidth >= tileWidth * 2 + gap -> 2
-            else -> 1
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            for (line in themes.chunked(columns)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    for (theme in line) key(theme) {
-                        CaptionThemeChoice(
-                            theme, display, systemDark,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            onClick = { onChoose(theme) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptionThemeChoice(
-    theme: DisplayPreferences.Theme,
-    display: DisplayPreferences,
-    systemDark: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val name = CaptionTheme.name(theme)
-    val selected = display.theme == theme
-    val amount by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = if (ReducedMotion.isOn()) snap() else tween(220),
-        label = "caption theme selection",
-    )
-    val scheme = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.large
-    val look = CaptionTheme.of(theme, systemDark)
-    val timeLook = if (theme == DisplayPreferences.Theme.MatchPhone) CaptionTheme.of(theme, !systemDark) else look
-    val weight = if (display.boldText) FontWeight.Bold else FontWeight.Medium
-    val timeInk = if (display.emphasizeNumbers) timeLook.numberText else timeLook.text
-    Column(
-        modifier.clip(shape)
-            .background(lerp(scheme.surfaceContainer, scheme.primaryContainer, amount))
-            .border((1f + 2f * amount).dp, lerp(scheme.outlineVariant, scheme.primary, amount), shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .clearAndSetSemantics { text = AnnotatedString(name) },
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                tr("היום", "Today"),
-                modifier = Modifier.fillMaxWidth().background(look.background).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-                color = look.text,
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = weight,
-            )
-            Box(
-                Modifier.fillMaxWidth().background(timeLook.background).padding(top = 4.dp, bottom = 12.dp),
-                contentAlignment = Alignment.Center,
+    SettingsGroup(modifier = Modifier.selectableGroup()) {
+        for (theme in DisplayPreferences.Theme.entries) item {
+            val selected = display.theme == theme
+            val name = CaptionTheme.name(theme)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .selectable(selected, role = Role.RadioButton, onClick = { onChoose(theme) })
+                    .clearAndSetSemantics { text = AnnotatedString(name) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val outline = if (display.emphasizeNumbers && timeLook.boxesNumbers) {
-                    Modifier.border(2.dp, timeInk, MaterialTheme.shapes.extraSmall)
-                } else Modifier
-                Text(
-                    "18:30",
-                    modifier = outline.padding(horizontal = 6.dp, vertical = 2.dp),
-                    color = timeInk,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = if (display.emphasizeNumbers) FontWeight.ExtraBold else weight,
-                )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().fillMaxHeight().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = OzenSpacing.Unit),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
-        ) {
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                Modifier.size(22.dp)
-                    .border(2.dp, lerp(scheme.outline, scheme.primary, amount), CircleShape)
-                    .background(scheme.primary.copy(alpha = amount), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = scheme.onPrimary,
-                    modifier = Modifier.size(18.dp).graphicsLayer {
-                        alpha = amount
-                        scaleX = 0.5f + amount * 0.5f
-                        scaleY = scaleX
-                    },
-                )
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                RadioButton(selected, onClick = null)
             }
         }
     }
@@ -835,7 +737,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     val lockScreenBlockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen.")
     AnnounceWhenShown(display.lockScreenCaptions && lockScreenBlocked, lockScreenBlockedText)
     CaptionSizeControl(display) { size -> settings.change { it.display = it.display.copy(fontSize = size) } }
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             val system = phoneAsksForMoreContrast()
             SettingSwitchRow(
@@ -857,7 +759,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
     SectionHeader(tr("צבעים", "Colors"))
     CaptionThemeChoices(display) { theme -> settings.change { it.display = it.display.copy(theme = theme) } }
     SectionHeader(tr("בזמן ההאזנה", "While listening"))
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             SettingSwitchRow(tr("הצגת שמות הדוברים", "Show speaker names"), display.showSpeakerNames, { on -> settings.change { it.display = it.display.copy(showSpeakerNames = on) } }, icon = Icons.Rounded.RecordVoiceOver)
         }
@@ -922,7 +824,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
     }
     GroupFootnote(tr("שינוי המנוע מפעיל מחדש את ההאזנה. הכתוביות שכבר על המסך נשארות.", "Changing the engine restarts listening. Captions already on screen stay."))
     if (modelsOnPhone || current.engine == TranscriptionEngineKind.WhisperKit || current.engine == TranscriptionEngineKind.AppleSpeech) {
-        SettingsGroup(dividerInset = 56.dp) {
+        SettingsGroup(dividerInset = 16.dp) {
             item {
                 SettingSwitchRow(
                     tr("להוריד מודלים גם בחבילת הגלישה", "Download models on cellular data too"),
@@ -1062,7 +964,6 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(onClick = { openExternal(service.keyPage) }) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.padding(end = OzenSpacing.Unit))
                         Text(tr("פתיחת האתר של %1", "Open the %1 website", listOf(service.displayName)))
                     }
                 }
@@ -1257,7 +1158,7 @@ private fun HomeComputerSection(
 
     SectionHeader(tr("המחשב בבית", "Home computer"))
     // As on the iPhone, the steps for setting the computer up come first.
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             SettingRow(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), icon = Icons.Rounded.Computer, onClick = onGuide, trailing = { Chevron() })
         }
@@ -1626,7 +1527,7 @@ private fun AlertsSection(
     }
     AnnounceWhenTextChanges(notifyInBackground && quietHours.isEnabled, quietHoursNote)
     SectionHeader(tr("התראות", "Alerts"))
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             SettingRow(
                 tr("מילים חשובות", "Important words"),
@@ -1796,12 +1697,12 @@ private fun HourStepper(title: String, row: String, hour: Int, onChange: (Int) -
             }
         },
         end = {
-            Row(horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
-                FilledTonalIconButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.size(OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Remove, contentDescription = earlier)
+            Column {
+                TextButton(onClick = { onChange(hour - 1) }, enabled = hour > 0, modifier = Modifier.semantics { contentDescription = earlier }) {
+                    Text(tr("שעה מוקדמת יותר", "one hour earlier"))
                 }
-                FilledTonalIconButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.size(OzenSpacing.MinTouch)) {
-                    Icon(Icons.Rounded.Add, contentDescription = later)
+                TextButton(onClick = { onChange(hour + 1) }, enabled = hour < 23, modifier = Modifier.semantics { contentDescription = later }) {
+                    Text(tr("שעה מאוחרת יותר", "one hour later"))
                 }
             }
         },
@@ -1812,7 +1713,7 @@ private fun HourStepper(title: String, row: String, hour: Int, onChange: (Int) -
 @Composable
 private fun WordsSection(count: Int, onOpen: () -> Unit) {
     val title = tr("שמות ומילים מיוחדות", "Names and special words")
-    SettingsGroup(modifier = Modifier.settingsAnchor(title).padding(top = OzenSpacing.Unit), dividerInset = 56.dp) {
+    SettingsGroup(modifier = Modifier.settingsAnchor(title).padding(top = OzenSpacing.Unit), dividerInset = 16.dp) {
         item {
             SettingRow(
                 title,
@@ -1837,7 +1738,7 @@ private fun SpeechSection(rate: Float, onRate: (Float) -> Unit, canSay: (String)
     // Written in Ozen's language, as on the iPhone, whatever the phone's own number format.
     val value = NumberText.decimal(shown.toDouble(), 2)
     val sample = tr("שלום, זה קול הטלפון. ככה אני נשמע.", "Hello, this is the phone’s voice. This is how I sound.")
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 LabelAndValue(
@@ -1884,7 +1785,7 @@ private fun SliderEndpoints(start: String, end: String) {
 private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit) {
     SectionHeader(tr("שפת האפליקציה", "App language"))
     var open by remember { mutableStateOf(false) }
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             Box {
                 SettingRow(
@@ -1918,7 +1819,7 @@ private fun LanguageSection(chosen: AppLanguage, onChoose: (AppLanguage) -> Unit
 private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> Unit) {
     SectionHeader(tr("שפת הדיבור", "Spoken language"))
     var open by remember { mutableStateOf(false) }
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item {
             Box {
                 SettingRow(
@@ -1947,7 +1848,7 @@ private fun SpokenLanguageSection(chosen: UILanguage, onChoose: (UILanguage) -> 
 
 @Composable
 private fun MenuArrow() {
-    Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Chevron()
 }
 
 private fun languageName(language: AppLanguage): String =
@@ -1959,7 +1860,7 @@ private fun AboutSection(onSupport: () -> Unit) {
     val context = LocalContext.current
     val openExternal = rememberOpenExternal()
     SectionHeader(tr("אודות", "About"))
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item { AboutRow(tr("נוצר על ידי", "Made by"), "Arbel", Icons.Rounded.Person) }
         item { AboutRow(tr("גרסה", "Version"), context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "", Icons.Rounded.Info) }
         item { SettingRow(tr("תמיכה באוזן (רק אם תרצו)", "Support Ozen (only if you want to)"), icon = Icons.Rounded.Favorite, onClick = onSupport, trailing = { Chevron() }) }
@@ -1998,7 +1899,7 @@ private fun AboutSection(onSupport: () -> Unit) {
 
 @Composable
 private fun OpensOutside() {
-    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Chevron()
 }
 
 @Composable
@@ -2023,7 +1924,7 @@ private const val WHISPER_ENGINE = "https://github.com/ggml-org/whisper.cpp"
 @Composable
 private fun MaintenanceSection(onDiagnostics: () -> Unit, onWalkthrough: () -> Unit, saving: Boolean, saveFailing: () -> Boolean, onClear: ClearAgain.(keepingHistory: Boolean) -> Boolean) {
     SectionHeader(tr("תחזוקה", "Maintenance"))
-    SettingsGroup(dividerInset = 56.dp) {
+    SettingsGroup(dividerInset = 16.dp) {
         item { SettingRow(tr("אבחון", "Diagnostics"), icon = Icons.Rounded.BugReport, onClick = onDiagnostics, trailing = { Chevron() }) }
         item { WalkthroughAgainRow(onWalkthrough) }
         item { ClearCaptionsRow(saving, saveFailing, onClear) }
@@ -2061,13 +1962,12 @@ internal fun ClearCaptionsRow(saving: Boolean, saveFailing: () -> Boolean, onCle
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(role = Role.Button) { asking = true }
+            .wordFrame().clickable(role = Role.Button) { asking = true }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = error)
-        Text(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"), style = MaterialTheme.typography.bodyLarge, color = error, modifier = Modifier.weight(1f))
+        Text(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"), fontWeight = wordWeight(), style = MaterialTheme.typography.bodyLarge, color = error, modifier = Modifier.weight(1f))
     }
     if (asking) {
         val question = remember(tries) { HistoryTexts.clearQuestion(saving, saveFailing()) }
@@ -2190,7 +2090,6 @@ private fun KeyCheckLine(check: CloudKeyCheck) {
         horizontalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         modifier = Modifier.politeAfterAlerts(check.message, mergeDescendants = true),
     ) {
-        Icon(icon, contentDescription = null, tint = color)
         Text(check.message, color = color)
     }
 }
@@ -2210,7 +2109,6 @@ internal fun HomeComputerOutOfDateNote() {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.politeAfterAlerts(noticeSpeech(HomeServerUpdateNotice.title(), HomeServerUpdateNotice.detail()), mergeDescendants = true),
                 ) {
-                    Icon(Icons.Rounded.Update, contentDescription = null, tint = cautionOrange())
                     Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                         Text(HomeServerUpdateNotice.title(), color = cautionOrange())
                         Text(HomeServerUpdateNotice.detail(), style = MaterialTheme.typography.bodyMedium)
@@ -2229,7 +2127,7 @@ internal fun Caution(text: String) {
 
 // Use a deeper green on light screens to keep the saved status legible.
 @Composable
-internal fun savedGreen() = if (onLightScreen()) Color(red = 0f, green = 0.45f, blue = 0.15f) else Color(0xFF81C784)
+internal fun savedGreen() = MaterialTheme.colorScheme.onSurface
 
 @Composable
 internal fun cautionOrange(): Color {

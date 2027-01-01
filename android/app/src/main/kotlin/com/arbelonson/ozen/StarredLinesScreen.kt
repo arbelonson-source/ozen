@@ -1,5 +1,7 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -197,7 +199,6 @@ internal fun StarredLinesScreen(conversations: SavedConversations, marksUncertai
                         }
                     },
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(tr("שיתוף", "Share"))
                 }
@@ -322,7 +323,7 @@ private fun StarredLineView(
             modifier = Modifier
                 .fillMaxWidth()
                 .onHold { menu = true }
-                .clickable(role = Role.Button, onClickLabel = jump, onClick = onOpen)
+                .wordFrame().clickable(role = Role.Button, onClickLabel = jump, onClick = onOpen)
                 .clearAndSetSemantics {
                     CaptionSpeechText.speak(this, line.spoken, line.words, line.languageCode)
                     customActions = listOf(
@@ -339,7 +340,7 @@ private fun StarredLineView(
             }
             LineDirection(line.rightToLeft) {
                 val words = savedLineStyle(captionSize)
-                Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
                     if (line.unsure) UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(caption, style = words, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -356,7 +357,7 @@ private fun StarredLineView(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         line.time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
+                        line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = savedSpeakerInk(line.cluster, it, onLightScreen(), line.slot)) }
                     }
                 }
                 Chevron()

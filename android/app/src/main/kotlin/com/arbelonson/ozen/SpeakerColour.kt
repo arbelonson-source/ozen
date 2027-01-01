@@ -16,3 +16,10 @@ internal object SpeakerColour {
         return colours[(slot ?: SpeakerColorSlots.aloneSlot(speaker)) % colours.size]
     }
 }
+
+internal val LocalSpeakerColors = androidx.compose.runtime.compositionLocalOf { false }
+
+@androidx.compose.runtime.Composable
+internal fun savedSpeakerInk(cluster: Int?, name: String, light: Boolean, slot: Int?): Color =
+    if (LocalSpeakerColors.current) SpeakerColour.of(cluster, name, light, slot)
+    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant

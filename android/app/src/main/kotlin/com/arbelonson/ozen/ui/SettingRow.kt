@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,7 +28,7 @@ import androidx.compose.ui.unit.dp
 /**
  * One row inside a SettingsGroup: optional leading [icon] (24 dp, primary tint), [title],
  * optional [subtitle], and a [trailing] slot (Switch, value text, Chevron()). With [onClick]
- * the whole row is a 48 dp+ touch target. Rows with icons want SettingsGroup(dividerInset = 56.dp).
+ * the whole row is a 48 dp+ touch target. Rows with icons want SettingsGroup(dividerInset = 16.dp).
  */
 @Composable
 fun SettingRow(
@@ -41,8 +42,8 @@ fun SettingRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     RowLayout(
-        modifier.then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier),
-        title, icon, subtitle, enabled, trailing,
+        modifier.wordFrame(onClick != null && enabled).then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier),
+        title, subtitle, enabled, strong = onClick != null && LocalStrongButtons.current, trailing = trailing,
     )
 }
 
@@ -59,7 +60,7 @@ fun SettingSwitchRow(
 ) {
     RowLayout(
         modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-        title, icon, subtitle, enabled,
+        title, subtitle, enabled,
     ) { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
 }
 
@@ -82,16 +83,16 @@ fun TrailingValue(text: String, chevron: Boolean = true) {
 private fun RowLayout(
     modifier: Modifier,
     title: String,
-    icon: ImageVector?,
     subtitle: String?,
     enabled: Boolean,
+    strong: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Layout(
         content = {
-            if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.layoutId("icon"))
+
             Column(Modifier.layoutId("title")) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, fontWeight = if (strong) androidx.compose.ui.text.font.FontWeight.Bold else null, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (trailing != null) Box(Modifier.layoutId("trailing")) { trailing() }
@@ -99,13 +100,10 @@ private fun RowLayout(
         modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled) 1f else 0.5f).padding(horizontal = 16.dp, vertical = 8.dp),
     ) { measurables, constraints ->
         val gap = 16.dp.roundToPx()
-        val iconM = measurables.firstOrNull { it.layoutId == "icon" }
         val titleM = measurables.first { it.layoutId == "title" }
         val trailingM = measurables.firstOrNull { it.layoutId == "trailing" }
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val iconP = iconM?.measure(loose)
-        val titleStart = if (iconP != null) iconP.width + gap else 0
-        val contentWidth = (constraints.maxWidth - titleStart).coerceAtLeast(0)
+        val contentWidth = constraints.maxWidth
         val titleFloor = titleM.minIntrinsicWidth(constraints.maxHeight).coerceAtMost(contentWidth)
         val trailingWidth = (contentWidth - titleFloor - gap).coerceAtLeast(0)
         // Give controls and long translated values their own line when neither can fit beside the title.
@@ -113,7 +111,7 @@ private fun RowLayout(
         val trailingP = trailingM?.measure(loose.copy(maxWidth = if (stacked) contentWidth else trailingWidth))
         val titleWidth = if (stacked || trailingP == null) contentWidth else contentWidth - trailingP.width - gap
         val titleP = titleM.measure(loose.copy(maxWidth = titleWidth.coerceAtLeast(0)))
-        val titleHeight = maxOf(titleP.height, iconP?.height ?: 0)
+        val titleHeight = titleP.height
         val trailingHeight = trailingP?.height ?: 0
         val stackGap = 8.dp.roundToPx()
         val contentHeight = if (stacked) titleHeight + stackGap + trailingHeight else maxOf(titleHeight, trailingHeight)
@@ -121,8 +119,7 @@ private fun RowLayout(
         layout(constraints.maxWidth, height) {
             val top = (height - contentHeight) / 2
             val firstLineHeight = if (stacked) titleHeight else contentHeight
-            iconP?.placeRelative(0, top + (firstLineHeight - iconP.height) / 2)
-            titleP.placeRelative(titleStart, top + (firstLineHeight - titleP.height) / 2)
+            titleP.placeRelative(0, top + (firstLineHeight - titleP.height) / 2)
             if (trailingP != null) {
                 val y = if (stacked) top + titleHeight + stackGap else top + (contentHeight - trailingHeight) / 2
                 trailingP.placeRelative(constraints.maxWidth - trailingP.width, y)

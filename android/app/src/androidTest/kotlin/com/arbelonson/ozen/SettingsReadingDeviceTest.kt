@@ -71,7 +71,7 @@ class SettingsReadingDeviceTest {
     }
 
     @Test
-    fun phoneThemePreviewsBothPalettesAndTheWholePreviewSelectsTheTheme() {
+    fun plainThemeRowsSelectBothPalettesAndUpdateThePreview() {
         val app = compose.activity.application as OzenApplication
         val before = app.settings.current.value.display.theme
         try {
@@ -82,8 +82,11 @@ class SettingsReadingDeviceTest {
             }
             val matchPhone = DisplayPreferences.Theme.MatchPhone
             val phone = compose.onNodeWithText(CaptionTheme.name(matchPhone))
-            val pixels = phone.performScrollTo().captureToImage().toPixelMap()
             for (dark in listOf(false, true)) {
+                val fixed = if (dark) DisplayPreferences.Theme.Dark else DisplayPreferences.Theme.Light
+                compose.onNodeWithText(CaptionTheme.name(fixed)).performScrollTo().performClick().assertIsSelected()
+                val sample = tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids.")
+                val pixels = compose.onNodeWithText(sample).performScrollTo().captureToImage().toPixelMap()
                 val color = CaptionTheme.of(matchPhone, systemDark = dark).background
                 var matching = 0
                 for (y in 0 until pixels.height step 4) {
@@ -91,8 +94,9 @@ class SettingsReadingDeviceTest {
                         if (pixels[x, y].toArgb() == color.toArgb()) matching++
                     }
                 }
-                assertTrue("Missing $color in the dual preview", matching * 16 > pixels.width * pixels.height / 12)
+                assertTrue("Missing $color in the preview", matching * 16 > pixels.width * pixels.height / 2)
             }
+            phone.performScrollTo()
             phone.performClick().assertIsSelected()
             assertEquals(DisplayPreferences.Theme.MatchPhone, app.settings.current.value.display.theme)
             compose.onNodeWithText(CaptionTheme.name(DisplayPreferences.Theme.HighContrast)).performScrollTo().performClick().assertIsSelected()

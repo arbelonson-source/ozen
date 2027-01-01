@@ -3198,7 +3198,7 @@ class HistoryScreenDeviceTest {
 
     @Test
     fun savedLinesAndTheSummaryGiveEachSpeakerTheColourTheyHadLive() {
-        app.settings.change { it.display = it.display.copy(theme = DisplayPreferences.Theme.Dark) }
+        app.settings.change { it.display = it.display.copy(colorEachSpeaker = true, theme = DisplayPreferences.Theme.Dark) }
         seed("Colour test good morning" to "Dana", "Colour test how did you sleep" to "Avi", "Colour test fine thanks" to "Dana")
         compose.onNodeWithText("History").performClick()
         waitFor("Colour test good morning")

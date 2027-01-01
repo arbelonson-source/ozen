@@ -1,5 +1,8 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+import com.arbelonson.ozen.ui.wordWeight
+
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -419,7 +422,6 @@ fun HistoryScreen(
                     query = value
                 }
             }
-            // Keep search within reach on a long list. On short screens let it scroll away with the controls.
             if (!shortWindow) field()
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
@@ -427,7 +429,9 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (shortWindow) item(key = "search") { field() }
+                if (shortWindow) stickyHeader(key = "search") {
+                    Surface(color = MaterialTheme.colorScheme.surface) { field() }
+                }
                 if (saving && conversations.lastSaveFailure != null) item(key = "save-failure") {
                     Text(
                         tr(
@@ -494,7 +498,7 @@ fun HistoryScreen(
                     }
                 }
                 if (search.showsAll && (stars > 0 || onTranscribe != null)) item(key = "shortcuts") {
-                    SettingsGroup(dividerInset = 56.dp) {
+                    SettingsGroup(dividerInset = 16.dp) {
                         if (stars > 0) item {
                             StarredLinesRow(stars, onOpen = { showingStarred = true })
                         }
@@ -649,29 +653,14 @@ private class HistoryList(
 
 @Composable
 internal fun HistorySearchIllustration(sweep: State<Float>?) {
-    val ink = MaterialTheme.colorScheme.primary
-    val factor = if (shortHistoryWindow()) 0.65f else 1f
-    Canvas(Modifier.size(112.dp * factor, 76.dp * factor)) {
-        val unit = minOf(size.width / 112f, size.height / 76f)
-        val travel = sweep?.value ?: 1f
-        val lens = Offset(46f + 28f * travel, 31f + 8f * travel) * unit
-        scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
-            drawLine(ink.copy(alpha = 0.66f), Offset(11.5f, 15.5f) * unit, Offset(76.5f, 15.5f) * unit, 11f * unit, StrokeCap.Round)
-            drawLine(ink.copy(alpha = 0.34f), Offset(11.5f, 35.5f) * unit, Offset(56.5f, 35.5f) * unit, 11f * unit, StrokeCap.Round)
-            drawLine(ink, lens + Offset(13f, 13f) * unit, lens + Offset(29f, 29f) * unit, 9f * unit, StrokeCap.Round)
-            drawCircle(ink, 22f * unit, lens)
-            drawCircle(NUMBER_YELLOW, 17f * unit, lens)
-            drawArc(
-                Color.White, 195f, 58f, useCenter = false,
-                topLeft = lens - Offset(11f, 11f) * unit,
-                size = Size(22f * unit, 22f * unit),
-                style = Stroke(width = 3f * unit, cap = StrokeCap.Round),
-            )
-        }
+    val ink = Color(0xFFFFC042)
+    Canvas(Modifier.size(112.dp, 4.dp).background(Color.Black)) {
+        val position = sweep?.value ?: 1f
+        val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - position else position
+        drawRect(ink, Offset(size.width * 0.6f * fraction, 0f), androidx.compose.ui.geometry.Size(size.width * 0.4f, size.height))
     }
 }
 
-/** The people most often in these conversations; a tap shows only the conversations with that person, a second tap everyone again. */
 @Composable
 private fun SpeakerFilterChips(names: List<String>, chosen: String?, onChoose: (String) -> Unit) {
     val scroll = rememberScrollState()
@@ -685,11 +674,12 @@ private fun SpeakerFilterChips(names: List<String>, chosen: String?, onChoose: (
         ) {
             for (name in names) key(name) {
                 FilterChip(
+                    border = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
                     selected = name == chosen,
                     onClick = { onChoose(name) },
-                    label = { Text(name) },
+                    label = { Text(name, fontWeight = if (com.arbelonson.ozen.ui.LocalStrongButtons.current) androidx.compose.ui.text.font.FontWeight.Bold else null) },
                     shape = MaterialTheme.shapes.extraLarge,
-                    leadingIcon = if (name == chosen) { { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
+
                     modifier = Modifier.testTag("speakerChip:$name").widthIn(max = chipWidth).heightIn(min = OzenSpacing.MinTouch),
                 )
             }
@@ -715,11 +705,10 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         value = query,
         onValueChange = onChange,
         label = { Text(tr("חיפוש במה שנאמר", "Search what was said")) },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = if (query.isNotEmpty()) {
             {
-                IconButton(onClick = { onChange("") }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = tr("ניקוי", "Clear"))
+                TextButton(onClick = { onChange("") }, modifier = Modifier.semantics { contentDescription = tr("ניקוי", "Clear") }) {
+                    Text(tr("ניקוי", "Clear"))
                 }
             }
         } else {
@@ -837,12 +826,12 @@ private fun ConversationRowContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .onHold(onHold)
-                .clickable(role = Role.Button, onClick = onOpen)
+                .wordFrame().clickable(role = Role.Button, onClick = onOpen)
                 .semantics { customActions = actions }
                 .padding(horizontal = OzenSpacing.Page, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit),
         ) {
-            row.title?.let { Text(it, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface) }
+            row.title?.let { Text(it, style = type.titleMedium, fontWeight = wordWeight(FontWeight.SemiBold), color = colors.onSurface) }
             if (row.preview.isNotBlank()) LineDirection(row.previewRightToLeft) {
                 val words = if (row.title == null) type.titleMedium else type.bodyLarge
                 Box(Modifier.fillMaxWidth()) {
@@ -858,7 +847,6 @@ private fun ConversationRowContent(
             }
             row.speakers?.let { names ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                     Text(names, style = type.bodyMedium, color = colors.onSurfaceVariant)
                 }
             }
@@ -878,8 +866,7 @@ private fun ConversationRowContent(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
                         ) {
-                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(18.dp), tint = starColour())
-                            Text("${row.starred}", style = type.labelLarge, color = colors.onSurface)
+                            Text(spoken, style = type.labelLarge, color = colors.onSurface)
                         }
                     }
                 }
@@ -1454,10 +1441,10 @@ private fun needsShortStarLabel(title: String, rowWidth: Int): Boolean {
 
 @Composable
 private fun ConversationJumps(icon: ImageVector, next: String, previous: String?, shortLabel: String? = null, step: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (previous != null) {
-            IconButton(onClick = { step(true) }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = previous)
+            TextButton(onClick = { step(true) }, modifier = Modifier.semantics { contentDescription = previous }) {
+                Text(previous)
             }
         }
         ActionChip(icon, next, prominent = true, onClick = { step(false) }, shortLabel = shortLabel)
@@ -1482,17 +1469,14 @@ internal fun ConversationActions(compact: Boolean, onSubtitles: () -> Unit, onNa
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(subtitles) },
-                leadingIcon = { Icon(Icons.Rounded.Subtitles, contentDescription = null) },
                 onClick = { expanded = false; onSubtitles() },
             )
             DropdownMenuItem(
                 text = { Text(name) },
-                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                 onClick = { expanded = false; onName() },
             )
             DropdownMenuItem(
                 text = { Text(delete, color = error) },
-                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = error) },
                 onClick = { expanded = false; onDelete() },
             )
         }
@@ -1508,24 +1492,13 @@ private fun ActionChip(
     shortLabel: String? = null,
     colour: Color = if (prominent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
 ) {
-    AssistChip(
-        onClick = onClick,
-        label = {
-            Text(
-                shortLabel ?: label,
-                modifier = if (shortLabel == null) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(label) },
-                style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
-                textAlign = TextAlign.Center,
-            )
-        },
-        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = if (prominent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-            labelColor = colour,
-            leadingIconContentColor = colour,
-        ),
-        modifier = Modifier.heightIn(min = 48.dp),
-    )
+    TextButton(onClick = onClick) {
+        Text(
+            shortLabel ?: label,
+            modifier = if (shortLabel == null) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(label) },
+            color = colour, textAlign = TextAlign.Center,
+        )
+    }
 }
 
 @Composable
@@ -1547,7 +1520,7 @@ private fun SavedLineTip() {
 private fun HistoryDisclosure(title: String, open: Boolean, toggle: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle)
+            Modifier.fillMaxWidth().wordFrame().clickable(role = Role.Button, onClick = toggle)
                 .semantics {
                     heading()
                     if (open) collapse { toggle(); true } else expand { toggle(); true }
@@ -1556,8 +1529,7 @@ private fun HistoryDisclosure(title: String, open: Boolean, toggle: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = wordWeight())
         }
     }
 }
@@ -1608,7 +1580,7 @@ private fun SummarySection(stats: ConversationStats, slots: SpeakerColorSlots) {
                 LinearProgressIndicator(
                     progress = { share.toFloat() },
                     modifier = Modifier.fillMaxWidth().testTag("$SPEAKER_SHARE${speaker.name}").clearAndSetSemantics {},
-                    color = SpeakerColour.of(speaker.clusterID, speaker.name, onLightScreen(), slots.slot(speaker.clusterID, speaker.name)),
+                    color = savedSpeakerInk(speaker.clusterID, speaker.name, onLightScreen(), slots.slot(speaker.clusterID, speaker.name)),
                 )
             }
         }
@@ -1650,7 +1622,7 @@ private fun NumbersSection(numbers: NumbersMentioned, languageOf: (SavedSegment)
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("history-number-shortcut")
-                    .clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
+                    .wordFrame().clickable(onClickLabel = jump, role = Role.Button) { onJump(said) }
                     .onHold { menu = true }
                     .semantics {
                         customActions = listOf(CustomAccessibilityAction(copy) { copyLine(); true })
@@ -1733,19 +1705,18 @@ private fun SavedLineView(line: SavedLine, isMatch: Boolean, emphasizeNumbers: B
         LineDirection(line.rightToLeft) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 line.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = SpeakerColour.of(line.cluster, it, onLightScreen(), line.slot)) }
+                line.speaker?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = savedSpeakerInk(line.cluster, it, onLightScreen(), line.slot)) }
                 val words = savedLineStyle(captionSize)
                 val marked = remember(line.id) { MutableTransitionState(line.starred) }
                 marked.targetState = line.starred
                 val starIcon: (@Composable (Modifier) -> Unit)? = if (marked.isIdle && !line.starred) null else {
                     { modifier -> CaptionStar(marked, starColour(), modifier) }
                 }
-                Row {
+                Column {
                     if (line.unsure) {
                         UnsureMark(words.fontSize.value.toDouble(), MaterialTheme.colorScheme.onSurfaceVariant, starIcon)
                     } else if (starIcon != null) {
-                        val side = with(LocalDensity.current) { words.fontSize.toDp() }
-                        starIcon(Modifier.padding(top = side / 4, end = 6.dp).size(side))
+                        starIcon(Modifier)
                     }
                     Text(captionText(line.text, emphasizeNumbers, numberColor = null, openPhone = openExternal, decimalComma = usesDecimalComma(line.languageCode), languageCode = line.languageCode), style = words)
                 }
@@ -1804,7 +1775,7 @@ internal fun savedLineStyle(captionSize: Double): TextStyle {
 internal fun starColour() = starColour(light = MaterialTheme.colorScheme.background.luminance() > 0.5f)
 
 // The iPhone's yellow star, deepened on a light screen to stay visible.
-internal fun starColour(light: Boolean) = if (light) Color(red = 0.6f, green = 0.42f, blue = 0f) else Color(red = 1f, green = 0.84f, blue = 0.04f)
+internal fun starColour(light: Boolean) = if (light) Color.Black else Color.White
 
 @Composable
 internal fun Screen(title: String, close: String, onClose: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
@@ -1825,7 +1796,7 @@ internal fun Heading(text: String) {
 // highlight yellow drawn solid, so the speaker colours keep their contrast on
 // it (colour-contrast.json, found.* rows).
 @Composable
-private fun foundField() = CaptionColours.highlightField(dark = !onLightScreen()).colour()
+private fun foundField() = MaterialTheme.colorScheme.surfaceContainerHighest
 
 /**
  * Android hands the share sheet everything in one message of about a

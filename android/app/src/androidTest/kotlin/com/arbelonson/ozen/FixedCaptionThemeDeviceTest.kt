@@ -91,7 +91,7 @@ class FixedCaptionThemeDeviceTest {
         compose.onNodeWithText(tr("הגדרות", "Settings")).performClick()
         val tile = compose.onNodeWithText(CaptionTheme.name(theme)).performScrollTo()
         if (select) tile.performClick()
-        tile.assertIsSelected().assertBackground(background, tile = true)
+        tile.assertIsSelected().assertBackground(if (CaptionTheme.of(theme, true).isLight) Color(0xFFD7D7D7) else Color(0xFF282828), tile = true)
         val sample = tr("שלום סבתא, נגיע בשש עם שלושה ילדים.", "Hello, Grandma, we’ll arrive at six with three kids.")
         compose.onNodeWithText(sample).performScrollTo().assertBackground(background)
         compose.onNodeWithText(tr("סגירה", "Close")).performScrollTo().performClick()
