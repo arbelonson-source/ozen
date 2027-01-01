@@ -194,9 +194,13 @@ struct OnboardingView: View {
                 .tint(OzenPalette.teal)
                 .padding(12)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            Label(viewModel.settings.voiceDestination(viewModel.settings.engine, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)),
-                  systemImage: viewModel.settings.audioLeavesPhone ? "waveform" : "lock.shield")
-                .font(.body)
+            if viewModel.settings.engine == .homeServer {
+                Label(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."), systemImage: "desktopcomputer")
+                    .font(.body)
+            } else if !viewModel.settings.audioLeavesPhone {
+                Label(tr("כברירת מחדל, הכול קורה בתוך הטלפון.", "By default it all happens on the phone."), systemImage: "lock.shield")
+                    .font(.body)
+            }
         }
     }
 
