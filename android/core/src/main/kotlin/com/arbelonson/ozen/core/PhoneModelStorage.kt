@@ -45,7 +45,7 @@ fun File.modelBytes(): Long = if (isDirectory) listFiles()?.sumOf { it.length() 
 
 internal fun File.modelModified(): Long = maxOf(lastModified(), listFiles()?.maxOfOrNull { it.lastModified() } ?: 0L)
 
-internal fun File.removeModel(remove: (File) -> Boolean = { it.delete() }): Boolean {
+fun File.removeModel(remove: (File) -> Boolean = { it.delete() }): Boolean {
     if (isDirectory && listFiles()?.all { it.isFile && remove(it) } != true) return false
     return remove(this)
 }

@@ -74,7 +74,7 @@ class PhoneModelChooserTest {
 
     private val fetcher = object : ReleaseFileFetching {
         override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
-            val model = PhoneModelCatalog.all.first { it.source.url == url }
+            val model = PhoneModelCatalog.all.first { model -> model.source.files.any { it.url == url } }
             fetched += model.file
             starts += from
             if (diskFull) throw IOException("write failed: ENOSPC (No space left on device)")
@@ -83,7 +83,7 @@ class PhoneModelChooserTest {
                 RandomAccessFile(appendingTo, "rw").use { it.setLength(1_000_000) }
                 throw IOException("connection reset")
             }
-            val end = cutAt ?: model.bytes
+            val end = cutAt ?: model.source.files.first { it.url == url }.bytes
             RandomAccessFile(appendingTo, "rw").use { it.setLength(if (corrupt) 10 else end) }
             whenReceived()
             try {
@@ -96,7 +96,7 @@ class PhoneModelChooserTest {
 
         override fun sha256(file: File): String {
             whenHashing()
-            return PhoneModelCatalog.all.first { it.bytes == file.length() }.source.sha256
+            return PhoneModelCatalog.all.flatMap { it.source.files }.first { it.bytes == file.length() }.sha256
         }
     }
 
@@ -286,7 +286,7 @@ class PhoneModelChooserTest {
         measured = PhoneSpeed(12.0, 2, 2.0)
         chooser.runCheck(thenChooseBest = true)
         scope.runCurrent()
-        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, saved().phoneModelFile)
         assertEquals(12.0, saved().phoneSpeed!!.gflops)
     }
 
@@ -388,7 +388,7 @@ class PhoneModelChooserTest {
         assertTrue(fetched.isEmpty())
         scope.advanceTimeBy(20_000)
         scope.runCurrent()
-        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, saved().phoneModelFile)
     }
 
     @Test
@@ -401,7 +401,7 @@ class PhoneModelChooserTest {
         assertTrue(chooser.followTheTest())
         scope.advanceTimeBy(20_000)
         scope.runCurrent()
-        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, saved().phoneModelFile)
     }
 
     @Test
@@ -443,7 +443,7 @@ class PhoneModelChooserTest {
         scope.advanceTimeBy(20_000)
         scope.runCurrent()
         assertEquals(PhoneCheckState.Failed, chooser.check.value)
-        assertEquals("ggml-small-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, saved().phoneModelFile)
     }
 
     @Test
@@ -615,7 +615,7 @@ class PhoneModelChooserTest {
         duringTest = { chooser.resumeWaiting() }
         chooser.runCheck(thenChooseBest = true)
         scope.runCurrent()
-        assertEquals(PhoneModelSwitch.WaitingForWiFi("ggml-base-q5_1.bin"), chooser.switching.value)
+        assertEquals(PhoneModelSwitch.WaitingForWiFi(PhoneModelCatalog.LIVE_HEBREW_FILE), chooser.switching.value)
         assertTrue(fetched.isEmpty())
     }
 
@@ -629,7 +629,7 @@ class PhoneModelChooserTest {
         }
         chooser.runCheck(thenChooseBest = true)
         scope.runCurrent()
-        assertEquals("ggml-base-q5_1.bin", saved().phoneModelFile)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, saved().phoneModelFile)
     }
 
     @Test

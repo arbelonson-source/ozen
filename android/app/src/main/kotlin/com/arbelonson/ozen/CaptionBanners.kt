@@ -362,10 +362,11 @@ internal fun NameAlertOffer(look: CaptionTheme, onOpen: () -> Unit, onDismiss: (
 
 /** The running model kept falling behind the speech and a lighter one fits this phone; see `ModelFitWatch`. */
 @Composable
-internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: Long?, onSwitch: () -> Unit, onDismiss: () -> Unit) {
+internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: Long?, onSwitch: () -> Unit, onDismiss: () -> Unit, upgradingHebrew: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val title = tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone")
+    val live = upgradingHebrew && model.variant == "zipformer-he"
+    val title = if (live) tr("אפשר לנסות עברית בזמן אמת", "Try Live Hebrew") else tr("הכתוביות התעכבו בטלפון הזה", "Captions ran late on this phone")
     LaunchedEffect(model.file) {
         AnnouncementHold.waitOut { ScreenReader.saidOnce(context, "lighter-model-offer-" + model.file, title) }
     }
@@ -380,7 +381,8 @@ internal fun LighterModelOffer(model: PhoneModel, waiting: Boolean, inUseBytes: 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        tr("המודל ״\u2068%1\u2069״ (%2) קל יותר ועומד בקצב טוב יותר בטלפון הזה.", "%1 (%2) is lighter and keeps up better here.", listOf(model.displayName, ByteSize.text(model.bytes))),
+                        if (live) tr("%1 (%2) טועה פחות בעברית מהמודל הקטן או הבסיסי.", "%1 (%2) makes fewer mistakes in Hebrew than Small or Base.", listOf(model.displayName, ByteSize.text(model.bytes)))
+                        else tr("המודל ״\u2068%1\u2069״ (%2) קל יותר ועומד בקצב טוב יותר בטלפון הזה.", "%1 (%2) is lighter and keeps up better here.", listOf(model.displayName, ByteSize.text(model.bytes))),
                         color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )

@@ -516,6 +516,12 @@ class AppSettings(
      */
     fun modelFitOffer(totalMemoryBytes: Long?, device: String, available: (PhoneModel) -> Boolean): PhoneModel? {
         if (!hasCompletedOnboarding || (engine != TranscriptionEngineKind.WhisperKit && engine != TranscriptionEngineKind.AppleSpeech)) return null
+        if (spokenLanguage == UILanguage.Hebrew && phoneModel.variant in setOf("small", "base")) {
+            val live = PhoneModelCatalog.byFile(PhoneModelCatalog.LIVE_HEBREW_FILE)!!
+            return live.takeIf {
+                it.runsIn(totalMemoryBytes) && ModelFitWatch.dismissalKey(it.variant, device) !in modelFitDismissed && available(it)
+            }
+        }
         val measurement = phoneLiveMeasurement ?: return null
         if (measurement.device != device) return null
         return ModelFitWatch.offer(measurement, phoneModel, spokenLanguage, totalMemoryBytes, modelFitDismissed, device)?.takeIf(available)
@@ -528,7 +534,7 @@ class AppSettings(
 
     /** "Not now" on the offer: remembered only when the timing it rests on was taken on this phone. */
     fun dismissModelFitOffer(variant: String, device: String) {
-        if (phoneLiveMeasurement?.device == device) dismissModelFit(variant, device)
+        if (variant == "zipformer-he" || phoneLiveMeasurement?.device == device) dismissModelFit(variant, device)
     }
 
     /**

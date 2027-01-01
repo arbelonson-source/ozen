@@ -20,6 +20,8 @@ import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.PhoneSpeed
 import com.arbelonson.ozen.core.ReleaseFileFetching
 import com.arbelonson.ozen.core.StorageSpaceGate
+import com.arbelonson.ozen.core.modelBytes
+import com.arbelonson.ozen.core.removeModel
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -252,7 +254,7 @@ class PhoneModelChooser(
         return ModelDownloadGate.decide(connection, !wifiOnly && settings.current.value.allowCellularModelDownload)
     }
 
-    private fun onDisk(): Set<String> = PhoneModelCatalog.all.filter { File(modelFolder, it.file).isFile }.map { it.file }.toSet()
+    private fun onDisk(): Set<String> = PhoneModelCatalog.all.filter { it.installedAt(File(modelFolder, it.file)) }.map { it.file }.toSet()
 
     private fun leftovers(): Map<String, Long> = PhoneModelShelf.partials(PhoneModelStorage(modelFolder, "").list())
 
@@ -374,7 +376,7 @@ class PhoneModelChooser(
         start(file)
     }
 
-    override fun inUseBytes(): Long? = File(modelFolder, settings.current.value.phoneModel.file).takeIf { it.isFile }?.length()
+    override fun inUseBytes(): Long? = settings.current.value.phoneModel.let { model -> File(modelFolder, model.file).takeIf(model::installedAt)?.modelBytes() }
 
     private fun forgetHandPick() {
         if (settings.current.value.handPickedModelFile != null) settings.change { it.handPickedModelFile = null }
@@ -538,7 +540,7 @@ class PhoneModelChooser(
         val keep = setOf(model.file, settings.current.value.phoneModel.file)
         for (entry in PhoneModelStorage(modelFolder, "").list()) {
             val name = entry.name.removeSuffix(".part")
-            if (name != entry.name && name !in keep) PhoneModelDownloader.ifNotDownloading(File(modelFolder, name)) { remove(File(modelFolder, entry.name)) }
+            if (name != entry.name && name !in keep) PhoneModelDownloader.ifNotDownloading(File(modelFolder, name)) { File(modelFolder, entry.name).removeModel(remove) }
         }
         refreshInstalled()
     }

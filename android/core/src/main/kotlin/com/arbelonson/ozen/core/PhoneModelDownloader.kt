@@ -13,6 +13,9 @@ data class PhoneModelSource(
     val sha256: String,
     val companions: List<PhoneModelSource> = emptyList(),
 ) {
+    fun installedAt(path: File): Boolean =
+        if (companions.isEmpty()) path.isFile else files.all { path.resolve(it.name).isFile }
+
     val totalBytes: Long get() = bytes + companions.sumOf { it.bytes }
     val name: String get() = url.path.substringAfterLast('/')
     val files: List<PhoneModelSource> get() = listOf(this) + companions
@@ -25,7 +28,7 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
 
     private val bundled get() = source.companions.isNotEmpty()
 
-    val installed: Boolean get() = if (bundled) source.files.all { file.resolve(it.name).isFile } else file.isFile
+    val installed: Boolean get() = source.installedAt(file)
 
     fun pendingMegabytes(): Int? {
         if (installed) return null
@@ -56,7 +59,7 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
         try {
             if (bundled) {
                 if (!file.exists() || source.files.all { matches(file.resolve(it.name), it) }) return false
-                return file.deleteRecursively()
+                return file.removeModel()
             }
             if (!file.isFile) return false
             val memo = CheckedModelMemo(file, source.sha256, source.bytes)
@@ -76,7 +79,7 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
         path.isFile && path.length() == item.bytes && fetcher.sha256(path).equals(item.sha256, ignoreCase = true)
 
     private fun fetchBundle(checking: () -> Unit, progress: (Double) -> Unit) {
-        if (file.exists() && !file.deleteRecursively()) throw IOException("could not remove incomplete ${file.name}")
+        if (file.exists() && !file.removeModel()) throw IOException("could not remove incomplete ${file.name}")
         part.mkdirs()
         var done = 0L
         for (item in source.files) {
