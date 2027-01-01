@@ -2547,13 +2547,13 @@ class Startup(unittest.TestCase):
         port = re.search(r"static let defaultPort = (\d+)", swift_source("OzenKit", "HomeServer.swift")).group(1)
         self.assertEqual(self.served[0][1:3], ("0.0.0.0", int(port)))
         self.assertEqual((made[0][3], made[0][6]), (5, 0.05))
-        self.assertEqual(self.serve_options, {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20})
+        self.assertEqual(self.serve_options, {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "ping_interval": 10, "ping_timeout": 20})
 
     def test_the_encrypted_home_port_serves_the_same_handler_next_to_the_plain_one(self):
         self.start(listening=True)
         self.assertEqual([call[1:3] for call in self.served], [("0.0.0.0", 8765), ("0.0.0.0", 8766)])
         self.assertEqual(self.all_serve_options[1],
-                         {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
+                         {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
         with mock.patch.object(S, "handle") as handle:
             self.served[1][0]("phone")
         self.assertEqual(handle.call_args.args[0], "phone")
@@ -4642,6 +4642,7 @@ class GuessingTheCode(unittest.TestCase):
             asyncio.run(run())
         self.assertIn("unsupported_language", right.sent[0])
         self.assertEqual(wrong.sent, [])
+        self.assertEqual(wrong.close_timeout, S.REFUSED_GOODBYE_WAIT)
 
 
 class SessionLimit(unittest.TestCase):

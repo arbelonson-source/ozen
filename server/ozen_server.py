@@ -1478,6 +1478,7 @@ async def handle(ws, transcriber, token, live_interval, make_enhancer=None, gene
     guess = str(hello.get("token", "")).encode(errors="surrogatepass")
     if hello.get("type") != "hello" or not hmac.compare_digest(guess, token.encode()):
         if wrong_code_queue_full():
+            ws.close_timeout = REFUSED_GOODBYE_WAIT
             return
         await wait_for_wrong_code_turn()
         log.warning("wrong pairing code from %s", peer)
@@ -1737,7 +1738,8 @@ async def serve(args, transcriber, token, make_enhancer, general=None):
     async with contextlib.AsyncExitStack() as servers:
         try:
             await servers.enter_async_context(
-                websockets.serve(connection, args.host, args.port, max_size=2**22, ping_interval=10, ping_timeout=20))
+                websockets.serve(connection, args.host, args.port, max_size=2**22,
+                                 compression=None, max_queue=1, ping_interval=10, ping_timeout=20))
         except OSError as error:
             if port_is_taken(error):
                 raise port_taken_exit(args.port, args.cert_dir) from None
@@ -1776,8 +1778,8 @@ async def listen_encrypted(args, connection, servers):
     try:
         context = tls_context(args.cert_dir)
         await servers.enter_async_context(
-            websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22, ping_interval=10,
-                             ping_timeout=20))
+            websockets.serve(connection, args.host, args.tls_port, ssl=context, max_size=2**22,
+                             compression=None, max_queue=1, ping_interval=10, ping_timeout=20))
     except Exception as error:
         # Whatever stops the encrypted port (a missing library, a port taken,
         # certificate files that can't be read) must not stop the plain one.
