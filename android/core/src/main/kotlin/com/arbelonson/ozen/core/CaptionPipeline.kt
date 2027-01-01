@@ -939,6 +939,32 @@ class CaptionPipeline(
     private var replayOwedUntil: Int? = null
     private var pendingReplayOwed: Int? = null
 
+    // Once hiding ends, a timed final can join a guest's answer to a
+    // hidden draft. Show the whole line if speech resumes after a pause.
+    // A longer timestamp alone can just be silence added by the engine.
+    private fun hasReplyAfterReader(span: AudioSpan): Boolean {
+        if (span.start < 0 || span.end <= span.start) return false
+        val start = sessionAudioStart + span.start
+        val after = visibility.hiddenReplay.skip(start)
+        if (after <= start) return false
+        val audio = recentAudio.tail(after, Int.MAX_VALUE)
+        val end = recentAudio.totalAppended
+        val step = RecognitionRequestPolicy.SAMPLE_RATE / 10
+        val limit = (minOf(end, sessionAudioStart + span.end) - (end - audio.size)).coerceAtLeast(0).toInt()
+        var paused = false
+        var speech = 0
+        for (i in 0..(limit - step) step step) {
+            if (EnergyVoiceDetector.rms(audio.copyOfRange(i, i + step)) <= embeddingVoiceDetector.threshold) {
+                paused = true
+                speech = 0
+            } else if (paused) {
+                speech++
+                if (speech == 2) return true
+            }
+        }
+        return false
+    }
+
     private fun noteSpan(token: TranscriptToken): AudioSpan? {
         val start = token.speechStartSample ?: return null
         val end = token.speechEndSample ?: return null
@@ -3364,6 +3390,9 @@ class CaptionPipeline(
             languageCode = settingsInUse?.languageCode,
         )
         val previously = stabilizer.line(token.utteranceID)
+        if (token.isFinal && !incoming.isCutOff && !visibility.enabled && visibility.withheld(token.utteranceID) &&
+            span != null && hasReplyAfterReader(span)
+        ) visibility.showReply(token.utteranceID)
         val segment = stabilizer.ingest(enriched)
         acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null, cutOff = incoming.isCutOff)
         statsData.hasOpenLine = stabilizer.hasOpenLine
