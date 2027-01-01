@@ -220,6 +220,21 @@ class AndroidAudioCaptureDeviceTest {
         assertEquals(listOf(true), events.toList())
     }
 
+    @Test fun secondTapKeepsOpeningUntilSoundArrives() = recordingTest { audio, starts, events ->
+        val opening = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        audio.beforeOpen = { opening.countDown(); release.await(5, TimeUnit.SECONDS) }
+        try {
+            onScreen { audio.silencedChanged(true); audio.requestFreshRecorder() }
+            assertEquals(true, opening.await(3, TimeUnit.SECONDS))
+            onScreen { audio.requestFreshRecorder() }
+            assertEquals(listOf(true), events.toList())
+            audio.readChunk = { _, samples -> Thread.sleep(25); samples.fill(42); samples.size }
+        } finally { release.countDown() }
+        assertEquals(true, eventually { events.lastOrNull() == false })
+        assertEquals(2, starts.get())
+    }
+
     @Test fun automaticOpenRechecksButTapCanStart() = recordingTest { audio, starts, _ ->
         val busy = AtomicBoolean()
         val checks = AtomicInteger()

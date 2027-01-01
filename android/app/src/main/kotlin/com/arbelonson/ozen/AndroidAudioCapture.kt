@@ -208,7 +208,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     private val parked = AtomicReference<CompletableDeferred<Restart>?>()
 
+    override val waitingForMicrophone: Boolean get() = parked.get() != null
+
     internal fun requestFreshRecorder(automatic: Boolean = false) {
+        if (opening.get() != null) return
         val reason = if (automatic) Restart.Automatic else Restart.Tap
         interruption?.nextTry = android.os.SystemClock.elapsedRealtime() + 3_000
         parked.get()?.let { it.complete(reason); return }

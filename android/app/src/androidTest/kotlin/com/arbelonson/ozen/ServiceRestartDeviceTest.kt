@@ -127,7 +127,10 @@ class ServiceRestartDeviceTest {
     @Test fun soundAlertsDuringCallKeepServiceAndCancelCaptionTap() = waitingAlerts(stopDuringCall = true)
     @Test fun soundAlertsResumeWithoutCaptions() = waitingAlerts(stopDuringCall = false)
 
-    private fun waitingAlerts(stopDuringCall: Boolean) {
+    @Test fun parkedAlertsKeepTheirServiceUntilTheOtherRecorderLeaves() =
+        waitingAlerts(stopDuringCall = false, park = true)
+
+    private fun waitingAlerts(stopDuringCall: Boolean, park: Boolean = false) {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
         val work = File(context.cacheDir, "waiting-alerts").apply { mkdirs() }
         val audio = AndroidAudioCapture(context)
@@ -154,9 +157,19 @@ class ServiceRestartDeviceTest {
                 Thread.sleep(5_300)
             } else {
                 audio.audioMode = { AudioManager.MODE_NORMAL }
-                audio.otherRecording = { false }
+                val busy = java.util.concurrent.atomic.AtomicBoolean()
+                if (park) audio.beforeOpen = { busy.set(true) }
+                audio.otherRecording = { busy.get() }
                 audio.readChunk = { _, samples -> Thread.sleep(100); samples.fill(50); samples.size }
                 instrumentation.runOnMainSync { audio.checkMicrophone() }
+                if (park) {
+                    waitUntil { audio.waitingForMicrophone }
+                    assertTrue(audio.waitingForMicrophone)
+                    assertTrue(session.pipeline.soundsOnlyChosen)
+                    assertFalse(ServiceKeepAlive.ends(CaptionState.screen.value))
+                    audio.beforeOpen = {}
+                    busy.set(false)
+                }
                 waitUntil { !CaptionState.screen.value.interruptedBySystem }
                 assertFalse(CaptionState.screen.value.interruptedBySystem)
                 assertTrue(session.pipeline.isListeningForSoundsOnly)

@@ -11,6 +11,7 @@ enum class AudioPermission {
 class CapturedChunk(val samples: FloatArray, val playback: Boolean)
 
 interface AudioCapturing {
+    val waitingForMicrophone: Boolean get() = false
     val availableInputs: List<AudioInputDescriptor>
     val selectedInputUID: String?
 

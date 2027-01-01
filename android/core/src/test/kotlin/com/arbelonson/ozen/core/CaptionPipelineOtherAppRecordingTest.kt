@@ -42,6 +42,31 @@ private fun TestScope.listeningForSounds(): Pair<CaptionPipeline, FakeAudioCaptu
 
 class CaptionPipelineOtherAppRecordingTest {
     @Test
+    fun `parked sound alerts keep their choice and confirm only after hearing again`() = runTest {
+        val (pipeline, audio) = listeningForSounds()
+        pipeline.listenForSoundsOnly(AppSettings.default)
+        pipeline.systemInterruptionChanged(true)
+        audio.waitingForMicrophone = true
+        pipeline.systemInterruptionChanged(false)
+        assertTrue(eventually { audio.openings() == 2 })
+        delay(120.seconds)
+        assertEquals(2, audio.openings())
+        assertEquals(0, pipeline.stats.audioStalls)
+        assertTrue(pipeline.soundsOnlyChosen && pipeline.isListeningForSoundsOnly)
+        assertTrue(pipeline.isWaitingOnOtherApp)
+
+        audio.waitingForMicrophone = false
+        repeat(6) {
+            audio.push(FloatArray(1_024) { 0.1f })
+            delay(1.seconds)
+            if (it < 4) assertTrue(pipeline.isWaitingOnOtherApp)
+        }
+        assertEquals(1, pipeline.calls(began = false))
+        assertTrue(pipeline.soundsOnlyChosen && pipeline.isListeningForSoundsOnly)
+        assertEquals(2, audio.openings())
+    }
+
+    @Test
     fun `another app that keeps recording is not retried every second`() = runTest {
         val (pipeline, audio) = listeningForSounds()
         pipeline.listenForSoundsOnly(AppSettings.default)
