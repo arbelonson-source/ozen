@@ -99,6 +99,22 @@ class ConversationSaverTest {
         saver.listeningChanged()
     }
 
+    @Test
+    fun `an answer received while paused joins the same saved conversation without moving its end`() {
+        settings.saveHistory = true
+        start()
+        say("Is it Monday?")
+        stop()
+        val paused = saved().single()
+        clock += 2
+        say("No, Tuesday.")
+        saver.saveAfterPause()
+        val finished = saved().single()
+        assertEquals(paused.id, finished.id)
+        assertEquals(paused.endedAt, finished.endedAt)
+        assertEquals(lines.map { it.text }, store.load(paused.id)?.segments?.map { it.text })
+    }
+
     private fun saved() = writer.waitUntilIdle().let { store.listSummaries() }
 
     /** The caption screen's own step, as `CaptionPipeline.correctWord` makes it: whether the line on screen changed. */

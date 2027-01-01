@@ -696,6 +696,7 @@ class CaptionSession(
             // Android may end an app that is out of sight before the next
             // autosave, or before a settings change still being written lands.
             if (changed && !active) {
+                pipeline.cancelPausedReply()
                 settings.waitForWrites()
                 conversations.save(ended = false)
             }
@@ -740,7 +741,10 @@ class CaptionSession(
         journal = journal,
         journalChanged = { lastRead = null },
         sharedCopies = File(context.cacheDir, SHARED_FOLDER),
-        forgetSound = pipeline::forgetRecentSound,
+        forgetSound = {
+            pipeline.cancelPausedReply()
+            pipeline.forgetRecentSound()
+        },
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
@@ -937,6 +941,7 @@ class CaptionSession(
             checkCaptionsStillRunning(stopped)
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
+        pipeline.onPauseFinished = conversations::saveAfterPause
         pipeline.onCaptionsChanged = ::publish
         pipeline.onLineSplit = conversations::lineSplit
         pipeline.onPrivateLine = conversations::excludeFromHistory
