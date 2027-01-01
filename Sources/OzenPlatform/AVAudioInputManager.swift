@@ -23,6 +23,8 @@ public final class AVAudioInputManager: AudioCapturing {
     /// `true` when the system took the session away (an incoming call),
     /// `false` when it came back and capture resumed on its own.
     public var onInterruption: (@MainActor (Bool) -> Void)?
+    public var onInterruptionEnd: (@MainActor (Bool) -> Void)?
+    public var onActivation: (@MainActor (String) -> Void)?
     public var mayRecover: @MainActor () -> Bool = { true }
 
     public enum CaptureError: Error {
@@ -362,6 +364,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// interruption is reported over and the capture lost, which restarts it
     /// from scratch.
     private func interruptionEnded(shouldResume: Bool) {
+        onInterruptionEnd?(shouldResume)
         interruptionRecovery?.cancel()
         // A session handed back stays that way: taking it again here would
         // silence the music that just carried on.
@@ -412,7 +415,13 @@ public final class AVAudioInputManager: AudioCapturing {
     /// is handed back again.
     private func activateSession() async throws {
         guard mayRecover() else { throw CaptureError.sessionNotPrepared }
-        try await boundedSessionWork { try AVAudioSession.sharedInstance().setActive(true) }
+        do {
+            try await boundedSessionWork { try AVAudioSession.sharedInstance().setActive(true) }
+            onActivation?("-")
+        } catch {
+            onActivation?(error is CaptureError ? "timeout" : "activation refused")
+            throw error
+        }
         if released { endSession() }
     }
 
@@ -463,8 +472,10 @@ public final class AVAudioInputManager: AudioCapturing {
                 try activate()
             }
         } catch {
+            onActivation?(error is CaptureError ? "timeout" : "rebuild refused")
             return false
         }
+        onActivation?("-")
         guard !released else { endSession(); return false }
         guard !Task.isCancelled, mayRecover(), original === engine else { return false }
         needsRebuild = false

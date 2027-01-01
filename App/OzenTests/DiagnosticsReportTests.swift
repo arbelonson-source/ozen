@@ -87,6 +87,20 @@ struct DiagnosticsReportTests {
         #expect(noneLines[(noneLines.firstIndex(of: header) ?? 0) + 1] == "-")
     }
 
+    @Test("The last interruption is one line with relative times")
+    func lastInterruption() throws {
+        let model = viewModel()
+        model.systemInterruptionChanged(began: true)
+        model.systemInterruptionChanged(began: false)
+        let report = DiagnosticsReport(viewModel: model, journalLines: [], notificationReach: nil, modelState: .missing, tokenizerCached: false)
+        let lines = report.text.components(separatedBy: "\n").filter { $0.hasPrefix("last interruption:") }
+        #expect(lines.count == 1)
+        let line = try #require(lines.first)
+        for field in ["began", "ended", "should resume", "monitor", "attempt", "error", "s ago"] {
+            #expect(line.contains(field))
+        }
+    }
+
     @Test("the caption screen's report is a line saying when the problem was marked, then that same report")
     func lineOnTop() {
         Localization.$override.withValue(.english) {

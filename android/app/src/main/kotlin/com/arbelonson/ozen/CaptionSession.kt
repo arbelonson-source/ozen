@@ -195,6 +195,20 @@ class CaptionSession(
     private val lists = SettingsLists(settings)
     private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) }, { pipeline.setKeywordAlerts(it, reprime = false) })
     private val voiceScorer by lazy { SileroVoiceScorer.fromAssets(context) }
+    private var interruptionBegan: Long? = null
+    private var interruptionEnded: Long? = null
+    private var lastAttempt: Long? = null
+    private var attemptError = "-"
+
+    private fun interruptionReport(): String {
+        if (interruptionBegan == null) return "-"
+        val now = SystemClock.elapsedRealtime()
+        fun age(at: Long?) = at?.let { "${(now - it) / 1000}s ago" } ?: "-"
+        val monitor = (audio as? AndroidAudioCapture)?.callInProgress
+        return "began ${age(interruptionBegan)}, ended ${age(interruptionEnded)}, should resume n/a, " +
+            "monitor ${monitor ?: "-"}, attempt ${age(lastAttempt)}, error $attemptError"
+    }
+
     private var interruptedBySystem = false
 
     // Captions from the home computer or the cloud that stopped when the
@@ -897,6 +911,15 @@ class CaptionSession(
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
             microphoneReply = null
             microphoneAttempt?.cancel()
+            if (active) {
+                interruptionBegan = SystemClock.elapsedRealtime()
+                interruptionEnded = null
+                lastAttempt = null
+                attemptError = "-"
+            } else {
+                interruptionEnded = SystemClock.elapsedRealtime()
+                if (attemptError == "pending") attemptError = "-"
+            }
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
             pipeline.systemInterruptionChanged(active)
@@ -1101,6 +1124,8 @@ class CaptionSession(
 
     private fun retryInterruptedMicrophone() {
         val capture = audio as? AndroidAudioCapture ?: return
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "pending"
         val choice = choices
         microphoneAttempt?.cancel()
         microphoneReply = if (microphoneReply == PhasePresentation.MicrophoneReply.Trying) {
@@ -1114,6 +1139,7 @@ class CaptionSession(
             if (!interruptedBySystem || choices != choice) return@launch
             if (!capture.microphoneFree()) {
                 capture.requestFreshRecorder()
+                attemptError = "silenced"
                 microphoneReply = PhasePresentation.MicrophoneReply.Busy
                 publish()
                 return@launch
@@ -1121,6 +1147,7 @@ class CaptionSession(
             val sounds = pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall
             val speaking = replies.holdsCaptions
             microphoneAttempt = null
+            attemptError = "-"
             capture.silencedChanged(false)
             if (sounds || speaking || interruptedBySystem || choices != choice) return@launch
             if (pipeline.phase.isListening || pipeline.phase == PipelinePhase.StartingAudio) {
@@ -1491,6 +1518,8 @@ class CaptionSession(
 
     /** The system refused the listening service its foreground status; captions are not started. */
     fun foregroundRefused(error: Exception) {
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "service refused"
         note("The phone refused the listening service a foreground start: ${error.javaClass.simpleName}")
         tellRestartRefused()
     }
@@ -1827,6 +1856,7 @@ class CaptionSession(
             linesOnScreen = pipeline.segments.size,
             scheduledRetry = pipeline.scheduledRetry,
             interruptedBySystem = interruptedBySystem,
+            lastInterruption = interruptionReport(),
             settingsSaveFailed = settings.saveFailed.value,
             historySaveFailure = conversations.lastSaveFailure,
             events = pipeline.eventLog.reportLines(::utcOffsetAt),

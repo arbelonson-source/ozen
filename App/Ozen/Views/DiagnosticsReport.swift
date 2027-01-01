@@ -50,6 +50,7 @@ struct DiagnosticsReport {
         built-in recognition: \(builtInRecognition ?? "-")
         device: \(UIDevice.current.model) \(DeviceModelTable.currentDeviceName) iOS \(UIDevice.current.systemVersion) app \(SettingsView.versionString) install expires: \(InstallExpiryStatus.shared.expiresAt.map { $0.formatted(inAppLanguage: .abbreviated, time: .shortened) } ?? "-")
         finished lines dropped, by reason: \(DroppedLines.shared.summary)
+        last interruption: \(viewModel.lastInterruption)
         events (oldest first):
         \(eventLines)
         crashes and hangs reported by iOS, kept on this phone (oldest first):
