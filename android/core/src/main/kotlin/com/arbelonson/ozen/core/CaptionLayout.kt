@@ -135,10 +135,11 @@ object CaptionLayout {
         for (phone in phones) {
             for (index in phone.start until phone.end) if (text[index] == '-') joined(index, NON_BREAKING_HYPHEN)
         }
+        if (!hasDigitBeforeSpace(text)) return result?.toString() ?: text
+        for (range in codeRanges(text)) {
+            for (index in range) if (text[index] == ' ') joined(index, NO_BREAK_SPACE)
+        }
         val changed = result
-        // A dose's space follows a digit: a line with none before a space
-        // has no dose, and is not searched for one.
-        if (!hasDigitBeforeSpace(text)) return changed?.toString() ?: text
         val dose = doseSpace.matcher(changed ?: text)
         if (!dose.find()) return changed?.toString() ?: text
         return dose.replaceAll(NO_BREAK_SPACE.toString())
@@ -263,18 +264,17 @@ object CaptionLayout {
      * "*" and "+" in "050 123 4567", "*2700" or "+972-3-1234567" have no
      * direction of their own, and a right-to-left line drew them "4567
      * 123 050", "2700*" and "972-3-1234567+" (checked with fribidi).
-     * Each phone number and star code is kept whole, left to right, in an
+     * Each phone number, grouped code and star code is kept whole, left to right, in an
      * isolate: invisible, and the digits and what they dial are the same.
      */
     internal fun isolatingNumbers(text: String): String {
+        if (text.none(Char::isDigit)) return text
         val phones = PhoneNumbers.matches(text)
-        // Without a "*" there is no star code: a line with no phone number
-        // either comes back as it is, with nothing made to find that out.
-        if ('*' !in text) return if (phones.isEmpty()) text else isolated(text, phones.size, { phones[it].start }, { phones[it].end })
-        val stars = ArrayList<IntRange>()
+        val codes = codeRanges(text)
+        if ('*' !in text && codes.isEmpty()) return if (phones.isEmpty()) text else isolated(text, phones.size, { phones[it].start }, { phones[it].end })
         val found = starCode.matcher(text)
-        while (found.find()) stars.add(found.start() until found.end())
-        val ranges = (phones.map { it.start until it.end } + stars).sortedBy { it.first }
+        while (found.find()) codes.add(found.start() until found.end())
+        val ranges = (phones.map { it.start until it.end } + codes).sortedBy { it.first }
         if (ranges.isEmpty()) return text
         return isolated(text, ranges.size, { ranges[it].first }, { ranges[it].last + 1 })
     }
@@ -291,6 +291,17 @@ object CaptionLayout {
             rest = last
         }
         return result.append(text, rest, text.length).toString()
+    }
+
+    private val groupedCode = unicodePattern(
+        """(?<![\p{L}\d])(?:\u05D4?\u05E7\u05D5\u05D3|(?:\u0627\u0644)?\u0631\u0645\u0632|(?i:code|pin)):?\p{Zs}+(\d{2}(?:\p{Zs}+\d{2}){1,3})(?![\p{L}\d]|[\p{Zs}.,/-]+\d)""",
+    )
+
+    private fun codeRanges(text: String): ArrayList<IntRange> {
+        val codes = ArrayList<IntRange>()
+        val found = groupedCode.matcher(text)
+        while (found.find()) codes.add(found.start(1) until found.end(1))
+        return codes
     }
 
     private val starCode: Pattern = unicodePattern("(?<![\\d*])\\*\\d{2,6}(?!\\d)")
