@@ -29,7 +29,7 @@ import kotlin.math.sin
  * the sound and starts the count again. It answers true once it has heard
  * two rounds. A confirmed alarm can slow to one matching round a minute.
  */
-class CarbonMonoxideAlarmPattern {
+class CarbonMonoxideAlarmPattern(private val history: History = History()) {
     private val window = DoubleArray(FRAME) { 0.5 - 0.5 * cos(2 * PI * it / FRAME) }
     private val cosines = DoubleArray(FRAME / 2) { cos(-2 * PI * it / FRAME) }
     private val sines = DoubleArray(FRAME / 2) { sin(-2 * PI * it / FRAME) }
@@ -50,9 +50,22 @@ class CarbonMonoxideAlarmPattern {
     private val sounds = ArrayList<Sound>()
     private var confirmed: Confirmation? = null
 
-    private class Confirmation(val beeps: List<Sound>, var lastStart: Double)
+    // Only the confirmed pitches and time cross a stream boundary. A cancelled
+    // listener can still be finishing a chunk when its replacement starts.
+    class History {
+        @Volatile
+        internal var latest: Confirmation? = null
+            private set
 
-    private class Sound(val start: Double, val end: Double, val pitches: IntArray) {
+        @Synchronized
+        internal fun save(match: Confirmation) {
+            if (match.lastStart > (latest?.lastStart ?: Double.NEGATIVE_INFINITY)) latest = match
+        }
+    }
+
+    internal data class Confirmation(val beeps: List<Sound>, val lastStart: Double)
+
+    internal class Sound(val start: Double, val end: Double, val pitches: IntArray) {
         val beep get() = pitches.isNotEmpty()
     }
 
@@ -80,11 +93,26 @@ class CarbonMonoxideAlarmPattern {
         }
     }
 
-    fun add(chunk: FloatArray): Boolean {
+    fun add(chunk: FloatArray): Boolean = add(chunk, System.nanoTime() / 1e9)
+
+    fun add(chunk: FloatArray, endingAt: Double): Boolean {
         if (chunk.isEmpty()) {
             reset()
             return false
         }
+        if (frame == 0L && filled == 0) {
+            // Translate the real start time to this stream's sample timeline.
+            val origin = endingAt - chunk.size.toDouble() / RATE
+            val match = history.latest
+            if (match != null && origin - match.lastStart <= EXPIRY_SECONDS) {
+                // A beep starting immediately needs the same overlapping window
+                // as one after silence. Never reuse samples from before the gap.
+                filled = FRAME - HOP
+                pending.fill(0f, 0, filled)
+                confirmed = match.copy(lastStart = match.lastStart - origin + filled.toDouble() / RATE)
+            }
+        }
+        val previous = confirmed
         var heard = false
         for (sample in chunk) {
             pending[filled++] = sample
@@ -93,6 +121,11 @@ class CarbonMonoxideAlarmPattern {
                 pending.copyInto(pending, 0, HOP, FRAME)
                 filled = FRAME - HOP
             }
+        }
+        val match = confirmed
+        if (match != null && match !== previous) {
+            val audioEnd = (frame * HOP + filled).toDouble() / RATE
+            history.save(match.copy(lastStart = match.lastStart + endingAt - audioEnd))
         }
         return heard
     }
@@ -248,7 +281,7 @@ class CarbonMonoxideAlarmPattern {
                 val interval = round.first().start - active.lastStart
                 val slow = SLOW_INTERVALS.any { interval in it }
                 if ((interval in CYCLE_SECONDS || slow) && samePitch(active.beeps + round)) {
-                    active.lastStart = round.first().start
+                    confirmed = active.copy(lastStart = round.first().start)
                     if (slow) return true
                 }
             }

@@ -9,7 +9,7 @@ public enum AwaySoundRecord {
     public static let keptSeconds: TimeInterval = 12 * 3_600
 
     public static func encode(_ heard: AwaySound.Heard) -> String {
-        ["v1", heard.alert.event.identifier, String(heard.at), heard.alert.id.uuidString].joined(separator: "\t")
+        ["v2", heard.alert.event.identifier, String(heard.at), heard.alert.id.uuidString, String(heard.alert.confidence)].joined(separator: "\t")
     }
 
     public static func encode(_ heard: [AwaySound.Heard]) -> String {
@@ -21,13 +21,14 @@ public enum AwaySoundRecord {
     }
 
     public static func decode(_ record: String?, now: TimeInterval) -> AwaySound.Heard? {
-        guard let parts = record?.components(separatedBy: "\t"), parts.count == 4, parts[0] == "v1",
+        guard let parts = record?.components(separatedBy: "\t"), (parts.count == 4 && parts[0] == "v1") || (parts.count == 5 && parts[0] == "v2"),
+              let score = Double(parts.count == 5 ? parts[4] : "1"), (0...1).contains(score),
               let event = SoundEventCatalog.event(for: parts[1]),
               let at = TimeInterval(parts[2]), at.isFinite,
               let id = UUID(uuidString: parts[3]),
               at <= now + 300, now - at <= keptSeconds
         else { return nil }
-        return AwaySound.Heard(alert: SoundAlert(id: id, event: event, confidence: 1, timestamp: at), at: at)
+        return AwaySound.Heard(alert: SoundAlert(id: id, event: event, confidence: score, timestamp: at), at: at)
     }
 }
 

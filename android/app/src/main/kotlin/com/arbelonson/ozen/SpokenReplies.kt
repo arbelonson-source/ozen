@@ -78,7 +78,7 @@ class SpokenReplies(
 
     fun callChanged(began: Boolean) {
         if (began && (hold.isHoldingCaptions || voice.isBusy)) voice.stop()
-        if (!began && hold.callEnded(captions.isPaused)) captions.resume()
+        if (!began && !captions.duringCall && hold.callEnded(captions.isPaused)) captions.resume()
     }
 
     fun captionsCameOn() {

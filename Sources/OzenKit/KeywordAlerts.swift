@@ -712,6 +712,14 @@ public enum HebrewText {
 
     static func isInflectedForm(_ word: String, of phrase: String) -> Bool {
         guard phrase.count >= 4, word != phrase, !containsHebrew(phrase) else { return false }
+        // Keep exceptions to the loose ending rule local to the suggested
+        // word. A similar ending on a personal name is not evidence against it.
+        switch (phrase, word) {
+        case ("ліки", "лікар"), ("abuela", "abuelo"), ("abuela", "abuelos"),
+             ("medecin", "medecine"), ("medecin", "medecines"): return false
+        case ("ліки", "ліками"): return true
+        default: break
+        }
         var stem = phrase
         if let last = stem.last, vowels.contains(last) { stem.removeLast() }
         return word.hasPrefix(stem) && word.count - stem.count <= 2
@@ -885,6 +893,23 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
             let plan = Plan(phrase: phrase)
             plans[ExactText(phrase)] = plan
             return plan
+        }
+    }
+
+    func matchesAcrossCut(from previous: String, to text: String, live: Bool) -> [KeywordMatch] {
+        guard alerts.contains(where: { $0.isEnabled && HebrewText.phraseWords($0.phrase).count > 1 }) else { return [] }
+        let caption = Self.captionWords(previous)
+        let words = caption.suffix(64)
+        let left = words.joined(separator: " ")
+        let before = matches(in: left)
+        let joined = left + " " + text
+        let both = live ? matches(inLiveText: joined) : matches(in: joined)
+        // It must start on the left and need something from the right.
+        return both.compactMap { hit in
+            guard hit.wordIndex < words.count, !before.contains(hit), HebrewText.phraseWords(hit.phrase).count > 1 else { return nil }
+            var moved = hit
+            moved.wordIndex += caption.count - words.count
+            return moved
         }
     }
 

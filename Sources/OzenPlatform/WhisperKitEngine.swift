@@ -532,6 +532,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
         var lastLivePassSeconds: Double?
 
         var utteranceID = UUID()
+        var previousCut: UUID?
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownConfidence: Float?
@@ -659,6 +660,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 report?(gone + (isFinal ? end : max(0, end - keepSamples)), yielded)
                 if isFinal {
                     trim(end)
+                    previousCut = nil
                     utteranceID = UUID()
                     samplesAtLastPass = 0
                     lastLivePassSeconds = nil
@@ -776,28 +778,24 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 if isFinal { cpuTally.recordFinalPass(cameBackEmpty: text.isEmpty) }
             }
 
-            // A final pass that comes back empty (the pad was silence and
-            // the model changed its mind) must not erase what was shown --
-            // and its confidence describes that unrelated, rejected pass,
-            // not the text now being shown again, so it falls back too.
-            let shown = text.isEmpty ? lastShownText : text
-            let shownConfidence = text.isEmpty ? lastShownConfidence : confidence
-            if !shown.isEmpty {
+            let reading = TranscriptToken(
+                utteranceID: utteranceID,
+                text: text,
+                isFinal: isFinal,
+                timestamp: isFinal && (previewsSkipped || !previewsWanted) && lastShownText.isEmpty ? decidedAt - max(0, Double(total - (status.firstSpeechStart ?? total)) / sampleRate - InferenceCadence.firstPassSpeechSeconds) : Date().timeIntervalSince1970,
+                confidence: confidence,
+                uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
+                voicedChunks: text.isEmpty ? nil : voicedChunks,
+                speechStartSample: status.firstSpeechStart.map { gone + $0 },
+                speechEndSample: gone + end,
+                continuesAfterCut: previousCut
+            )
+            if let shown = Self.reportedToken(reading, lastText: lastShownText, lastConfidence: lastShownConfidence) {
                 if isFinal { finals.add() }
-                continuation.yield(TranscriptToken(
-                    utteranceID: utteranceID,
-                    text: shown,
-                    isFinal: isFinal,
-                    timestamp: isFinal && (previewsSkipped || !previewsWanted) && lastShownText.isEmpty ? decidedAt - max(0, Double(total - (status.firstSpeechStart ?? total)) / sampleRate - InferenceCadence.firstPassSpeechSeconds) : Date().timeIntervalSince1970,
-                    confidence: shownConfidence,
-                    uncertainWords: text.isEmpty ? [] : acceptedSegments.flatMap(\.uncertainWords),
-                    voicedChunks: text.isEmpty ? nil : voicedChunks,
-                    speechStartSample: status.firstSpeechStart.map { gone + $0 },
-                    speechEndSample: gone + end
-                ))
+                continuation.yield(shown)
                 yielded += 1
-                lastShownText = shown
-                lastShownConfidence = shownConfidence
+                lastShownText = shown.text
+                lastShownConfidence = shown.confidence
             }
 
             // With the count of tokens yielded so far: the pipeline acts on
@@ -805,6 +803,7 @@ public actor WhisperKitEngine: TranscriptionEngine {
             report?(gone + end, yielded)
             if isFinal {
                 trim(end)
+                previousCut = line.cut && end < (lineEndAtPause ?? speechEnd) && !lastShownText.isEmpty ? utteranceID : nil
                 utteranceID = UUID()
                 samplesAtLastPass = 0
                 lastShownText = ""
@@ -817,6 +816,20 @@ public actor WhisperKitEngine: TranscriptionEngine {
                 if status.finished && total - end == 0 { break }
             }
         }
+    }
+
+    static func reportedToken(_ reading: TranscriptToken, lastText: String, lastConfidence: Float?) -> TranscriptToken? {
+        // A final pass that comes back empty (the pad was silence and
+        // the model changed its mind) must not erase what was shown --
+        // and its confidence describes that unrelated, rejected pass,
+        // not the text now being shown again, so it falls back too.
+        var shown = reading
+        if reading.text.isEmpty {
+            shown.reusesPreview = true
+            shown.text = lastText
+            shown.confidence = lastConfidence
+        }
+        return shown.text.isEmpty ? nil : shown
     }
 
     private static func currentHeat() -> DeviceHeat {
@@ -875,11 +888,18 @@ public actor WhisperKitEngine: TranscriptionEngine {
         )
     }
 
+    nonisolated func finalWindowClipTime(languageCode: String) -> Float {
+        finalOptions(languageCode: languageCode).windowClipTime
+    }
+
     /// The once-per-utterance pass can afford a couple of retries at
     /// higher temperature when the greedy decode looks degenerate.
     private nonisolated func finalOptions(languageCode: String) -> DecodingOptions {
         var options = liveOptions(languageCode: languageCode)
         options.temperatureFallbackCount = 2
+        // Each final is one fresh window. Skipping the last second would
+        // skip the entire answer when the line is that short.
+        options.windowClipTime = 0
         return options
     }
 

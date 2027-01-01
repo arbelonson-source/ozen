@@ -506,6 +506,8 @@ class StoppedCaptionsNotice {
                         "אין חיבור לאינטרנט, והתמלול בענן לא יכול לעבוד בלעדיו. פתחו את אוזן ונסו שוב, או בקשו ממי שהגדיר את הטלפון לעבור לזיהוי הדיבור שבטלפון.",
                         "There’s no internet, and cloud transcription needs it. Open Ozen and try again, or ask whoever set up the phone to switch to the phone’s own speech recognition.",
                     )
+                    failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL -> HomeServer.waitingText()
+                    failure.engineUnavailability?.detail == HomeServer.DECLINED -> HomeServer.declinedText()
                     HomeServer.refusedPlainAddress(failure.engineUnavailability) -> HomeServer.plainAddressRefusedText()
                     HomeServer.missingAddress(failure.engineUnavailability) -> tr(
                         "הכתובת או הקוד חסרים. פתחו את אוזן כדי להמשיך.",

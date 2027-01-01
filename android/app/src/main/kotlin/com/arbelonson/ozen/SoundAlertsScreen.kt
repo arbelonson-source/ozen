@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,6 +72,7 @@ internal fun SoundAlertsScreen(
     SettingsPageFrame(tr("צלילים בבית", "Sounds at home"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         SettingsGroup(dividerInset = 16.dp) {
             item {
+                ChannelSettings(preferences.isEnabled, includeAway = true)
                 SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) })
             }
             if (preferences.isEnabled) {
@@ -277,6 +277,7 @@ private fun SettingsGroupScope.soundRows(
     val offered = on && (nearMiss != null || sensitive)
     item {
         SettingSwitchRow(event.name, on, { onChange(preferences.withMuted(event.identifier, !it)) }, enabled = enabled)
+        if (event.identifier == "gunshot_gunfire") Text(tr("כשאין ודאות, ירי ופיצוץ מוצגים כ״רעש חזק״.", "Uncertain shots and explosions appear as “Loud bang”."))
         if (offered) {
             val label = tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too")
             val reason = if (nearMiss != null) {

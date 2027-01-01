@@ -220,6 +220,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             settingsForm
+            .modifier(HomeConnectionDialog(access: viewModel.homeAccess, settings: true))
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
             // The form can check even while the speaker rows are off screen.
@@ -370,6 +371,9 @@ struct SettingsView: View {
                 ForEach(TranscriptionEngineKind.allCases, id: \.self) { kind in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(kind))
+                        Text(viewModel.settings.voiceDestination(kind, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(Self.engineSummary(kind, spokenLanguage: viewModel.settings.spokenLanguage))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -478,6 +482,7 @@ struct SettingsView: View {
 
     private var appleSpeechSection: some View {
         Section {
+            Text(viewModel.settings.voiceDestination(.appleSpeech, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)))
             Toggle(tr("לאפשר עיבוד בשרתי אפל", "Allow processing on Apple’s servers"), isOn: serverFallbackBinding)
         } header: {
             heading(.engineOptions(.appleSpeech))
@@ -543,9 +548,10 @@ struct SettingsView: View {
 
     private var cloudSection: some View {
         Section {
+            Text(viewModel.settings.voiceDestination(.cloud))
             menuRow(tr("שירות", "Service"), selection: cloudProviderBinding, value: viewModel.settings.cloudProvider.name) {
                 ForEach(CloudProvider.allCases, id: \.self) { provider in
-                    Text(provider.name).tag(provider)
+                    Text(provider.voiceDestination()).tag(provider)
                 }
             }
             .accessibilityIdentifier("cloudServicePicker")
@@ -678,8 +684,7 @@ struct SettingsView: View {
                 .onSubmit(saveHomeServerAddressAndSay)
                 .focused($editingField, equals: .address)
                 .accessibilityFocused($savedFieldFocus, equals: .address)
-                .onAppear {
-                    let saved = viewModel.settings.homeServerAddress
+                .onChange(of: viewModel.settings.homeServerAddress, initial: true) { _, saved in
                     homeServerAddressDraft = HomeServer.addressField(draft: homeServerAddressDraft, loaded: homeServerAddressLoaded, saved: saved)
                     if homeServerAddressDraft == saved { homeServerAddressLoaded = saved }
                     hasHomeServerCode = HomeServerCodeStore.hasKey
@@ -858,7 +863,7 @@ struct SettingsView: View {
         case .connected:
             Label(text, systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.readable(.green))
-        case .codeRefused, .pairingChanged:
+        case .codeRefused, .pairingChanged, .declined:
             Label(text, systemImage: "key.slash")
                 .foregroundStyle(.readable(.red))
         case .unreachable:
@@ -882,6 +887,7 @@ struct SettingsView: View {
             tr("מחובר: המחשב ענה תוך %1 אלפיות שנייה", "Connected: the computer answered in %1 ms", args: ["\(milliseconds)"])
         case .codeRefused:
             tr("המחשב ענה, אבל לא קיבל את הקוד. סרקו שוב את קוד ה־QR או הקלידו את הקוד מחדש.", "The computer answered but didn’t accept the code. Scan the QR code again or retype the code.")
+        case .declined: HomeServer.declinedText()
         case .pairingChanged:
             HomeServer.pairingChangedText()
         case .unreachable:
@@ -1293,8 +1299,7 @@ struct SettingsView: View {
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(blockedText, systemImage: "bell.slash.fill")
-                        .foregroundStyle(.readable(.red))
-                        .announcingEachChange(of: blockedText, alsoWhenFirstShown: true)
+                        .foregroundStyle(.secondary)
                     openNotificationSettingsButton
                 }
             }
@@ -1371,7 +1376,7 @@ struct SettingsView: View {
         switch notificationReach {
         case .hidden?: NotificationReachText.hidden
         case .provisional?: NotificationReachText.provisional
-        default: NotificationReachText.off
+        default: AwayAlertsNotice.title
         }
     }
 
@@ -1779,6 +1784,7 @@ struct SettingsView: View {
             Link(destination: URL(string: "https://github.com/argmaxinc/argmax-oss-swift")!) {
                 Label(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"), systemImage: "shippingbox")
             }
+            LicenseLink()
         } header: {
             heading(.about)
         } footer: {

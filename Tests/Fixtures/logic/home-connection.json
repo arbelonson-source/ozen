@@ -1,0 +1,6 @@
+[
+  ["desktop.local", "wss://desktop.local:8766"],
+  ["ws://192.168.1.20:8765", "wss://192.168.1.20:8766"],
+  ["[fd00::1]:8765", "wss://[fd00::1]:8766"],
+  ["https://captions.example.org", "wss://captions.example.org"]
+]

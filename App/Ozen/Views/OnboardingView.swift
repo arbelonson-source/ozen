@@ -256,6 +256,7 @@ struct OnboardingView: View {
             if viewModel.settings.engine == .homeServer {
                 EngineCard(
                     title: tr("המחשב בבית", "Home computer"),
+                    destination: viewModel.settings.voiceDestination(.homeServer),
                     subtitle: Self.pairedNote,
                     symbol: "desktopcomputer",
                     selected: true
@@ -263,6 +264,7 @@ struct OnboardingView: View {
             }
             EngineCard(
                 title: viewModel.settings.spokenLanguage == .hebrew ? tr("עברית מדויקת (מומלץ)", "Accurate Hebrew (recommended)") : tr("מדויק (מומלץ)", "Accurate (recommended)"),
+                destination: viewModel.settings.voiceDestination(.whisperKit),
                 subtitle: tr("הורדה חד־פעמית של קובץ בגודל של כ־%1 ב־Wi‑Fi, ואחריה כמה דקות של הכנה לטלפון. מאותו רגע הכול עובד גם בלי אינטרנט.", "Downloads a file of about %1 once, over Wi‑Fi, and takes a few minutes to set it up for the phone. After that it works without the internet.", args: ["\(modelSizeText)"]),
                 symbol: "sparkles",
                 selected: viewModel.settings.engine == .whisperKit
@@ -278,6 +280,7 @@ struct OnboardingView: View {
             }
             EngineCard(
                 title: tr("בלי הורדה", "No download"),
+                destination: viewModel.settings.voiceDestination(.appleSpeech, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)),
                 subtitle: viewModel.settings.spokenLanguage == .hebrew
                     ? tr("זיהוי הדיבור של אפל, המובנה בטלפון. מתחיל מיד, אבל עברית זמינה רק בחלק מגרסאות iOS.", "Apple’s recognition, built into the phone. Starts right away, but Hebrew is only available on some iOS versions.")
                     : tr("זיהוי הדיבור של אפל, המובנה בטלפון. מתחיל מיד, אבל לא כל השפות זמינות.", "Apple’s recognition, built into the phone. Starts right away, but not every language is available."),
@@ -348,6 +351,7 @@ struct OnboardingView: View {
     private var microphonePage: some View {
         walkthroughPage(.microphone, symbol: "mic.fill", reveal: permissionAnswers.map(OnboardingReveal.permission)) {
             Text(tr("כדי להציג כתוביות לשיחה, אוזן צריכה להאזין דרך המיקרופון.", "To caption the conversation, Ozen needs to listen through the microphone."))
+            Text(viewModel.settings.voiceDestination(viewModel.settings.engine, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)))
             if !viewModel.settings.audioLeavesPhone {
                 Text(tr("הקול לא יוצא מהטלפון, ולא נשמר אלא אם מסמנים בעיה.", "The sound doesn’t leave the phone, and it isn’t kept unless you mark a problem."))
             }
@@ -1020,6 +1024,7 @@ private struct LanguageChoiceRow: View {
 
 private struct EngineCard: View {
     let title: String
+    let destination: String
     let subtitle: String
     let symbol: String
     let selected: Bool
@@ -1033,6 +1038,7 @@ private struct EngineCard: View {
                     Text(title)
                         .font(.title3.weight(.semibold))
                 }
+                Text(destination).font(.callout.weight(.medium))
                 Text(subtitle)
                     .font(.body)
                     .foregroundStyle(.readable(.secondary))

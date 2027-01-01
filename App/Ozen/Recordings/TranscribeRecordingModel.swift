@@ -284,7 +284,7 @@ final class TranscribeRecordingModel {
         let variants = host.installedModelVariants()
         let memory = host.deviceMemoryBytes
         let installed = FileModelChoice.installed(for: language, variants: variants, memoryBytes: memory)
-        return .init(
+        var ready = FileTranscription.Ready(
             name: displayName,
             language: language,
             model: installed.first { $0.variant == chosenVariant } ?? FileModelChoice.pick(for: language, installedVariants: variants, memoryBytes: memory),
@@ -293,6 +293,10 @@ final class TranscribeRecordingModel {
             durationSeconds: duration,
             captionsRunning: host.captionsMayLoadModels
         )
+        if expired {
+            ready.interruption = FileTranscription.Done.backgroundMessage
+        }
+        return ready
     }
 
     private func letCaptionsGo() {
@@ -401,7 +405,7 @@ final class TranscribeRecordingModel {
         let text = TranscriptFormats.text(lines, languageCode: code)
         shareText = endMissing || stoppedBy != nil ? "\(TranscriptSessionRecord.cutShortNote)\n\n\(text)" : text
         subtitlesURL = RecordingFiles.writeShare(TranscriptFormats.srt(lines, languageCode: code), name: baseName, fileExtension: "srt")
-        state = .done(.init(name: ready.name, language: ready.language, model: model, lines: lines, history: history, endMissing: endMissing, stoppedBy: stoppedBy))
+        state = .done(.init(name: ready.name, language: ready.language, model: model, lines: lines, history: history, endMissing: endMissing, stoppedBy: stoppedBy, backgroundExpired: expired))
     }
 
     private func settledNetwork() async -> NetworkConditions? {

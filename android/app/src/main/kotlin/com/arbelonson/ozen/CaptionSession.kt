@@ -20,9 +20,10 @@ import androidx.annotation.RequiresApi
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.checkHomePort
+import com.arbelonson.ozen.core.discoverHomePin
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
-import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -171,7 +172,16 @@ class CaptionSession(
 
     private val lightScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val light = TorchRunner(CameraLight(context.applicationContext), lightScope)
-    private val connector = WebSocketConnector(privateRoute = { host -> homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } } })
+    private val homeRoute: (String) -> PrivatePath? = { host ->
+        homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } }
+    }
+    private val connector = WebSocketConnector(privateRoute = homeRoute)
+    private val homeChoices = PreferencesOpening.aside(context, "ozen-home-connection", "allowed")
+    internal val homeAccess = HomeAccess(
+        { homeChoices.preferences },
+        settings, homeServerCode, connector, { discoverHomePin(it, homeRoute) },
+        checkPlain = { checkHomePort(it, homeRoute) },
+    )
     private fun homeNetwork(host: String): Network? {
         if (!HomeServer.isPrivate(host)) return null
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
@@ -195,6 +205,20 @@ class CaptionSession(
     private val lists = SettingsLists(settings)
     private val wordsPush = WordsPush(scope, settings, { pipeline.setVocabulary(it) }, { pipeline.setWordFixes(it) }, { pipeline.setKeywordAlerts(it, reprime = false) })
     private val voiceScorer by lazy { SileroVoiceScorer.fromAssets(context) }
+    private var interruptionBegan: Long? = null
+    private var interruptionEnded: Long? = null
+    private var lastAttempt: Long? = null
+    private var attemptError = "-"
+
+    private fun interruptionReport(): String {
+        if (interruptionBegan == null) return "-"
+        val now = SystemClock.elapsedRealtime()
+        fun age(at: Long?) = at?.let { "${(now - it) / 1000}s ago" } ?: "-"
+        val monitor = (audio as? AndroidAudioCapture)?.callInProgress
+        return "began ${age(interruptionBegan)}, ended ${age(interruptionEnded)}, should resume n/a, " +
+            "monitor ${monitor ?: "-"}, attempt ${age(lastAttempt)}, error $attemptError"
+    }
+
     private var interruptedBySystem = false
 
     // Captions from the home computer or the cloud that stopped when the
@@ -340,7 +364,7 @@ class CaptionSession(
             override fun pause() = pipeline.pause()
 
             override fun resume() {
-                scope.launch { pipeline.resume(chosenSettings()) }
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.resume(chosenSettings()) }
             }
         },
     )
@@ -567,6 +591,7 @@ class CaptionSession(
         val cameBack = !appIsActive
         appIsActive = true
         if (cameBack) {
+            if (pipeline.phase.isListening) scope.launch { reviewHomeComputer(explicit = false) }
             awayAlerts.takePostedIdentifiers().forEach(notifier::withdraw)
             notifier.withdrawAwayAlerts()
             notifier.withdraw(BatteryWarning.NOTIFICATION_IDENTIFIER)
@@ -696,6 +721,7 @@ class CaptionSession(
             // Android may end an app that is out of sight before the next
             // autosave, or before a settings change still being written lands.
             if (changed && !active) {
+                pipeline.cancelPausedReply()
                 settings.waitForWrites()
                 conversations.save(ended = false)
             }
@@ -721,6 +747,7 @@ class CaptionSession(
         writer = historyWriter,
         lines = { pipeline.segments },
         pendingLineIDs = pipeline::pendingLineIDs,
+        currentDeleted = pipeline::historySavingResumed,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },
@@ -728,7 +755,7 @@ class CaptionSession(
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
         saveHistoryInTurn = { on ->
-            if (on) pipeline.historySavingResumed()
+            pipeline.historySavingResumed()
             settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
         },
         scope = scope,
@@ -740,7 +767,10 @@ class CaptionSession(
         journal = journal,
         journalChanged = { lastRead = null },
         sharedCopies = File(context.cacheDir, SHARED_FOLDER),
-        forgetSound = pipeline::forgetRecentSound,
+        forgetSound = {
+            pipeline.cancelPausedReply()
+            pipeline.forgetRecentSound()
+        },
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
@@ -893,12 +923,49 @@ class CaptionSession(
     internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
 
     init {
-        (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
+        (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = {
+            if (pipeline.phase.isListening || pipeline.phase.isTransitioning || pipeline.phase is PipelinePhase.Failed) {
+                if (chosenSettings().soundAlerts.isEnabled) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.listenForSoundsOnly(chosenSettings()) }
+                } else {
+                    pipeline.stop()
+                }
+            }
+            publishInputs()
+        }
+        (audio as? AndroidAudioCapture)?.resumePipeline = {
+            val wanted = pipeline.soundsOnlyChosen || pipeline.soundsOnlyWaitsForCall ||
+                pipeline.phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed
+            if (wanted) pipeline.systemInterruptionChanged(false)
+            wanted
+        }
+        (audio as? AndroidAudioCapture)?.onAttemptsSpent = {
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
+        (audio as? AndroidAudioCapture)?.onStuck = { publish() }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
+            val start = !active && startPending && !replies.holdsCaptions &&
+                !pipeline.soundsOnlyChosen && !pipeline.soundsOnlyWaitsForCall &&
+                (pipeline.phase == PipelinePhase.Paused || pipeline.phase == PipelinePhase.Idle)
+            cancelMicrophoneAttempt()
+            if (active) {
+                interruptionBegan = SystemClock.elapsedRealtime()
+                interruptionEnded = null
+                lastAttempt = null
+                attemptError = "-"
+            } else {
+                interruptionEnded = SystemClock.elapsedRealtime()
+                if (attemptError == "pending") attemptError = "-"
+            }
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
-            pipeline.systemInterruptionChanged(active)
+            if (active || !pipeline.isListeningForSoundsOnly) pipeline.systemInterruptionChanged(active)
             if (!active) replies.callChanged(began = false)
+            if (start) {
+                keepStartPending()
+                listen()
+            }
             publish()
         }
         // The announcer gets each phase as it comes, and before a phrase
@@ -913,7 +980,11 @@ class CaptionSession(
             appIsActive = { appIsActive },
             seconds = { SystemClock.elapsedRealtime() / 1000.0 },
             changed = {
+                if (it != PipelinePhase.Idle && it != PipelinePhase.Paused) endPendingStart()
                 if (it.isListening || pipeline.isListeningForSoundsOnly) notifier.withdraw(ListeningRestart.IDENTIFIER)
+                if (it.isListening && (audio as? AndroidAudioCapture)?.takeMicrophoneNotice() == true) {
+                    CaptionState.phoneSoundStopped(true)
+                }
                 captionsBusy.value = it.isListening || it.isTransitioning
                 saveSoundsOnlyChoice()
                 conversations.listeningChanged()
@@ -937,12 +1008,14 @@ class CaptionSession(
             checkCaptionsStillRunning(stopped)
         }
         pipeline.onPreparationProgress = phaseChanges::preparationProgressed
+        pipeline.onPauseFinished = conversations::saveAfterPause
         pipeline.onCaptionsChanged = ::publish
         pipeline.onLineSplit = conversations::lineSplit
         pipeline.onPrivateLine = conversations::excludeFromHistory
         pipeline.onInputsChanged = ::publishInputs
         pipeline.onNetworkChanged = ::publish
         pipeline.onKeywordHits = ::wordsHeard
+        pipeline.onSoundLabelChanged = { CaptionState.sound(it) }
         pipeline.onSoundAlert = ::soundHeard
         replies.onSpeaking = CaptionState::speaking
         pipeline.onEvent = { journal.append(it.description, it.at) }
@@ -1074,6 +1147,7 @@ class CaptionSession(
 
     /** For the night: captions stop and the speech model is let go, while sound alerts keep listening. */
     fun listenForSoundsOnly() {
+        cancelMicrophoneAttempt()
         val comingBack = soundsOnlyComingBack
         soundsOnlyComingBack = false
         forgetHandPause()
@@ -1088,14 +1162,92 @@ class CaptionSession(
 
     private fun postSoundsOnly(broughtBack: Boolean) {
         val asked = choices
-        scope.launch {
+        val start = if (interruptedBySystem) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
+        scope.launch(start = start) {
             if (asked != choices || (broughtBack && !soundsOnlyChoice.chosen)) return@launch
             pipeline.listenForSoundsOnly(chosenSettings(), broughtBack = broughtBack)
+            if (pipeline.soundsOnlyWaitsForCall) publish()
+        }
+    }
+
+    private var microphoneReply: PhasePresentation.MicrophoneReply? = null
+    private var microphoneAttempt: Job? = null
+    private var tapNumber = 0L
+    private var startPending = false
+    private var startDeadline: Job? = null
+
+    private fun keepStartPending() {
+        startDeadline?.cancel()
+        startPending = true
+        startDeadline = scope.launch {
+            delay(5_000)
+            if (startPending) {
+                startPending = false
+                publish()
+            }
+        }
+    }
+
+    private fun endPendingStart() {
+        startDeadline?.cancel()
+        startPending = false
+    }
+
+    private fun cancelMicrophoneAttempt() {
+        endPendingStart()
+        tapNumber++
+        (audio as? AndroidAudioCapture)?.cancelManualCheck()
+        microphoneAttempt?.cancel()
+        microphoneAttempt = null
+        microphoneReply = null
+    }
+
+    private fun retryInterruptedMicrophone() {
+        val capture = audio as? AndroidAudioCapture ?: return
+        keepStartPending()
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "pending"
+        val choice = choices
+        val tap = ++tapNumber
+        capture.cancelManualCheck()
+        microphoneAttempt?.cancel()
+        microphoneReply = if (microphoneReply == PhasePresentation.MicrophoneReply.Trying) {
+            PhasePresentation.MicrophoneReply.Busy
+        } else {
+            PhasePresentation.MicrophoneReply.Trying
+        }
+        publish()
+        fun current() = interruptedBySystem && choices == choice && tapNumber == tap
+        fun busy(reason: String) {
+            attemptError = reason
+            endPendingStart()
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
+        microphoneAttempt = scope.launch {
+            delay(250)
+            if (!current()) return@launch
+            capture.checkMicrophone { free ->
+                if (!current()) return@checkMicrophone
+                if (free) capture.requestFreshRecorder() else {
+                    microphoneAttempt?.cancel()
+                    busy("silenced")
+                }
+            }
+            delay(3_000)
+            if (current()) {
+                capture.cancelManualCheck()
+                busy("timeout")
+            }
         }
     }
 
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
+        if (interruptedBySystem && !afterRestart) {
+            retryInterruptedMicrophone()
+            return
+        }
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
         soundsOnlyComingBack = false
@@ -1105,6 +1257,14 @@ class CaptionSession(
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
+        if (audio.needsCaptionSource) {
+            refreshInputs()
+            publish()
+            if (!pipeline.isListeningForSoundsOnly && chosenSettings().soundAlerts.isEnabled) {
+                postSoundsOnly(broughtBack = afterRestart && soundsOnlyChoice.chosen)
+            }
+            return
+        }
         if (ServiceRestart.soundsOnlyAfterRestart(afterRestart, soundsOnlyChoice.chosen)) {
             postSoundsOnly(broughtBack = true)
             return
@@ -1119,7 +1279,8 @@ class CaptionSession(
             // "Try again" takes the card away while its model may still be
             // checked: a damaged file opened then ends the app once more.
             removeDamagedAfterCrash()
-            if (asked != choices) return@launch
+            if (asked != choices || interruptedBySystem) return@launch
+            homeAccess.opened()
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -1135,20 +1296,26 @@ class CaptionSession(
         private set
 
     fun pause() {
+        cancelMicrophoneAttempt()
         choices += 1
         dropRecordingHandover()
         light.stop()
         replies.userTookControl()
         pipeline.pause()
+        (audio as? AndroidAudioCapture)?.stoppedByHand()
     }
 
-    fun stopFromNotification() {
+    fun stopFromNotification(byHand: Boolean = true) {
+        cancelMicrophoneAttempt()
         choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
         pipeline.stopFromNotification()
+        if (byHand) (audio as? AndroidAudioCapture)?.stoppedByHand()
+        (audio as? AndroidAudioCapture)?.silencedChanged(false)
         dropRecordingHandover()
+        publish()
     }
 
     /**
@@ -1269,6 +1436,7 @@ class CaptionSession(
                 power.removeThermalStatusListener(it)
             }
         }
+        (audio as? AndroidAudioCapture)?.closeInterruptions()
         pipeline.close()
         // Captions stopping hand their conversation to the writer without
         // waiting: a session closed has it written.
@@ -1445,6 +1613,8 @@ class CaptionSession(
 
     /** The system refused the listening service its foreground status; captions are not started. */
     fun foregroundRefused(error: Exception) {
+        lastAttempt = SystemClock.elapsedRealtime()
+        attemptError = "service refused"
         note("The phone refused the listening service a foreground start: ${error.javaClass.simpleName}")
         tellRestartRefused()
     }
@@ -1489,9 +1659,13 @@ class CaptionSession(
             phase = pipeline.phase,
             engine = pipeline.activeEngineKind,
             interruptedBySystem = interruptedBySystem,
+            microphoneReply = if ((audio as? AndroidAudioCapture)?.checksStuck == true) PhasePresentation.MicrophoneReply.Stuck else microphoneReply,
+            pendingMicrophoneStart = pipeline.soundsOnlyWaitsForCall ||
+                (startPending && (pipeline.phase == PipelinePhase.Idle || pipeline.phase == PipelinePhase.Paused)),
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,
+            activeProvider = (pipeline.activeSettings ?: transcribing).cloudProvider,
             scoringEngine = transcribing.engine,
             scoringModel = transcribing.whisperModelVariant,
             starred = conversations::isStarred,
@@ -1610,10 +1784,16 @@ class CaptionSession(
     val phoneSoundOn: Boolean get() = pipeline.selectedInputUID == PhoneSound.UID
 
     /** The system's sharing was agreed to: [projection] lets the captions hear the phone's own sound. */
-    fun usePhoneSound(projection: MediaProjection) {
-        val capture = audio as? AndroidAudioCapture ?: return projection.stop()
-        CaptionState.phoneSoundStopped(false)
-        capture.startPhoneSound(projection)
+    fun usePhoneSound(projection: MediaProjection): Boolean {
+        val capture = audio as? AndroidAudioCapture
+        if (capture == null) {
+            projection.stop()
+            return false
+        }
+        val accepted = capture.startPhoneSound(projection)
+        if (accepted) CaptionState.phoneSoundStopped(false)
+        publishInputs()
+        return accepted
     }
 
     /** Android would not hand the sharing over: the microphone stays, and the screen says so as a stop does. */
@@ -1725,7 +1905,10 @@ class CaptionSession(
         scope.launch { pipeline.captionWithBuiltInWhileWaiting(chosenSettings()) }
     }
 
-    private fun publishInputs() = CaptionState.inputs(pipeline.availableInputs, pipeline.selectedInputUID, pipeline.microphoneDrop.lost, pipeline.inputInUse, pipeline.routedElsewhere)
+    private fun publishInputs() = CaptionState.inputs(
+        pipeline.availableInputs, pipeline.selectedInputUID, pipeline.microphoneDrop.lost,
+        pipeline.inputInUse, pipeline.routedElsewhere, audio.needsCaptionSource,
+    )
 
     /** What the diagnostics screen shows and its report says, as things stand now. */
     // Free space is the figure downloads go by, cache other apps can give
@@ -1780,6 +1963,7 @@ class CaptionSession(
             linesOnScreen = pipeline.segments.size,
             scheduledRetry = pipeline.scheduledRetry,
             interruptedBySystem = interruptedBySystem,
+            lastInterruption = interruptionReport(),
             settingsSaveFailed = settings.saveFailed.value,
             historySaveFailure = conversations.lastSaveFailure,
             events = pipeline.eventLog.reportLines(::utcOffsetAt),
@@ -1926,9 +2110,7 @@ class CaptionSession(
     }
 
     /** What was said since the last autosave is written first, so a conversation opened from the captions has every line. */
-    fun saveBeforeReading() {
-        conversations.save(ended = false)
-    }
+    fun saveBeforeReading() = conversations.saveBeforeReading()
 
     /** Her name, typed: it buzzes when said, and goes first on the names list so every engine expects it, as on the iPhone. */
     fun addNameAlert(name: String) {
@@ -2322,7 +2504,7 @@ class CaptionSession(
         val missed = alerts.map { MissedSound(it, clockTime(it.timestamp)) }
         CaptionState.addMissedSounds(missed, live)
         if (missed.isNotEmpty() && ScreenReader.isOn(context)) {
-            announce(missed.joinToString(". ") { "${it.alert.event.name}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
+            announce(missed.joinToString(". ") { "${it.alert.spokenName}. ${missedSoundNote(it.at)}" }, alerts.any { SoundAlertSpeech.isUrgent(it.event) })
         }
     }
 
@@ -2330,10 +2512,8 @@ class CaptionSession(
 
     fun dismissMissedSound(id: UUID) = CaptionState.dismissMissedSound(id)
 
-    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
-
     private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
-        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+        notifier.buzzGuard.play(rank, vibration) { buzz(it, importance) }
     }
 
     private fun soundHeard(alert: SoundAlert) {
@@ -2346,7 +2526,7 @@ class CaptionSession(
         CaptionState.soundHeard(pipeline.currentBannerSoundAlert, alert, appIsActive)
         if (appIsActive) {
             guardedBuzz(alert.event.importance, AlertVibration.pattern(alert.event.importance), alert.event.importance)
-            if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert.event), SoundAlertSpeech.isUrgent(alert.event))
+            if (ScreenReader.isOn(context)) announce(SoundAlertSpeech.spoken(alert), SoundAlertSpeech.isUrgent(alert.event))
         }
         val now = System.currentTimeMillis() / 1_000.0
         val utcOffsetSeconds = TimeZone.getDefault().getOffset((now * 1_000).toLong()) / 1_000
@@ -2393,7 +2573,9 @@ class CaptionSession(
      * dialog then stays open and says so, and nothing is kept for next time.
      */
     fun fixLine(line: UUID, heard: String, written: String): Boolean {
-        val text = pipeline.correctWord(line, WordFix(heard, written)) ?: return false
+        val fix = WordFix(heard, written)
+        conversations.fixFrozenLine(line, fix)?.let { return it }
+        val text = pipeline.correctWord(line, fix) ?: return false
         conversations.fixLiveLine(line, text)
         return true
     }
@@ -2404,16 +2586,26 @@ class CaptionSession(
     }
 
     suspend fun checkHomeComputer(): HomeServerCheck {
+        homeAccess.opened()
         val current = settings.current.value
         val started = TimeSource.Monotonic.markNow()
-        val availability = homeComputerEngine(current).checkAvailability(current.languageCode)
+        val availability = homeComputerEngine(current, explicit = true).checkAvailability(current.languageCode)
         return HomeServerCheck.of(availability, started.elapsedNow().toDouble(DurationUnit.SECONDS))
     }
 
-    private fun homeComputerEngine(settings: AppSettings) = HomeServerEngine(
+    internal suspend fun reviewHomeComputer(explicit: Boolean = true) {
+        val current = settings.current.value
+        if (HomeServer.homeLinkIsPlain(current.homeServerAddress, current.homeServerCertificatePin)) {
+            homeComputerEngine(current, explicit = explicit, reviewing = true).checkAvailability(current.languageCode)
+        }
+    }
+
+    private fun homeComputerEngine(settings: AppSettings, explicit: Boolean = false, reviewing: Boolean = false) = HomeServerEngine(
         address = settings.homeServerAddress,
-        token = { homeServerCode.readFor(settings) },
-        connector = connector,
+        token = { homeServerCode.readFor(homeAccess.current(settings)) },
+        connector = homeAccess.connector(settings, reviewing) {
+            explicit || !reviewing && (!pipeline.phase.isListening || pipeline.coverDetail == HomeServer.WAITING_APPROVAL)
+        },
         client = "Ozen ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}",
         beam = settings.homeServerBeam,
         certificatePin = settings.homeServerCertificatePin,

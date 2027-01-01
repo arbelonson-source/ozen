@@ -19,9 +19,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -528,6 +532,7 @@ class CaptionPipeline(
      * of the same reading, so a smoke alarm also scored as an alarm clock
      * is one notification, not a second naming the clock.
      */
+    var onSoundLabelChanged: ((SoundAlert) -> Unit)? = null
     var onSoundAlert: ((SoundAlert) -> Unit)? = null
 
     /** Called with the fresh keyword hits in a line, and the line itself. */
@@ -565,6 +570,89 @@ class CaptionPipeline(
     /** Earlier speech can acquire a new ID after saving has resumed. */
     var onPrivateLine: ((UUID) -> Unit)? = null
 
+    // A request can first assign an ID after another microphone chunk.
+    // Separate untimed recognition at the recorded boundary, even if the
+    // engine is still reading queued audio when the switch changes.
+    private fun historyRequests(
+        engine: TranscriptionEngine,
+        language: String,
+        audio: Flow<FloatArray>,
+    ): Flow<TranscriptToken> {
+        if (engine.kind != TranscriptionEngineKind.Cloud && engine.kind != TranscriptionEngineKind.AppleSpeech) {
+            return engine.stream(language, audio)
+        }
+        val base = sessionAudioStart - replayedSamples
+        val run = runID
+        fun open(): Pair<Channel<FloatArray>, Flow<TranscriptToken>> {
+            val input = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
+            return input to engine.stream(language, input.receiveAsFlow())
+        }
+        val first = open()
+        return channelFlow {
+            var origin = 0
+            var finishing: Job? = null
+            lateinit var pump: Job
+            fun request(start: Int): Pair<Channel<FloatArray>, Job> {
+                val (input, tokens) = if (start == 0) first else open()
+                val reader = launch {
+                    try {
+                        tokens.collect { token ->
+                            send(
+                                token.copy(
+                                    historyStartSample = start + (token.historyStartSample ?: 0),
+                                    speechStartSample = token.speechStartSample?.plus(start),
+                                    speechEndSample = token.speechEndSample?.plus(start),
+                                ),
+                            )
+                        }
+                    } catch (error: Exception) {
+                        if (start == origin) throw error
+                    } finally {
+                        if (isActive && start == origin) {
+                            // The pause deadline cancels the whole flow. A
+                            // silent new request must not end it early.
+                            if (pausedRun == run) finishing?.join() else finishing?.cancel()
+                            pump.cancel()
+                        }
+                    }
+                }
+                return input to reader
+            }
+            pump = launch(start = CoroutineStart.LAZY) {
+                var active = request(0)
+                var position = 0
+                try {
+                    audio.collect { chunk ->
+                        val boundary = historyResumedAt - base
+                        if (boundary > origin && position >= boundary) {
+                            // End the audio but keep the last reply for live captions.
+                            finishing?.cancel()
+                            finishing = active.second
+                            origin = position
+                            active.first.close()
+                            if (engine.kind == TranscriptionEngineKind.AppleSpeech) {
+                                // Android needs the previous recognizer released first.
+                                // The fan-out holds 3,000 chunks (normally 25 in this wait).
+                                val previous = active.second
+                                if (withTimeoutOrNull(2_500L) { previous.join() } == null) {
+                                    // Pause already bounds both readers with one four-second deadline.
+                                    if (pausedRun == run) previous.join() else previous.cancelAndJoin()
+                                }
+                                finishing = null
+                            }
+                            active = request(origin)
+                        }
+                        active.first.trySend(chunk)
+                        position += chunk.size
+                    }
+                } finally {
+                    active.first.close()
+                }
+            }
+            pump.start()
+        }
+    }
+
     fun historySavingResumed() {
         historyResumedAt = recentAudio.totalAppended
         // The next reply can belong to audio sent before saving resumed.
@@ -591,6 +679,8 @@ class CaptionPipeline(
 
     /** The engine of the current run, so vocabulary edits reach it live. */
     private var currentEngine: TranscriptionEngine? = null
+    private var keywordLine: UUID? = null
+    private var cutBeforeKeywordLine: UUID? = null
     private var keywordMatcher = KeywordAlertMatcher(emptyList())
     private var keywordDeduplicator = KeywordAlertDeduplicator()
     private var clusterer: EmbeddingClusterer = clusterer
@@ -614,6 +704,9 @@ class CaptionPipeline(
     private val incomingText = HashMap<UUID, String>()
     private var fanOut: FlowAudioFanOut? = null
     private var streamTask: Job? = null
+    private var pausedRun: UUID? = null
+    private var pauseDeadline: Job? = null
+    var onPauseFinished: (() -> Unit)? = null
     private var embeddingTask: Job? = null
     private var soundTask: Job? = null
 
@@ -817,7 +910,7 @@ class CaptionPipeline(
      * words) are cut off each time and the rest goes to the line [target].
      * Keyed by the engine's id; a second split extends the same route.
      */
-    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>)
+    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>, val reply: List<String>, val cuts: List<Int>)
 
     private val lineSplits = HashMap<UUID, LineSplit>()
     private val lineSplitOwners = HashMap<UUID, UUID>()
@@ -940,7 +1033,7 @@ class CaptionPipeline(
     private var pendingReplayOwed: Int? = null
 
     // Once hiding ends, a timed final can join a guest's answer to a
-    // hidden draft. Show the whole line if speech resumes after a pause.
+    // hidden draft. Only consider new words after speech resumes.
     // A longer timestamp alone can just be silence added by the engine.
     private fun hasReplyAfterReader(span: AudioSpan): Boolean {
         if (span.start < 0 || span.end <= span.start) return false
@@ -1137,6 +1230,8 @@ class CaptionPipeline(
     suspend fun start(settings: AppSettings) = startSession(settings, changingModel = false)
 
     private suspend fun startSession(settings: AppSettings, changingModel: Boolean) {
+        if (audio.needsCaptionSource) return
+        cancelPausedReply()
         val restartedByCover = coverRestartPending
         coverRestartPending = false
         if (!restartedByCover && (phase.isListening || phase.isTransitioning)) return
@@ -1367,7 +1462,7 @@ class CaptionPipeline(
             // download that began on Wi-Fi went on over the phone plan when
             // Wi-Fi dropped between two of the model's files.
             engine.setCellularDownloadAllowed(allowCellular)
-            engine.prepare(settings.languageCode) { progress ->
+            engine.prepareForCaptions(settings.languageCode) { progress ->
                 scope.launch {
                     // Abandoned, with a later start waiting for it to finish.
                     if (runID != run && showToWaitingStart(progress)) return@launch
@@ -1501,7 +1596,7 @@ class CaptionPipeline(
         awaitedVoices = null
         finalsHandled = 0
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
-        val tokens = engine.stream(settings.languageCode, engineAudio)
+        val tokens = historyRequests(engine, settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.readings(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
@@ -1527,7 +1622,7 @@ class CaptionPipeline(
             var knownFailure: EngineUnavailability? = null
             var stopReason: String? = null
             try {
-                tokens.takeWhile { runID == run }.collect { token ->
+                tokens.takeWhile { runID == run || pausedRun == run }.collect { token ->
                     confirmConnection(run)
                     if (crossing?.beginsAfterGrace(token.speechStartSample) == true) endReplayOverlap(run)
                     handleToken(token)
@@ -1544,6 +1639,10 @@ class CaptionPipeline(
                 stopReason = error.detail
             } catch (error: Exception) {
                 stopReason = describe(error)
+            }
+            if (pausedRun == run) {
+                finishPause(missing = stopReason != null)
+                return@launch
             }
             // Reaching here while still "listening" means the engine gave up
             // on its own (recognizer error, model crash) while audio is
@@ -1602,6 +1701,8 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
+        historyResumedAt = 0L
+        untimedReplayOpen = false
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -1666,6 +1767,7 @@ class CaptionPipeline(
 
     /** Gives the loaded speech model back while captions are not running, so a recording can be transcribed with its own copy. */
     fun releaseModels() {
+        cancelPausedReply()
         if (!phase.isListening && !phase.isTransitioning) {
             dropEngines()
             releaseVoiceModel()
@@ -1736,6 +1838,7 @@ class CaptionPipeline(
      * again then would miss the first words of the answer.
      */
     fun handleMemoryWarning(footprintBytes: Long? = null, pausedForSpeech: Boolean = false, severity: MemorySeverity = MemorySeverity.Low) {
+        cancelPausedReply()
         logEvent(PipelineEvent.Kind.MemoryWarning(footprintBytes?.let { (it / StorageSpaceGate.BYTES_PER_MEGABYTE).toInt() }))
         val current = phase
         val notRunning = when {
@@ -1790,9 +1893,33 @@ class CaptionPipeline(
         if (!phase.isListening) return
         pauseCount += 1
         listeningSince = null
-        saveFitMeasurements()
-        tearDownSession()
+        if ((fanOut?.engineSamples ?: 0L) > 0 && streamTask != null) {
+            // Only the token reader may outlive capture.
+            val run = runID
+            pausedRun = run
+            stopCapture()
+            if (visibility.pending) settleOpenLines()
+            pauseDeadline = scope.launch {
+                delay(4000)
+                if (pausedRun == run) finishPause(missing = true)
+            }
+        } else {
+            tearDownSession()
+        }
         phase = PipelinePhase.Paused
+        saveFitMeasurements()
+    }
+
+    fun cancelPausedReply() {
+        if (pausedRun != null) finishRecognition()
+    }
+
+    private fun finishPause(missing: Boolean) {
+        if (missing && !stabilizer.hasOpenLine) {
+            handleToken(TranscriptToken(UUID.randomUUID(), CaptionStabilizer.CUT_OFF_MARK, true, now()))
+        }
+        finishRecognition()
+        onPauseFinished?.invoke()
     }
 
     /** The engines stay loaded through a stop or a pause, so the timing of the counted passes is handed over now. */
@@ -1809,6 +1936,8 @@ class CaptionPipeline(
      * whatever was in effect before the pause.
      */
     suspend fun resume(settings: AppSettings? = null) {
+        if (audio.needsCaptionSource) return
+        cancelPausedReply()
         if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
         // A pause is not a new start: the phone's model that was covering
@@ -1879,6 +2008,7 @@ class CaptionPipeline(
      * kept, the recording's end started captions in the old language.
      */
     fun settingsChangedWhilePaused() {
+        cancelPausedReply()
         if (phase != PipelinePhase.Paused) return
         cellularApproval = null
         restartCount += 1
@@ -1903,6 +2033,7 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings, latest: (() -> AppSettings)? = null) {
+        if (audio.needsCaptionSource) return
         restartCount += 1
         val mine = restartCount
         val current = if (isCoveringForCloud) coveredSettings else settingsInUse
@@ -2027,6 +2158,7 @@ class CaptionPipeline(
      * made while failed isn't silently dropped on retry.
      */
     suspend fun retry(settings: AppSettings? = null) {
+        if (audio.needsCaptionSource) return
         if (phase !is PipelinePhase.Failed) return
         val effective = (settings ?: settingsInUse)?.copy() ?: return
         val failedAs = phase
@@ -2067,6 +2199,9 @@ class CaptionPipeline(
     }
 
     fun clearTranscript() {
+        cancelPausedReply()
+        keywordLine = null
+        cutBeforeKeywordLine = null
         shownLines = ChunkedList.empty()
         discardReplay()
         if (earlyCaptureRun == runID) {
@@ -2225,7 +2360,7 @@ class CaptionPipeline(
 
     private var readingSoundAlerts: List<SoundAlert> = emptyList()
 
-    private fun handleSoundReading(reading: List<SoundObservation>) {
+    internal fun handleSoundReading(reading: List<SoundObservation>) {
         val alerts = reading.mapNotNullTo(ArrayList(), ::evaluateSound)
         // Only an independently confirmed siren can take a siren's place.
         // Leave a simultaneous smoke alarm or other sound in its own slot.
@@ -2247,7 +2382,21 @@ class CaptionPipeline(
             return null
         }
         soundNearMisses.record(observation, soundPolicy.requiredConfidence(observation.identifier))
-        return soundPolicy.evaluate(observation)
+        soundPolicy.evaluate(observation)?.let { return it }
+        val shown = bannerSoundAlert
+        if (shown != null && shown.uncertainBang && observation.confidence >= 0.85 &&
+            observation.timestamp - shown.timestamp in 0.0..1.5 &&
+            observation.identifier == shown.event.identifier &&
+            soundPolicy.preferences.isEnabled && !soundPolicy.preferences.isMuted(observation.identifier)
+        ) {
+            val event = SoundEventCatalog.event(observation.identifier) ?: return null
+            val corrected = shown.copy(event = event, confidence = observation.confidence)
+            bannerSoundAlert = corrected
+            if (screenSoundAlert?.id == shown.id) screenSoundAlert = corrected
+            soundAlerts = soundAlerts.map { if (it.id == shown.id) corrected else it }
+            onSoundLabelChanged?.invoke(corrected)
+        }
+        return null
     }
 
     private fun presentSound(alert: SoundAlert) {
@@ -2279,7 +2428,23 @@ class CaptionPipeline(
 
     private fun scanForKeywords(segment: TranscriptSegment) {
         if (visibility.withheld(segment.id)) return
-        val matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
+        var matches = if (segment.isCommitted) keywordMatcher.matches(segment.text) else keywordMatcher.matchesInLiveText(segment.text)
+        val previous = cutBeforeKeywordLine
+        if (segment.id == keywordLine && previous != null && !visibility.withheld(previous) && segments.size >= 2) {
+            val left = segments[segments.size - 2]
+            val current = segments.last()
+            if (current.id == segment.id && left.id == previous && left.isSettled && left.languageCode == current.languageCode &&
+                left.speakerClusterID == current.speakerClusterID
+            ) {
+                val crossing = keywordMatcher.matchesAcrossCut(left.text, segment.text, live = !segment.isCommitted)
+                // A preview can have shown the whole phrase before the engine chose the cut.
+                val reported = crossing.filter { match ->
+                    keywordHits.any { it.segmentID == previous && it.match == match }
+                }
+                if (reported.isNotEmpty()) keywordDeduplicator.newMatches(segment.id, reported)
+                matches = crossing.map { it.copy(wordIndex = 0) } + matches
+            }
+        }
         if (matches.isEmpty()) {
             // The finished text can take back a word a live guess had: the
             // line's bell and highlight follow what the line says now.
@@ -2312,8 +2477,7 @@ class CaptionPipeline(
      */
     fun selectInput(uid: String): Boolean {
         endFallback()
-        // Phone sound is never the saved choice: a consent dialog at every
-        // launch would be wrong, and the next start uses the microphone.
+        // A playback grant cannot be saved as a preferred microphone.
         if (!PhoneSound.isPhoneSound(uid)) {
             settingsInUse?.preferredInputUID = uid
             coveredSettings?.preferredInputUID = uid
@@ -2340,6 +2504,8 @@ class CaptionPipeline(
      * captions never got as far as setting up the microphone.
      */
     fun refreshInputs() {
+        // A fresh process can need the picker before any recorder has opened.
+        audio.onInputsChanged = { inputsChanged() }
         audio.refreshInputs()
         syncInputs()
     }
@@ -2386,11 +2552,12 @@ class CaptionPipeline(
 
     private fun syncInputs() {
         availableInputs = audio.availableInputs
-        returnToPickIfBack()
+        if (PhoneSound.isPhoneSound(audio.selectedInputUID)) endFallback() else returnToPickIfBack()
         val previous = selectedInputUID
         selectedInputUID = audio.selectedInputUID
         val current = availableInputs.firstOrNull { it.uid == selectedInputUID }
         if (selectedInputUID != previous) {
+            if (PhoneSound.isPhoneSound(previous) != PhoneSound.isPhoneSound(selectedInputUID)) discardReplay()
             if (current != null) {
                 journalOnly(PipelineEvent.Kind.Input(current.portName, current.portType))
             }
@@ -2964,6 +3131,10 @@ class CaptionPipeline(
      * record of which finished line belongs to whom is let go.
      */
     fun startNewConversation() {
+        if (currentEngine is HomeServerEngine) historySavingResumed()
+        cancelPausedReply()
+        keywordLine = null
+        cutBeforeKeywordLine = null
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = null
@@ -3206,9 +3377,104 @@ class CaptionPipeline(
      * that: words that begin after the replayed audio are the live speech's.
      */
     private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
-        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        if (replayedSamples == 0L) return false
         val start = token.speechStartSample ?: return false
         return start >= replayedSamples
+    }
+
+    // Align the entire draft, including the replies. A cut is a position in
+    // the final, never a reason to keep words from an earlier pass.
+    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>, raw: List<String>): List<Int> {
+        val m = draft.size
+        val n = final.size
+        if (m > 1_000_000 / maxOf(1, n)) return cuts.map { minOf(it, n) }
+        val cost = Array(m + 1) { IntArray(n + 1) }
+        for (j in 0..n) cost[m][j] = n - j
+        for (i in m - 1 downTo 0) {
+            cost[i][n] = m - i
+            for (j in n - 1 downTo 0) {
+                cost[i][j] = if (draft[i] == final[j]) cost[i + 1][j + 1]
+                else 1 + minOf(cost[i + 1][j + 1], cost[i + 1][j], cost[i][j + 1])
+            }
+        }
+        var i = 0
+        var j = 0
+        return cuts.map { cut ->
+            val lineStart = j
+            while (i < cut && j < n) {
+                // After a shortened, heavily rewritten head, keep the last
+                // word for the reply if both placements cost the same.
+                if (i + 1 == cut && j + 1 == n && j < i && j > 0 && cost[0][0] - cost[i][j] > 1 &&
+                    cost[i][j] == 1 + cost[i + 1][j]
+                ) {
+                    i++
+                } else if (draft[i] == final[j] || cost[i][j] == 1 + cost[i + 1][j + 1]) {
+                    i++
+                    j++
+                } else if (cost[i][j] == 1 + cost[i + 1][j]) {
+                    i++
+                } else {
+                    j++
+                }
+            }
+            // Keep the aligned division unless the insertion completes
+            // a phrase on the left. A period may end a title or list marker.
+            if (j == 0 || j == n || i != cut || draft[i] == final[j] ||
+                cost[i][j] != 1 + cost[i][j + 1] || cost[i][j] == 1 + cost[i + 1][j + 1]
+            ) return@map j
+            val left = final[j - 1]
+            val added = final[j]
+            val period = raw[j - 1].last() == '.'
+            val title = period && left in listOf("mr", "mrs", "ms", "dr", "prof")
+            val marker = j == lineStart + 1 && period && left.isNotEmpty() && left.all(Char::isDigit) &&
+                added !in listOf("yes", "no", "כן", "לא")
+            val number = left.any(Char::isDigit) || NumberWordProfile.isCountingWordInAnyLanguage(left)
+            val unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
+            val courtesy = left in listOf("yes", "no", "כן", "לא") && added in listOf("please", "thanks", "בבקשה", "תודה")
+            val ended = raw[j - 1].last() in ".!?؟。！？"
+            if (title || marker || (!ended && (unit || courtesy))) j++
+            j
+        }
+    }
+
+    private fun correctedSplitReply(id: UUID, text: String, route: LineSplit): String? {
+        val raw = splitWords(text)
+        val ids = listOf(id) + route.parts
+        if (raw.isEmpty() || ids.any { visibility.withheld(it) || stabilizer.line(it) == null }) return null
+        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()), raw)
+        var start = 0
+        for ((line, end) in ids.zip(cuts + raw.size)) {
+            val from = start
+            start = end
+            val head = stabilizer.line(line) ?: continue
+            if (line in handFixes || segments.lastOrNull { it.id == line }?.text != head.text) continue
+            if (from == end) {
+                stabilizer.commit(line)
+                shownLines = ChunkedList.of(segments.filter { it.id != line })
+                val previous = splitSuccessors.entries.firstOrNull { it.value == line }?.key
+                if (previous != null) {
+                    val next = splitSuccessors.remove(line)
+                    if (next == null) splitSuccessors.remove(previous) else splitSuccessors[previous] = next
+                    if (keywordLine == line) keywordLine = previous
+                    if (cutBeforeKeywordLine == line) cutBeforeKeywordLine = previous
+                }
+                keywordHitSegmentIDs = keywordHitSegmentIDs - line
+                incomingText.remove(line)
+                statsData.hasOpenLine = stabilizer.hasOpenLine
+                onCaptionsChanged?.invoke()
+                continue
+            }
+            val part = raw.subList(from, end).joinToString(" ")
+            if (line == route.target) return part
+            val fixed = WordFixes.apply(settingsInUse?.wordFixes.orEmpty(), part)
+            if (head.text == fixed) continue
+            val updated = stabilizer.reviseSplitHead(line, fixed)
+            if (updated != null) {
+                upsert(updated)
+                if (!visibility.enabled) scanForKeywords(updated)
+            }
+        }
+        return ""
     }
 
     private fun handleTokenInner(arrived: TranscriptToken) {
@@ -3237,8 +3503,8 @@ class CaptionPipeline(
             val line = lineSplits[incoming.utteranceID]?.target ?: incoming.utteranceID
             val waiting = lineVoices[line]
             if (waiting != null && (waiting.confirmedCluster != null || waiting.knownReplyPending())) {
-                // Twice: a line shows new words once two updates agree on them.
-                repeat(2) { handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false)) }
+                stabilizer.prepareFinalSplit(line)
+                handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false))
             }
             splitOnEndOfLine(incoming.utteranceID)
         }
@@ -3274,8 +3540,12 @@ class CaptionPipeline(
                 // A cut-off sentence is replayed, and every line it was split into goes with it.
                 if (!incoming.isCutOff) route.parts.forEach(utteranceFirstHeard::remove)
             }
-            val aligned = wordsAfterOrNull(cleaned, route.spoken)
-            val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
+            val reply = if (incoming.isFinal) correctedSplitReply(incoming.utteranceID, cleaned, route) else null
+            if (reply == "") return
+            val rest = reply ?: run {
+                val aligned = wordsAfterOrNull(cleaned, route.spoken)
+                if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
+            }
             if (rest == null) {
                 statsData.lastTokenAt = now()
                 if (incoming.isFinal) commitWithoutNewWords(route.target)
@@ -3333,8 +3603,10 @@ class CaptionPipeline(
                 startsNewSpeakerTurn = incoming.startsNewSpeakerTurn,
                 uncertainWords = WordFixes.applyToUncertain(fixes, heardText, incoming.uncertainWords.map { HebrewText.removingDirectionMarks(it) }),
                 voicedChunks = incoming.voicedChunks,
+                historyStartSample = incoming.historyStartSample,
                 speechStartSample = incoming.speechStartSample,
                 speechEndSample = incoming.speechEndSample,
+                reusesPreview = incoming.reusesPreview,
             )
         }
         statsData.lastTokenAt = now()
@@ -3390,9 +3662,35 @@ class CaptionPipeline(
             languageCode = settingsInUse?.languageCode,
         )
         val previously = stabilizer.line(token.utteranceID)
-        if (token.isFinal && !incoming.isCutOff && !visibility.enabled && visibility.withheld(token.utteranceID) &&
-            span != null && hasReplyAfterReader(span)
-        ) visibility.showReply(token.utteranceID)
+        if (!visibility.enabled && visibility.withheld(token.utteranceID) && previously != null) {
+            // Keep the hidden draft as the comparison point through later previews.
+            if (!token.isFinal) return
+            if (!previously.isSettled && !incoming.isCutOff && span != null && hasReplyAfterReader(span)) {
+                val draft = comparableWords(previously.text)
+                val words = comparableWords(token.text)
+                // A revised private prefix needs two unchanged words at its
+                // end. A change at the boundary could belong to either voice.
+                val revised = draft.size >= 3 && words.size > draft.size &&
+                    (draft.size - 2 until draft.size).all { draft[it].isNotEmpty() && draft[it].equals(words[it], ignoreCase = true) } &&
+                    draft.indices.count { !draft[it].equals(words[it], ignoreCase = true) } == 1
+                if (draft.isNotEmpty() && words.size > draft.size &&
+                    (revised || draft.indices.all { draft[it].equals(words[it], ignoreCase = true) })
+                ) {
+                    val reply = splitWords(token.text).drop(draft.size).joinToString(" ")
+                    enriched = enriched.copy(text = reply, uncertainWords = enriched.uncertainWords.filter { reply.contains(it) })
+                    visibility.showReply(token.utteranceID)
+                }
+            }
+        }
+        if (previously == null) {
+            var previous = incoming.continuesAfterCut
+            while (previous != null && !visibility.withheld(previous)) {
+                previous = splitSuccessors[previous] ?: break
+            }
+            cutBeforeKeywordLine = previous?.takeIf { it == keywordLine }
+            keywordLine = token.utteranceID
+        }
+        if (keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || incoming.isCutOff)) cutBeforeKeywordLine = null
         val segment = stabilizer.ingest(enriched)
         acceptLine(segment, previously, countFirst = true, timedFinal = token.isFinal && span != null, cutOff = incoming.isCutOff)
         statsData.hasOpenLine = stabilizer.hasOpenLine
@@ -3860,7 +4158,7 @@ class CaptionPipeline(
     private fun alignedPosition(count: Int, prefix: List<String>, engineWords: List<String>): Int? {
         if (prefix.isEmpty()) return count
         val current = engineWords.joinToString(" ")
-        val aligned = wordsAfterOrNull(current, prefix)
+        val aligned = wordsAfterOrNull(current, prefix, speakerBoundary = true)
         val rest = (if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)) ?: return null
         val position = engineWords.size - wordList(rest).size
         return if (position <= 0) count else position
@@ -3929,13 +4227,17 @@ class CaptionPipeline(
         }
         lineSplitOwners.remove(line)
         if (!alreadyFinished) {
-            lineSplits[engineID] = LineSplit(tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID)
+            lineSplits[engineID] = LineSplit(
+                tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID, sent.drop(cut),
+                (lineSplits[engineID]?.cuts ?: emptyList()) + spoken.size,
+            )
             lineSplitOwners[tailID] = engineID
             utteranceFirstHeard[engineID]?.let { utteranceFirstHeard[tailID] = it }
             if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
         }
         if (splitSuccessors.size > 32) splitSuccessors.clear()
         splitSuccessors[line] = tailID
+        if (keywordLine == line) keywordLine = tailID
         // The first part keeps the speaker shown on screen, which the voice
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID
@@ -4487,6 +4789,7 @@ class CaptionPipeline(
                 if (retryAfterRecording == null) retryAfterRecording = HeldRetry(null)
                 return
             }
+            if (audio.needsCaptionSource) return
             val source = if (settingsInUse?.engine == TranscriptionEngineKind.HomeServer) "home computer" else "cloud"
             val destination = if (onPhone.engine == TranscriptionEngineKind.HomeServer) "the home computer" else "the phone's own model"
             logEvent(PipelineEvent.Kind.Note("$source unavailable, trying $destination"))
@@ -4589,7 +4892,9 @@ class CaptionPipeline(
             var answered = 0
             var checkStarted: TimeMark? = null
             while (isActive) {
-                delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                if (checkStarted != null || coverDetail != HomeServer.WAITING_APPROVAL) {
+                    delay(nextHomeServerCheckWait(ready, answered, checkStarted))
+                }
                 checkStarted = timeSource.markNow()
                 if (!isActive || !isCoveringForCloud) return@launch
                 val chosen = coveredSettings
@@ -4602,6 +4907,13 @@ class CaptionPipeline(
                 (server as? HomeServerEngine)?.forgetVerified()
                 val answer = server.checkAvailability(chosen.languageCode)
                 val covered = coveredSettings
+                if (coverDetail == HomeServer.WAITING_APPROVAL && isActive && isCoveringForCloud &&
+                    covered != null && engineCacheKey(covered) == engineCacheKey(chosen) &&
+                    answer.unavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable
+                ) {
+                    coverDetail = answer.unavailability?.detail
+                    onCaptionsChanged?.invoke()
+                }
                 if (refusedAfterWaiting(coverReason?.let { EngineUnavailability(it, coverDetail.orEmpty()) }, answer) &&
                     isActive && isCoveringForCloud && covered != null && engineCacheKey(covered) == engineCacheKey(chosen)
                 ) {
@@ -5010,7 +5322,7 @@ class CaptionPipeline(
         if (chosen.engine != TranscriptionEngineKind.WhisperKit) return
         val builtIn = BuiltInWhileWaiting.captionSettings(chosen)
         val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
-        if (phase != PipelinePhase.Failed(waiting)) return
+        if (audio.needsCaptionSource || phase != PipelinePhase.Failed(waiting)) return
         answer.unavailability?.let { why ->
             logEvent(PipelineEvent.Kind.Note("the built-in recognition can't caption while the model waits: ${why.kind.rawValue}"))
             return
@@ -5504,6 +5816,7 @@ class CaptionPipeline(
         listeningSince = null
         cancelScheduledRetry()
         if (systemInterrupted) return null
+        if (failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL) return null
         val delaySeconds = recovery.nextDelay(failure) ?: return null
         scheduledRetry = ScheduledRetry(now() + delaySeconds, recovery.attempts)
         return delaySeconds
@@ -5606,6 +5919,13 @@ class CaptionPipeline(
         stopListeningForSounds()
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
+        // Room audio is for the detector only until the person chooses
+        // a caption source again. Keep its own microphone retries alive.
+        if (audio.needsCaptionSource && scheduledRetry != null) {
+            cancelScheduledRetry()
+            onPhaseChange?.invoke(phase)
+        }
         val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
@@ -5697,6 +6017,7 @@ class CaptionPipeline(
         audio.onInputsChanged = { inputsChanged() }
         val permission = audio.requestPermission()
         if (runID != run || !soundsOnlyChosen || isListeningForSoundsOnly || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
         val opened = permission == AudioPermission.Granted && try {
             audio.prepareSession(settingsInUse?.preferredInputUID ?: audio.selectedInputUID)
             true
@@ -5727,15 +6048,13 @@ class CaptionPipeline(
         val detector = soundDetector ?: return
         val run = runID
         val chosen = soundsOnlyChosen
-        if (chosen && otherAppWait.waiting) {
-            otherAppWait.resumed(now())
-            watchOtherAppHold()
-        }
+        if (chosen && otherAppWait.waiting) watchOtherAppHold()
         lateinit var fan: FlowAudioFanOut
         // Counted as the microphone hands chunks over, not as the classifier
         // takes them: a classifier slow for a few seconds is not a
         // microphone that stopped.
         val counted = source.onEach {
+            if (chosen && otherAppWait.waiting && otherAppHoldTask == null) watchOtherAppHold()
             soundsOnlyChunks += 1
             soundsOnlySilence.heard(it, systemInterrupted)
         }
@@ -5778,7 +6097,12 @@ class CaptionPipeline(
                 if (fanOut !== fan) return@launch
                 soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
                 val count = soundsOnlyChunks
-                if (count != seen || systemInterrupted) {
+                val parked = audio.waitingForMicrophone
+                if (parked) {
+                    otherAppHoldTask?.cancel()
+                    otherAppHoldTask = null
+                }
+                if (count != seen || systemInterrupted || parked) {
                     if (count != seen) soundsOnlyOutLong = false
                     seen = count
                     quiet = 0
@@ -5832,16 +6156,18 @@ class CaptionPipeline(
     }
 
     private fun watchOtherAppHold() {
+        otherAppWait.resumed(now())
         otherAppHoldTask?.cancel()
         otherAppHoldTask = scope.launch {
             delay((OtherAppWait.HOLD_SECONDS + 0.5).seconds)
+            if (audio.waitingForMicrophone) otherAppHoldTask = null
             if (systemInterrupted || !isListeningForSoundsOnly) return@launch
             if (endOtherAppWaitIfHeld()) onPhaseChange?.invoke(phase)
         }
     }
 
     private fun endOtherAppWaitIfHeld(): Boolean {
-        if (!otherAppWait.held(now())) return false
+        if (otherAppHoldTask == null || audio.waitingForMicrophone || !otherAppWait.held(now())) return false
         soundsOnlyAttempts = 0
         logEvent(PipelineEvent.Kind.PhoneCall(false))
         return true
@@ -5864,6 +6190,7 @@ class CaptionPipeline(
      * unheard.
      */
     private fun comesBackWithoutTimer(failure: PipelineFailure): Boolean {
+        if (audio.needsCaptionSource) return true
         if (HomeServer.missingAddress(failure.engineUnavailability) || HomeServer.refusedPlainAddress(failure.engineUnavailability)) return true
         val kind = failure.engineUnavailability?.kind ?: return false
         return kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.NotEnoughStorage ||
@@ -5952,9 +6279,11 @@ class CaptionPipeline(
             retryWait.whileDue {
                 val pace = WaitingPace(homeServerWaitSeconds, alreadyWaited = outageWaited)
                 var seen = nudgedAtFailure
+                var askNow = failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL
                 var heldRefusal: Pair<String, EngineAvailability>? = null
                 while (isActive) {
-                    nextCheckWait(pace, seen, "the home computer")
+                    if (!askNow) nextCheckWait(pace, seen, "the home computer")
+                    askNow = false
                     seen = retryWait.nudged
                     val current = phase
                     if (!isActive || current !is PipelinePhase.Failed || current.reason != failure) return@launch
@@ -5973,7 +6302,9 @@ class CaptionPipeline(
                     if (heldRefusal?.first != key) heldRefusal = null
                     val answer = heldRefusal?.second ?: cachedEngine(chosen).checkAvailability(chosen.languageCode)
                     val still = phase
-                    if (refusedAfterWaiting(failure.engineUnavailability, answer) && isActive &&
+                    val answeredQuestion = failure.engineUnavailability?.detail == HomeServer.WAITING_APPROVAL &&
+                        answer is EngineAvailability.Unavailable
+                    if ((answeredQuestion || refusedAfterWaiting(failure.engineUnavailability, answer)) && isActive &&
                         !systemInterrupted && !isRecordingVoice && still is PipelinePhase.Failed && still.reason == failure
                     ) {
                         if (settingsInUse?.let { engineCacheKey(it) } != key) continue
@@ -5981,7 +6312,7 @@ class CaptionPipeline(
                             heldRefusal = key to answer
                             continue
                         }
-                        logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
+                        if (!answeredQuestion) logEvent(PipelineEvent.Kind.Note("the home computer answers again but refuses the pairing, showing it"))
                         homeServerRecheck = null
                         showRefusal(answer)
                         return@launch
@@ -6135,19 +6466,16 @@ class CaptionPipeline(
     }
 
     private fun tearDownSession() {
+        stopCapture()
+        finishRecognition()
+    }
+
+    private fun stopCapture() {
         waitingForModelPause = null
-        homeSilentUntil.clear()
         runID = UUID.randomUUID()
         meanwhileRestartTask?.cancel()
         meanwhileRestartTask = null
         statsData.soundDetectionRunning = false
-        currentEngine = null
-        recentSpeechCluster = null
-        lineSplits.clear()
-        lineSplitOwners.clear()
-        splitSuccessors.clear()
-        streamTask?.cancel()
-        streamTask = null
         embeddingTask?.cancel()
         embeddingTask = null
         soundTask?.cancel()
@@ -6162,11 +6490,29 @@ class CaptionPipeline(
         staleCommitTask?.cancel()
         staleCommitTask = null
         fanOut?.cancel()
-        fanOut = null
         audio.stopCapture()
+    }
+
+    private fun settleOpenLines() {
         if (visibility.pending) visibility.finishing()
         finishOpenLines()
         if (visibility.pending) releaseCaptions(ending = true)
+    }
+
+    private fun finishRecognition() {
+        pausedRun = null
+        pauseDeadline?.cancel()
+        pauseDeadline = null
+        settleOpenLines()
+        fanOut = null
+        homeSilentUntil.clear()
+        currentEngine = null
+        recentSpeechCluster = null
+        lineSplits.clear()
+        lineSplitOwners.clear()
+        splitSuccessors.clear()
+        streamTask?.cancel()
+        streamTask = null
         resetVisibility()
         hiddenUntil = emptyMap()
         bufferedThrough = null
@@ -6218,8 +6564,6 @@ class CaptionPipeline(
     // neither replay earlier speech nor trim a new line against old words.
     private fun discardReplay() {
         replayFloor = recentAudio.totalAppended
-        historyResumedAt = 0L
-        untimedReplayOpen = false
         visibility.discardReplay()
         lastFinalHeard = null
         cutOffHeard = null
@@ -6312,14 +6656,14 @@ class CaptionPipeline(
         if (firstPublic <= 0) return
         val prefix = replayVoiceStart
         if (token.utteranceID == replayVoiceLine && prefix != null && prefix + replayedSamples >= firstPublic) return
-        val start = token.speechStartSample
+        val start = token.historyStartSample ?: token.speechStartSample
         val end = token.speechEndSample
         if (start != null && start >= firstPublic) {
             untimedReplayOpen = false
             return
         }
         // Until new audio arrives, even an untimed result is private.
-        if (start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
+        if (currentEngine !is HomeServerEngine && start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
             (end == null || end > firstPublic)
         ) return
         onPrivateLine?.invoke(token.utteranceID)
@@ -6396,7 +6740,8 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) return cleaned
         // A disconnect can finish a hidden preview long after the next
         // speaker started. The guest can repeat its words verbatim.
-        if (replayDedupeHidden && !visibility.enabled) {
+        if (endsReplayOverlapAtLiveSpeech(token) || (replayDedupeHidden && !visibility.enabled)) {
+            replayUtterance = null
             replayDedupe = emptyList()
             replayVoiceStart = null
             return cleaned
@@ -6601,6 +6946,29 @@ class CaptionPipeline(
             if (matched != null) return matched
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
+            // A recognizer can join cleared words. Cut inside a word only for
+            // scripts that run words together, never "no" from "north".
+            var prefix = cleared.joinToString("")
+            for ((index, word) in words.withIndex()) {
+                if (prefix.isEmpty()) break
+                val part = trimmingPunctuation(word)
+                if (prefix.startsWith(part)) {
+                    prefix = prefix.drop(part.length)
+                    if (prefix.isNotEmpty()) continue
+                    if (index + 1 >= cleared.size) break
+                    return Pair(words.drop(index + 1).joinToString(" ").ifEmpty { null }, cleared.size)
+                }
+                if (!word.startsWith(prefix)) break
+                val last = prefix.codePointBefore(prefix.length)
+                val unspaced = Character.isIdeographic(last) || last in 0x3040..0x30FF ||
+                    last in 0x0E00..0x0EFF || last in 0x1000..0x109F || last in 0x1780..0x17FF
+                if (!unspaced) break
+                val boundary = java.text.BreakIterator.getCharacterInstance()
+                boundary.setText(word)
+                if (!boundary.isBoundary(prefix.length)) break
+                val rest = listOf(word.drop(prefix.length)) + words.drop(index + 1)
+                return Pair(rest.joinToString(" "), cleared.size)
+            }
             return Pair(words.joinToString(" "), cleared.size)
         }
 
@@ -6653,7 +7021,7 @@ class CaptionPipeline(
         }
 
         /** [wordsAfter], or null when [text] does not start like [cleared] closely enough to tell. */
-        internal fun wordsAfterOrNull(text: String, cleared: List<String>): Pair<String?, Int>? {
+        internal fun wordsAfterOrNull(text: String, cleared: List<String>, speakerBoundary: Boolean = false): Pair<String?, Int>? {
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
             val comparable = words.map { trimmingPunctuation(it) }
@@ -6679,7 +7047,9 @@ class CaptionPipeline(
             fun consider(clearedWords: Int, cut: Int) {
                 val cost = edits[clearedWords][cut]
                 if (cost > clearedWords / 3) return
-                if (bestEdits >= 0 && (bestEdits < cost || (bestEdits == cost && bestCut <= cut))) return
+                // A tied deletion would hand the replacement to the next speaker.
+                val replaces = speakerBoundary && cut == cleared.size
+                if (bestEdits >= 0 && (bestEdits < cost || (bestEdits == cost && !replaces && bestCut <= cut))) return
                 bestEdits = cost
                 bestCut = cut
                 bestClearedWords = clearedWords

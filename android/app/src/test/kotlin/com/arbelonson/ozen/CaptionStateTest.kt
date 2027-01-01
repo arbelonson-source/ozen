@@ -29,6 +29,21 @@ import kotlin.test.assertTrue
 
 class CaptionStateTest {
     @Test
+    fun statusFollowsTheActiveRecognizerEvenWhenTheCloudIsSelected() = Localization.withLanguage(UILanguage.English) {
+        val live = CaptionScreenState(
+            phase = PipelinePhase.Listening,
+            engine = TranscriptionEngineKind.Cloud,
+            activeProvider = com.arbelonson.ozen.core.CloudProvider.Groq,
+        )
+        assertEquals("Voice goes to Groq", live.voiceDestination)
+        val local = live.copy(engine = TranscriptionEngineKind.WhisperKit, coveringForCloud = true, coveredEngine = live.engine)
+        assertNull(local.voiceDestination)
+        assertNull(live.copy(soundsOnly = true).voiceDestination)
+        assertNull(live.copy(interruptedBySystem = true).voiceDestination)
+        assertNull(live.copy(phase = PipelinePhase.Paused).voiceDestination)
+    }
+
+    @Test
     fun `a problem only whoever set up the phone can fix offers to write to them, stopped or covered for, and nothing else does`() {
         Localization.withLanguage(UILanguage.English) {
             fun failed(kind: EngineUnavailability.Kind) = CaptionScreenState(

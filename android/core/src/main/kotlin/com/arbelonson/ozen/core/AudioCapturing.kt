@@ -11,11 +11,13 @@ enum class AudioPermission {
 class CapturedChunk(val samples: FloatArray, val playback: Boolean)
 
 interface AudioCapturing {
+    val waitingForMicrophone: Boolean get() = false
     val availableInputs: List<AudioInputDescriptor>
     val selectedInputUID: String?
 
     val inputInUse: AudioInputDescriptor? get() = null
 
+    val needsCaptionSource: Boolean get() = false
     val capturingPlayback: Boolean get() = false
     val inputLevel: Float
 
@@ -33,6 +35,8 @@ interface AudioCapturing {
     fun startTaggedCapture(): Flow<CapturedChunk> = startCapture().map { CapturedChunk(it, playback = false) }
 
     fun stopCapture()
+
+    fun endPhoneSound() {}
 
     fun selectInput(uid: String)
 

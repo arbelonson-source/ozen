@@ -123,16 +123,18 @@ class CloudStreamEngine(
     private var approvedKey: String? = null
     private var approvedAt: TimeMark? = null
     private var approvalGeneration = 0
-    private var endSent = false
-    private var pingSentAt: TimeMark? = null
-    private var pongLost = false
-    private var stalled = false
-    private var lastFrameAt: TimeMark? = null
 
-    /** Which connection is the current one, so a sender or a receive left over from the last one can't count in this one's audio. */
-    private var stream = 0
-    private val unconfirmed = ArrayDeque<Long>()
-    private var confirmedPieces = 0
+    // A History switch can leave two sockets answering at once. Neither
+    // the end of audio nor a missing acknowledgement belongs to both.
+    private class ConnectionState {
+        var endSent = false
+        var pingSentAt: TimeMark? = null
+        var pongLost = false
+        var stalled = false
+        var lastFrameAt: TimeMark? = null
+        val unconfirmed = ArrayDeque<Long>()
+        var confirmedPieces = 0
+    }
 
     /**
      * The service takes the names list with the settings that open the
@@ -188,7 +190,7 @@ class CloudStreamEngine(
     }
 
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> =
-        tokenFlow { tokens -> run(plainCode(languageCode), audio, tokens) }
+        tokenFlow { tokens -> ConnectionState().run(plainCode(languageCode), audio, tokens) }
 
     private fun currentKey(): String? {
         val key = apiKey()?.let { trimmingWhitespaceAndNewlines(it) }
@@ -197,7 +199,7 @@ class CloudStreamEngine(
 
     private fun currentVocabulary(): List<String> = synchronized(lock) { vocabulary }
 
-    private suspend fun run(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
+    private suspend fun ConnectionState.run(languageCode: String, audio: Flow<FloatArray>, tokens: SendChannel<TranscriptToken>) {
         val key = currentKey() ?: throw CloudSpeechError.KeyMissing
         val socket = try {
             connector.open(service.address(languageCode, currentVocabulary()), service.headers(key))
@@ -206,17 +208,7 @@ class CloudStreamEngine(
         } catch (error: Exception) {
             throw if (CloudSpeechError.classifying(error) == CloudSpeechError.SecureLinkFailed) CloudSpeechError.SecureLinkFailed else CloudSpeechError.Offline
         }
-        val current = synchronized(lock) {
-            endSent = false
-            pongLost = false
-            pingSentAt = null
-            stalled = false
-            lastFrameAt = timeSource.markNow()
-            unconfirmed.clear()
-            confirmedPieces = 0
-            stream += 1
-            stream
-        }
+        lastFrameAt = timeSource.markNow()
         val settings = service.config(languageCode, currentVocabulary())
         // One time for the whole opening: the settings going out and the
         // service's reply that it has started share it.
@@ -257,12 +249,12 @@ class CloudStreamEngine(
                 ensureActive()
                 captured += chunk.size
                 val ready = pieces.add(chunk)
-                if (ready.isEmpty() && !maySend(socket, null, captured, current)) {
+                if (ready.isEmpty() && !maySend(socket, null, captured)) {
                     withContext(NonCancellable) { socket.close() }
                     throw CancellationException("stalled")
                 }
                 for (piece in ready) {
-                    if (!maySend(socket, piece.size, captured, current)) {
+                    if (!maySend(socket, piece.size, captured)) {
                         withContext(NonCancellable) { socket.close() }
                         throw CancellationException("stalled")
                     }
@@ -276,7 +268,7 @@ class CloudStreamEngine(
             if (!isActive) return@launch
             val last = pieces.finish()
             if (last != null) {
-                if (!maySend(socket, last.size, captured, current)) {
+                if (!maySend(socket, last.size, captured)) {
                     withContext(NonCancellable) { socket.close() }
                     throw CancellationException("stalled")
                 }
@@ -288,8 +280,8 @@ class CloudStreamEngine(
             markEndSent()
             sendIgnoringFailure { socket.send(service.endMessage(chunks)) }
             var waited = 0L
-            while (isActive && synchronized(lock) { current == stream && unconfirmed.isNotEmpty() }) {
-                if (!maySend(socket, null, captured + waited, current)) {
+            while (isActive && synchronized(lock) { unconfirmed.isNotEmpty() }) {
+                if (!maySend(socket, null, captured + waited)) {
                     withContext(NonCancellable) { socket.close() }
                     return@launch
                 }
@@ -341,7 +333,7 @@ class CloudStreamEngine(
                 connected()
             }
         }
-        val receiver = workers.async { receive(socket, key, languageCode, current, started, connected, tokens, stopping) }
+        val receiver = workers.async { receive(socket, key, languageCode, started, connected, tokens, stopping) }
         try {
             receiver.await()
         } catch (error: CancellationException) {
@@ -358,11 +350,10 @@ class CloudStreamEngine(
 
     private fun timeLeft(end: TimeMark): Duration = (-end.elapsedNow()).coerceAtLeast(Duration.ZERO)
 
-    private suspend fun receive(
+    private suspend fun ConnectionState.receive(
         socket: HomeServerSocket,
         key: String,
         languageCode: String,
-        current: Int,
         started: CompletableDeferred<Unit>,
         connected: (() -> Unit)?,
         tokens: SendChannel<TranscriptToken>,
@@ -392,10 +383,10 @@ class CloudStreamEngine(
                 forgetApproval()
                 throw failure(error)
             }
-            synchronized(lock) { if (current == stream) lastFrameAt = timeSource.markNow() }
+            synchronized(lock) { lastFrameAt = timeSource.markNow() }
             val taken = if (service.confirmsAudio) service.audioTaken(frame) else null
             if (taken != null) {
-                confirm(taken, current)
+                confirm(taken)
                 continue
             }
             val reply = service.reply(frame, languageCode) ?: continue
@@ -450,13 +441,12 @@ class CloudStreamEngine(
         }
     }
 
-    private fun markEndSent() {
+    private fun ConnectionState.markEndSent() {
         synchronized(lock) { endSent = true }
     }
 
     /**
-     * False closes the connection: it is no longer the current one, or
-     * the oldest audio the service has not confirmed was captured
+     * False closes the connection: the oldest audio the service has not confirmed was captured
      * `stallSeconds` ago and it has also sent no frame of any kind for
      * `QUIET_SECONDS`. Age is counted in capture time, as the phone's
      * model replay is, not in the audio forwarded, which the silence
@@ -469,13 +459,12 @@ class CloudStreamEngine(
      * nothing through music or a quiet room alike, so its silence is
      * never taken for a stall.
      */
-    private suspend fun maySend(socket: HomeServerSocket, piece: Int?, capturedBefore: Long, current: Int): Boolean {
+    private suspend fun ConnectionState.maySend(socket: HomeServerSocket, piece: Int?, capturedBefore: Long): Boolean {
         var waited = 0L
         while (true) {
             val captured = capturedBefore + waited
             val verdict = synchronized(lock) {
                 when {
-                    current != stream -> Verdict.Stop
                     !service.confirmsAudio -> Verdict.Send
                     unconfirmed.isEmpty() || captured - unconfirmed.first() < stallSeconds * CloudSpeechEngine.SAMPLE_RATE -> {
                         if (piece != null) unconfirmed.addLast(captured)
@@ -504,8 +493,7 @@ class CloudStreamEngine(
 
     private enum class Verdict { Send, Stop, Wait }
 
-    private fun confirm(taken: Int, current: Int) = synchronized(lock) {
-        if (current != stream) return@synchronized
+    private fun ConnectionState.confirm(taken: Int) = synchronized(lock) {
         while (confirmedPieces < taken && unconfirmed.isNotEmpty()) {
             confirmedPieces += 1
             unconfirmed.removeFirst()
@@ -519,7 +507,7 @@ class CloudStreamEngine(
      * the path is gone; a ping is only sent once the last one was
      * answered.
      */
-    private fun heartbeatStep(): HeartbeatStep = synchronized(lock) {
+    private fun ConnectionState.heartbeatStep(): HeartbeatStep = synchronized(lock) {
         val sent = pingSentAt
         if (sent == null) {
             pingSentAt = timeSource.markNow()
@@ -539,7 +527,7 @@ class CloudStreamEngine(
         data object Lost : HeartbeatStep()
     }
 
-    private fun notePong() {
+    private fun ConnectionState.notePong() {
         synchronized(lock) { pingSentAt = null }
     }
 }

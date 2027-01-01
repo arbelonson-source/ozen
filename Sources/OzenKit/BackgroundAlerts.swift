@@ -14,10 +14,8 @@ public struct AlertNotificationContent: Sendable, Equatable {
     /// already there and only its words change.
     public var isQuiet = false
 
-    /// Every group of notices. Each is registered as a category that keeps
-    /// its title on a locked phone hiding previews: without one, a smoke
-    /// alarm there read only "Ozen, Notification", like a doorbell. The
-    /// sentence, which can hold what someone said, stays hidden.
+    /// Hidden previews keep sound and status titles. A word alert's
+    /// title contains the saved phrase, so its category hides it too.
     public static let categories = ["sounds", "keywords", "status"]
     public var categoryIdentifier: String { threadIdentifier }
 
@@ -127,10 +125,10 @@ public struct BackgroundAlertPolicy: Sendable, Equatable {
         guard shouldNotify(key: key, appIsActive: appIsActive, now: now, cooldown: cooldown) else { return nil }
         return AlertNotificationContent(
             identifier: key,
-            title: alert.event.name,
-            body: urgent
+            title: alert.displayName,
+            body: alert.explanation ?? (urgent
                 ? tr("שימו לב! נשמע עכשיו ליד הטלפון.", "Attention! Heard just now near the phone.")
-                : tr("נשמע עכשיו ליד הטלפון.", "Heard just now near the phone."),
+                : tr("נשמע עכשיו ליד הטלפון.", "Heard just now near the phone.")),
             threadIdentifier: "sounds",
             isUrgent: urgent
         )

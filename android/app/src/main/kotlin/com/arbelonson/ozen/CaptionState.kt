@@ -26,6 +26,7 @@ import com.arbelonson.ozen.core.SpeechResume
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.voiceDestination
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.unchangedLeadingCount
 import com.arbelonson.ozen.core.tr
@@ -123,6 +124,7 @@ data class CaptionScreenState(
     val routedElsewhere: RoutedElsewhere? = null,
     /** The system ended the sharing of the phone's own sound and the microphone is back; said until she puts it away. */
     val phoneSoundStopped: Boolean = false,
+    val needsCaptionSource: Boolean = false,
     /** Sound alerts are on but the classifier can't be made to work; said for as long as that lasts. */
     val soundAlertsNotWorking: Boolean = false,
     /** With [soundAlertsNotWorking]: the microphone sends only silence, which the banner says. */
@@ -186,13 +188,21 @@ data class CaptionScreenState(
     val soundAlertsStopped: Boolean = false,
     /** A separate warning for the loss of saved settings. */
     val savingTroubleReset: Boolean = false,
+    val pendingMicrophoneStart: Boolean = false,
+    val microphoneReply: PhasePresentation.MicrophoneReply? = null,
+    val activeProvider: com.arbelonson.ozen.core.CloudProvider? = null,
 ) {
+    val voiceDestination: String?
+        get() = if (engine == null || activeProvider == null || soundsOnly || !captionsRunning) null
+            else if (engine == TranscriptionEngineKind.Cloud || engine == TranscriptionEngineKind.HomeServer) voiceDestination(engine, activeProvider) else null
+
     val status: PhasePresentation
         get() = PhasePresentation(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
             soundAlertsNotWorking, soundsOnlyStartingAgain,
+            canRetrySounds = true, microphoneReply = microphoneReply,
         ).withSoundWarning(phase is PipelinePhase.Failed && soundAlertsStopped)
 
     /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
@@ -319,6 +329,9 @@ object CaptionState {
         coveredByStarterModel: Boolean = false,
         soundsOnlyStartingAgain: Boolean = false,
         soundAlertsStopped: Boolean = false,
+        pendingMicrophoneStart: Boolean = false,
+        microphoneReply: PhasePresentation.MicrophoneReply? = null,
+        activeProvider: com.arbelonson.ozen.core.CloudProvider? = null,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -350,7 +363,10 @@ object CaptionState {
         state.value = state.value.copy(
             phase = phase,
             engine = engine,
+            activeProvider = activeProvider,
             interruptedBySystem = interruptedBySystem,
+            pendingMicrophoneStart = pendingMicrophoneStart,
+            microphoneReply = microphoneReply,
             scheduledRetry = scheduledRetry,
             downloadSecondsRemaining = downloadSecondsRemaining,
             pausedForSpeech = pausedForSpeech,
@@ -564,9 +580,11 @@ object CaptionState {
         dropped: AudioInputDescriptor? = null,
         inUse: AudioInputDescriptor? = null,
         routedElsewhere: RoutedElsewhere? = null,
+        needsCaptionSource: Boolean = false,
     ) {
         state.value = state.value.copy(
             inputs = available,
+            needsCaptionSource = needsCaptionSource,
             selectedInput = available.firstOrNull { it.uid == selected },
             dropped = dropped,
             inputInUse = inUse,

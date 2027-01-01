@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.rounded.Emergency
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -66,11 +64,11 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
     val critical = alert.event.importance == SoundEvent.Importance.Critical
     NoticeBanner(
         soundTone(alert.event.importance),
-        alert.event.name,
-        if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
+        alert.displayName,
+        alert.explanation ?: if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
         Modifier
             .dismissSound(onDismiss)
-            .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
+            .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.spokenName)) },
         sound = true,
         promoteDetail = critical,
     ) { SoundCloseLabel() }
@@ -85,13 +83,13 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
     val note = missedSoundNote(missed.at)
     NoticeBanner(
         soundTone(missed.alert.event.importance),
-        missed.alert.event.name,
-        if (critical) missed.at else note,
+        missed.alert.displayName,
+        listOfNotNull(if (critical) missed.at else note, missed.alert.explanation).joinToString("\n"),
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss)
             .then(if (critical) Modifier.semantics {
-                contentDescription = "${missed.alert.event.name}. $note. " + tr("סגירה", "Close")
+                contentDescription = "${missed.alert.spokenName}. $note. " + tr("סגירה", "Close")
             } else Modifier),
         promoteDetail = critical,
         sound = true,

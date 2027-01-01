@@ -28,9 +28,9 @@ Keep the computer awake and reachable while you want captions. For live
 use, you need Windows 10/11 or Linux, the NVIDIA driver and a GTX 16-series,
 RTX 20-series or newer card with at least 6 GB of graphics memory.
 
-Allow 7 GB of free disk space for ivrit.ai Whisper Turbo. With 8 GB or
+Allow 9 GB on Windows or 7 GB on Linux for ivrit.ai Whisper Turbo. With 8 GB or
 more of graphics memory, Windows setup also installs large-v3 for finished
-Hebrew lines and **requires 12 GB free** on first install. On Linux the
+Hebrew lines and **requires 17 GB free** on first install. On Linux the
 second model is optional. Allow another 1.6 GB for the general model if
 you use other spoken languages. See
 [Home computer requirements](home-computer-requirements.md).
@@ -125,8 +125,10 @@ use a [second model for finished Hebrew lines](../server/README.md#models-and-ca
 - **At home**, connect both devices to the same network. The computer
   can use Ethernet. Scanning the home QR code gives the phone the
   computer's address and certificate fingerprint. The phone checks that
-  certificate and uses an encrypted connection on port 8766. A home
-  address typed as a number uses unencrypted port 8765. If a firewall
+  certificate and uses an encrypted connection on port 8766. When you
+  type a home address, Ozen first tries to establish an encrypted
+  connection. If that isn’t available, it asks before sending data
+  without encryption on port 8765. If a firewall
   blocks the phone, see the [network instructions](../server/README.md#reaching-it-from-the-phone).
 - **Away from home**, optional Tailscale Funnel gives the computer a public
   `wss://` address. The connection is encrypted to the Funnel on the
@@ -164,9 +166,11 @@ In Settings, under **Transcription engine** (manoa timlul), choose
 **Home computer** (ha-machshev ba-bayit). Changing the engine restarts
 listening. The **Home computer** section then appears below it.
 
-Prefer the QR code at home. Typing the plain home address sends sound,
-names and the code unencrypted over your network. The QR code includes
-the certificate information needed to encrypt that connection.
+Scanning the computer’s QR code is recommended. It includes the
+certificate information for the encrypted connection. When you type a
+home address, Ozen first tries to establish an encrypted connection. If
+that isn’t available, it asks before sending sound, names and the code
+without encryption over your network.
 
 1. In **Computer address** (ktovet ha-machshev), type the address from the
    pairing page and tap **Save address** (shmirat ha-ktovet). A number

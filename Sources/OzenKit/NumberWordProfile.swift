@@ -130,6 +130,10 @@ struct NumberWordProfile: Decodable, Sendable {
         }
     }
 
+    static func isUnitInAnyLanguage(_ word: String) -> Bool {
+        byLanguage.values.contains { $0.units.contains($0.normalize(word)) }
+    }
+
     private static let articlesSaidAsOne: Set<String> = ["um", "uma", "un", "una", "une", "ein", "eine", "einen", "einem", "einer", "eines"]
 
     private static func load() -> [String: NumberWordProfile] {

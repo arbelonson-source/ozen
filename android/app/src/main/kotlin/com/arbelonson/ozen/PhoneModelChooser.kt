@@ -384,7 +384,7 @@ class PhoneModelChooser(
         val current = settings.current.value
         val model = PhoneModelCatalog.offered(current.spokenLanguage).firstOrNull { it.file == file } ?: return
         val speed = current.gflopsOn(device) ?: return
-        if (PhoneModelEstimate.fit(model, speed, totalMemory()) != PhoneModelFit.KeepsUp) settings.change { it.dismissModelFit(model.variant, device) }
+        if (PhoneModelEstimate.fit(model, speed, totalMemory()) != PhoneModelFit.KeepsUp) settings.change { it.dismissModelFit(model.variant, device, chosen = true) }
     }
 
     private fun start(file: String, manualRetry: Boolean = false) {

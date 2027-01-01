@@ -32,6 +32,7 @@ struct StoppedCaptionsNoticeSharedCasesTests {
         case "otherAppSoundsOnly": return .soundAlertsPausedByAnotherApp
         case "callEndedSoundsOnly": return .soundAlertsStoppedAfterCall
         case "soundAlertsNotWorking": return .soundAlertsNotWorking
+        case "silent": return .soundAlertsMicrophoneSilent
         case "soundAlertsStopped": return .soundAlertsStopped
         default: return .failed(failure(name))
         }

@@ -227,6 +227,7 @@ private fun ModelRow(
                 RadioButton(selected = selected, onClick = null, enabled = choosable)
             }
             tag?.let { Text(it, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primary) }
+            Text(com.arbelonson.ozen.core.phoneVoiceDestination(), style = MaterialTheme.typography.bodyMedium)
             ModelFileStatus(model, choosable, onPhone, leftoverBytes, progress)
             if (choosable) {
                 ModelComparison(model, language, speed?.let { PhoneModelEstimate.fit(model, it, memory) })

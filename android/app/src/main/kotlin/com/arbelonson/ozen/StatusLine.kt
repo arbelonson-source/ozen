@@ -37,6 +37,7 @@ internal fun StatusLine(
     look: CaptionTheme,
     live: Boolean,
     input: AudioInputDescriptor? = null,
+    destination: String? = null,
     sideways: Boolean = false,
     tools: (@Composable () -> Unit)? = null,
     onTap: () -> Unit,
@@ -68,7 +69,9 @@ internal fun StatusLine(
                     !live -> Modifier.testTag(STATUS_ICON)
                     else -> Modifier
                 }
-                val detail = status.detail
+                val detail = if (live && destination != null) {
+                    listOfNotNull(status.stateDetail, destination).joinToString(" · ")
+                } else status.detail
                 val name = device?.let { " · $it" }.orEmpty()
                 val titleWidth = measure.measure(status.title, titleStyle, softWrap = false).size.width
                 val detailWidth = detail?.let { measure.measure(it, style, softWrap = false).size.width } ?: 0

@@ -43,6 +43,21 @@ private fun repositoryText(path: String): String {
 }
 
 class CloudSpeechEngineTest {
+    @Test
+    fun speechWithoutListing() = runTest {
+        for (provider in listOf(CloudProvider.OpenAI, CloudProvider.Groq)) {
+            val http = http(
+                answers = listOf(FakeCloudHTTP.Answer.Status(200, """{"text":"Good morning"}""")),
+                keyChecks = listOf(FakeCloudHTTP.Answer.Status(403, "{}"), FakeCloudHTTP.Answer.Status(401, "{}")),
+            )
+            val engine = providerEngine(provider, http, "example-code-123")
+            assertEquals(EngineAvailability.Available, engine.checkAvailability("he"))
+            val tokens = transcribe(engine, speech(1.5) + silence(1.0))
+            assertEquals(listOf("Good morning"), tokens.filter { it.isFinal }.map { it.text })
+            assertEquals(EngineAvailability.Unavailable(CloudSpeechError.KeyRejected.unavailability), engine.checkAvailability("he"))
+        }
+    }
+
     private val chunk = 1_024
 
     private fun speech(seconds: Double): List<FloatArray> =
@@ -156,7 +171,8 @@ class CloudSpeechEngineTest {
             val level = if (index % 6 == 5) 0.001f else 0.05f
             FloatArray(chunk) { level * sin(it.toFloat() * 0.3f) }
         }
-        transcribe(engine(http), talk + silence(1.0))
+        val finals = transcribe(engine(http), talk + silence(1.0)).filter { it.isFinal }
+        assertEquals(finals[0].utteranceID, finals[1].continuesAfterCut)
         val sent = http.transcriptionRequests.map { secondsSent(it) }
         assertTrue(sent.size >= 2)
         assertTrue(sent.all { it <= CloudSpeechEngine.MAX_UTTERANCE_SECONDS }, "$sent")
@@ -174,10 +190,73 @@ class CloudSpeechEngineTest {
     }
 
     @Test
+    fun lateUpload() = uploadAcrossSwitch(clear = false)
+
+    @Test
+    fun lateUploadAfterClear() = uploadAcrossSwitch(clear = true)
+
+    @Test
+    fun pauseDuringPrivateUpload() = uploadAcrossSwitch(clear = false, pause = true)
+
+    private fun uploadAcrossSwitch(clear: Boolean, pause: Boolean = false) = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val http = http(listOf(
+            FakeCloudHTTP.Answer.Delayed {
+                gate.await()
+                val body = """{"choices":[{"message":{"role":"assistant","content":"A: Private number\nB: Private name"}}]}"""
+                CloudHTTPResponse(200, body.toByteArray())
+            },
+            FakeCloudHTTP.Answer.Text("Lunch is ready"),
+        ))
+        val cloud = engine(http)
+        val audio = FakeAudioCapturer()
+        val pipeline = captionPipeline(
+            audio = audio, engineFactory = { cloud }, embedder = FakeEmbedder(),
+            recovery = AutoRecoveryPolicy.disabled(), audioWatchdog = AudioStallWatchdog.disabled,
+        )
+        val settings = AppSettings.default
+        settings.engine = TranscriptionEngineKind.Cloud
+        settings.saveHistory = false
+        val excluded = mutableSetOf<java.util.UUID>()
+        pipeline.onPrivateLine = { excluded.add(it) }
+        pipeline.start(settings)
+        try {
+            val phrase = speech(1.0) + silence(1.0)
+            for (chunk in phrase) audio.push(chunk)
+            assertTrue(eventually { http.transcriptionRequests.size == 1 })
+            pipeline.historySavingResumed()
+            if (clear) pipeline.clearTranscript()
+            audio.push(FloatArray(1_600))
+            assertTrue(eventually { pipeline.stats.audioChunksReceived == phrase.size + 1 })
+            if (pause) {
+                var finished = 0
+                pipeline.onPauseFinished = { finished++ }
+                pipeline.pause()
+                delay(1_000)
+                assertEquals(0, finished)
+                gate.complete(Unit)
+                assertTrue(eventually(2.seconds) { finished == 1 })
+                assertEquals(listOf("Private number", "Private name"), pipeline.segments.map { it.text })
+                assertEquals(pipeline.segments.map { it.id }.toSet(), excluded)
+                return@runTest
+            }
+            gate.complete(Unit)
+            assertTrue(eventually { pipeline.segments.size == 2 })
+            assertEquals(pipeline.segments.map { it.id }.toSet(), excluded)
+            for (chunk in phrase) audio.push(chunk)
+            assertTrue(eventually { pipeline.segments.size == 3 })
+            assertEquals(listOf("Lunch is ready"), pipeline.segments.filterNot { it.id in excluded }.map { it.text })
+        } finally {
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun `two voices in one reply become two lines`() = runTest {
         val http = http(listOf(FakeCloudHTTP.Answer.Text("A: מה שלומך?\nB: טוב, תודה")))
         val finals = transcribe(engine(http), speech(1.5) + silence(1.0)).filter { it.isFinal }
         assertEquals(listOf("מה שלומך?", "טוב, תודה"), finals.map { it.text })
+        assertEquals(listOf<Int?>(0, 0), finals.map { it.historyStartSample })
         assertEquals(2, finals.map { it.utteranceID }.toSet().size)
         assertEquals(listOf(false, true), finals.map { it.startsNewSpeakerTurn })
     }

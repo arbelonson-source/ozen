@@ -294,7 +294,9 @@ class PhoneModelChooserTest {
     fun `choosing by hand a model the phone is behind on remembers it, so it is never offered back`() {
         settings.change { it.phoneSpeed = PhoneSpeed(60.0, 4, 1.0) }
         chooser.choose("ggml-large-v3-turbo-q5_0.bin", byHand = true)
-        assertEquals(listOf(ModelFitWatch.dismissalKey("large-v3-v20240930_626MB", "Pixel 7")), saved().modelFitDismissed)
+        val variant = "large-v3-v20240930_626MB"
+        assertEquals(listOf(ModelFitWatch.choiceKey(variant, "Pixel 7")), saved().modelFitDismissed)
+        assertFalse(ModelFitWatch.dismissalKey(variant, "Pixel 7") in saved().modelFitDismissed)
     }
 
     @Test

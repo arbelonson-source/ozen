@@ -94,9 +94,11 @@ class ListeningService : Service() {
         } catch (error: IllegalStateException) {
             return foregroundRefused(error)
         }
-        if (sharing) takePhoneSound(intent)
+        val ready = !sharing || takePhoneSound(intent)
         drawn(content, public)
-        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        if (!ready) captions.phoneSoundRefused()
+        else if (soundsOnly) captions.listenForSoundsOnly()
+        else captions.listen(afterRestart = restart)
         watcher.start()
         return START_STICKY
     }
@@ -124,15 +126,15 @@ class ListeningService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun takePhoneSound(intent: Intent?) {
+    private fun takePhoneSound(intent: Intent?): Boolean {
         val data = intent?.let { if (Build.VERSION.SDK_INT >= 33) it.getParcelableExtra(EXTRA_CONSENT, Intent::class.java) else @Suppress("DEPRECATION") it.getParcelableExtra(EXTRA_CONSENT) }
         val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-        if (data == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        try {
+        if (data == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
             val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
-            if (projection != null) captions.usePhoneSound(projection) else captions.phoneSoundRefused()
+            projection != null && captions.usePhoneSound(projection)
         } catch (error: SecurityException) {
-            captions.phoneSoundRefused()
+            false
         }
     }
 
@@ -144,7 +146,9 @@ class ListeningService : Service() {
         watcher.stop()
         scope.cancel()
         val phase = captions.pipeline.phase
-        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) || captions.pipeline.soundsOnlyChosen) captions.stopFromNotification()
+        if ((phase != PipelinePhase.Idle && phase != PipelinePhase.Paused) ||
+            captions.pipeline.soundsOnlyChosen || captions.pipeline.soundsOnlyWaitsForCall
+        ) captions.stopFromNotification(byHand = false)
         super.onDestroy()
     }
 
@@ -218,8 +222,7 @@ class ListeningService : Service() {
      */
     private fun refresh() {
         val screen = CaptionState.screen.value
-        val startsAgain = screen.startsAgainAfterRecording || captions.pipeline.startsAfterVoiceSample
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain)) {
+        if (!captions.pipeline.startsAfterVoiceSample && ServiceKeepAlive.ends(screen)) {
             finish()
             return
         }
@@ -287,7 +290,20 @@ class ListeningService : Service() {
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         private const val REFRESH_MILLISECONDS = 30_000L
 
-        fun start(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java))
+        fun start(context: Context) {
+            val session = (context.applicationContext as OzenApplication).captions
+            if (running && CaptionState.screen.value.interruptedBySystem) {
+                session.listen()
+                return
+            }
+            try {
+                context.startForegroundService(Intent(context, ListeningService::class.java))
+            } catch (error: SecurityException) {
+                session.foregroundRefused(error)
+            } catch (error: IllegalStateException) {
+                session.foregroundRefused(error)
+            }
+        }
 
         /**
          * Listening left on when the phone restarted or Ozen was updated,

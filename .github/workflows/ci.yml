@@ -42,6 +42,8 @@ jobs:
     # A hung test would otherwise hold the runner for GitHub's six-hour
     # default; the whole job normally takes about a minute.
     timeout-minutes: 15
+    env:
+      LONG_TESTS: '\.(LongLineReadingTests|DangerDeliveryTests|SmokeAlarmPatternTests|SmokeAlarmSharedCasesTests|CarbonMonoxideAlarmPatternTests)/'
     steps:
       - uses: actions/checkout@v7
       - name: Check translations
@@ -95,7 +97,13 @@ jobs:
           echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
       - run: swift --version
       - run: swift build
-      - run: swift test
+      # These compare thousands of readings on the main actor. In one process
+      # with the others they held it for over a minute, and tests that only
+      # wait for a caption ran into their time limits.
+      - name: Swift tests, the long comparisons
+        run: swift test --filter "$LONG_TESTS"
+      - name: Swift tests, all others
+        run: swift test --skip "$LONG_TESTS"
       # The home server's own checks: faster-whisper and the GPU are stood
       # in for; the rest of its requirements are installed within the same
       # bounds a home computer gets (numpy, qrcode for pairing, cryptography
@@ -118,7 +126,7 @@ jobs:
     name: Android (core tests, debug APK)
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -161,6 +169,8 @@ jobs:
         with:
           path: ~/.ccache
           key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
+      - name: Check the notices against release libraries and model files
+        run: python3 scripts/third-party-notices.py
       - name: The APKs carry the speech code for every processor, and the release build is shrunk
         working-directory: android
         run: bash check-apk.sh && bash check-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk

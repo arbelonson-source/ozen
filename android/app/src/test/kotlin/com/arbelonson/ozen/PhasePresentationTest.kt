@@ -14,6 +14,12 @@ import com.arbelonson.ozen.core.TranslationTable
 import com.arbelonson.ozen.core.CloudKeyCheck
 import com.arbelonson.ozen.core.CloudSpeechError
 import com.arbelonson.ozen.core.tr
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +32,23 @@ import kotlin.test.assertTrue
  * doing, so what it says for each state is pinned down here.
  */
 class PhasePresentationTest {
+    @Test fun homeConnectionStatus() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/home-question.json")
+        for ((detail, words) in Json.decodeFromString<List<List<String>>>(file.readText())) {
+            val kind = if (detail == HomeServer.WAITING_APPROVAL) EngineUnavailability.Kind.HomeServerUnreachable
+                       else EngineUnavailability.Kind.HomeServerRejected
+            Localization.withLanguage(UILanguage.English) {
+                val stopped = present(failure(EngineUnavailability(kind, detail)), TranscriptionEngineKind.HomeServer, offerBackup = true)
+                assertEquals(words, stopped.title)
+                val listening = present(
+                    PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit, coveringForCloud = true,
+                    coveredEngine = TranscriptionEngineKind.HomeServer, coverReason = kind, coverDetail = detail,
+                )
+                assertTrue(listening.detail?.contains(words) == true)
+            }
+        }
+    }
+
     private fun failure(why: EngineUnavailability): PipelinePhase =
         PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.EngineUnavailable, "", why))
 
@@ -62,6 +85,46 @@ class PhasePresentationTest {
         coveredByStarterModel = coveredByStarterModel, soundAlertsNotWorking = soundAlertsNotWorking,
         soundsOnlyStartingAgain = soundsOnlyStartingAgain,
     )
+
+    @Test
+    fun busyMicrophoneGivesAnActionInEveryLanguage() {
+        for (language in UILanguage.entries) {
+            Localization.withLanguage(language) {
+                val screen = CaptionScreenState(phase = PipelinePhase.Listening, interruptedBySystem = true)
+                val trying = screen.copy(microphoneReply = PhasePresentation.MicrophoneReply.Trying).status
+                val busy = screen.copy(microphoneReply = PhasePresentation.MicrophoneReply.Busy).status
+                assertNotEquals(screen.status.title, trying.title)
+                assertNotEquals(trying.title, busy.title)
+                assertEquals(Action.Retry, busy.action)
+                assertTrue(!busy.detail.isNullOrBlank())
+                assertEquals(language == UILanguage.English, busy.title == "Another app still has the microphone")
+                assertEquals(language == UILanguage.English, busy.detail == "End the call or close that app, then tap again.")
+            }
+        }
+    }
+
+    @Test
+    fun interruptedScreenAlwaysHasAWayBack() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/call-retry.json")
+        for (item in Json.parseToJsonElement(file.readText()).jsonObject.getValue("cases").jsonArray) {
+            val row = item.jsonObject
+            val phase = when (row.getValue("phase").jsonPrimitive.content) {
+                "idle" -> PipelinePhase.Idle
+                "paused" -> PipelinePhase.Paused
+                "starting" -> PipelinePhase.StartingAudio
+                "listening" -> PipelinePhase.Listening
+                else -> error("Unknown phase")
+            }
+            val status = CaptionScreenState(
+                phase = phase,
+                interruptedBySystem = true,
+                pausedForSpeech = row.getValue("speech").jsonPrimitive.boolean,
+                soundsOnly = row.getValue("sounds").jsonPrimitive.boolean,
+            ).status
+            assertEquals(row.getValue("callStatus").jsonPrimitive.boolean, status.systemImage == "phone.fill", item.toString())
+            assertNotEquals(Action.None, status.action, item.toString())
+        }
+    }
 
     @Test
     fun `a spoken language the engine lacks is named as chosen, not always Hebrew`() {

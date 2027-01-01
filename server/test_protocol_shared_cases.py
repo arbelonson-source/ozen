@@ -144,6 +144,7 @@ class WhatTheServerSends(unittest.TestCase):
             sent = [frame for frame in sent if frame["type"] == "text" and frame["final"] == scenario["final"]]
             self.assertTrue(sent, "the server sent no text frame with final=%s" % scenario["final"])
             for frame in sent:
+                self.assertEqual(frame.pop("start_s"), 0)
                 self.assertIsInstance(frame.pop("end_s"), (int, float))
             return [sent[-1]]
         self.fail("unknown scenario %s" % kind)

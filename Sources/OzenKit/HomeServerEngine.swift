@@ -289,20 +289,23 @@ public actor HomeServerEngine: TranscriptionEngine {
         private var lastFinal = 0
         private var hasStart = true
 
-        mutating func span(end: Int?, final: Bool, sent: Int) -> AudioSpan? {
+        mutating func span(start: Int?, end: Int?, final: Bool, sent: Int) -> AudioSpan? {
             // end_s rounds to milliseconds, up to eight samples either way.
             // A final may trim silence included in an earlier live pass.
             guard let end, end > lastFinal, end - 8 <= sent, sent > lastFinal else {
                 if final { hasStart = false }
                 return nil
             }
-            let span = AudioSpan(start: lastFinal, end: min(end, sent))
-            let known = hasStart
+            // Older computers send only the end. Their previous final
+            // is the earliest possible start, even across a quiet stretch.
+            let first = start ?? (hasStart ? lastFinal : nil)
+            let last = min(end, sent)
             if final {
-                lastFinal = span.end
+                lastFinal = last
                 hasStart = true
             }
-            return known ? span : nil
+            guard let first, first < last else { return nil }
+            return AudioSpan(start: first, end: last)
         }
     }
 
@@ -313,8 +316,14 @@ public actor HomeServerEngine: TranscriptionEngine {
         continuation: AsyncThrowingStream<TranscriptToken, Error>.Continuation
     ) async {
         var ids: [Int: UUID] = [:]
+        var previousCut: (number: Int, id: UUID)?
         var shown: [Int: (words: String, span: AudioSpan?)] = [:]
         var bounds = SpeechBounds()
+        var skipped = false
+        func showGap() {
+            continuation.yield(TranscriptToken(utteranceID: UUID(), text: "[…]", isFinal: true, timestamp: Date().timeIntervalSince1970))
+            skipped = false
+        }
         // A frame for a line that already got its final would otherwise
         // get a fresh id and show the same words again as a new line.
         var finished = Set<Int>()
@@ -355,6 +364,7 @@ public actor HomeServerEngine: TranscriptionEngine {
                         ))
                     }
                 }
+                if !Task.isCancelled && skipped { showGap() }
                 if stalled {
                     verified = nil
                     continuation.finish(throwing: EngineUnavailability.homeServerUnreachable("no reply for \(Int(stallSeconds)) s of speech"))
@@ -381,11 +391,19 @@ public actor HomeServerEngine: TranscriptionEngine {
             guard let message = HomeServerMessage(json: frame) else { continue }
             noteReply()
             if case .refused(let code, _) = message, !code.isEmpty { closedBecause = code }
-            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end) = message,
+            if case .skipped = message {
+                // The very next frame settles the preview, if there was one.
+                skipped = !shown.isEmpty
+                if !skipped { showGap() }
+                continue
+            }
+            guard case .text(let number, let received, let isFinal, let confidence, let segments, let end, let start, let cutOff, let forcedCut) = message,
                   !finished.contains(number)
             else { continue }
+            let cut = cutOff || (skipped && isFinal && shown[number] != nil)
+            if skipped && !cut { showGap() }
             // Even a silent or filtered final consumes its audio.
-            let span = bounds.span(end: end, final: isFinal, sent: samplesSent)
+            let span = bounds.span(start: start, end: end, final: isFinal, sent: samplesSent)
             let id = ids[number] ?? UUID()
             ids[number] = id
             // The same checks the phone's own model gets: the names list
@@ -410,16 +428,24 @@ public actor HomeServerEngine: TranscriptionEngine {
             } else {
                 shown[number] = (words, span)
             }
-            guard !words.isEmpty else { continue }
+            let previous = previousCut.flatMap { $0.number < Int.max && $0.number + 1 == number ? $0.id : nil }
+            if isFinal { previousCut = forcedCut && !words.isEmpty ? (number, id) : nil }
+            guard !words.isEmpty else {
+                if skipped { showGap() }
+                continue
+            }
             continuation.yield(TranscriptToken(
                 utteranceID: id,
-                text: words,
+                text: cut ? CaptionStabilizer.markingCutOff(words) : words,
                 isFinal: isFinal,
                 timestamp: Date().timeIntervalSince1970,
                 confidence: confidence,
                 speechStartSample: span?.start,
-                speechEndSample: span?.end
+                speechEndSample: span?.end,
+                isCutOff: cut,
+                continuesAfterCut: previous
             ))
+            if skipped { showGap() }
         }
     }
 

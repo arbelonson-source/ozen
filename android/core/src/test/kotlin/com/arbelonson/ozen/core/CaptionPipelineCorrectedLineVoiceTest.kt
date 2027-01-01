@@ -221,7 +221,15 @@ class CaptionPipelineCorrectedLineVoiceTest {
 
     @Test
     fun `a corrected line stays corrected when captions pause`() = runTest {
-        staysCorrected { pipeline.pause() }
+        staysCorrected {
+            pipeline.pause()
+            assertEquals(PipelinePhase.Paused, pipeline.phase)
+            assertEquals("Yossi", name(0))
+            // Pause leaves the reader open for a last reply. Finish the
+            // fake stream so this checks commitment before the deadline.
+            engine.endStream()
+            testScheduler.runCurrent()
+        }
     }
 
     @Test

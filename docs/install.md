@@ -4,10 +4,10 @@
 
 Install Ozen for free from the [App Store](https://apps.apple.com/app/id6821325968).
 You’ll need iOS 17 or later on iPhone or iPadOS 17 or later on iPad.
-If you installed Ozen from the App Store, update it there. Version 0.4.1
+If you installed Ozen from the App Store, update it there. Version 0.4.4
 includes the [reader switch](getting-started.md#when-someone-reads-the-captions-aloud).
 You can keep your saved voices. In Ozen, **Settings → About → Version**
-shows `0.4.1 (130.15.1)` for this App Store release.
+shows `0.4.4 (132.20.1)` for this App Store release.
 
 For your [first conversation](getting-started.md), choose the language
 people around you speak, allow microphone access and tap **Start**.

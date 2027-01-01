@@ -144,7 +144,7 @@ struct LiveCaptionView: View {
         // The home computer's backup downloads outside the captions, often
         // while they are stopped or failed, and like any model download it
         // stalls once the phone locks (see `ScreenAwakePolicy`).
-        viewModel.backupModelProgress != nil || ScreenAwakePolicy.shouldKeepAwake(
+        (viewModel.backupModelProgress != nil && !viewModel.backupWaiting) || ScreenAwakePolicy.shouldKeepAwake(
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
@@ -166,6 +166,7 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
             interruptedBySystem: viewModel.isInterruptedBySystem,
+            microphoneReply: viewModel.microphoneIsStuck ? .stuck : viewModel.microphoneReply,
             scheduledRetry: viewModel.pipeline.scheduledRetry,
             downloadSecondsRemaining: viewModel.pipeline.downloadSecondsRemaining,
             pausedForSpeech: viewModel.captionsHeldForSpeech,
@@ -477,7 +478,7 @@ struct LiveCaptionView: View {
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsAwayAlertsWarning, let reach = viewModel.notificationReach {
-                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
+                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement, dismiss: viewModel.dismissAwayAlertsWarning)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
@@ -584,6 +585,9 @@ struct LiveCaptionView: View {
             }
         }
         .handsBackSoundBanner(afterCovering: isCoveredByAlertScreen, viewModel: viewModel, banner: $visibleSoundAlert)
+        .onChange(of: viewModel.bannerSoundAlert) { _, updated in
+            if let updated, updated.id == visibleSoundAlert?.id { visibleSoundAlert = updated }
+        }
         .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
             // Only an alert still within its banner time: one heard while
             // the app was away reaches this when she comes back to it.
@@ -1766,6 +1770,8 @@ struct LiveCaptionView: View {
         switch event {
         case .stopped?:
             announceAlert(CaptionsStopAnnouncer.stoppedText(title: presentation.title, detail: presentation.detail))
+        case .downloadStarted?:
+            announceAlert(tr("מורידים את מודל הדיבור", "Downloading the language model"))
         case .back?:
             announceAlert(tr("הכתוביות חזרו", "Captions are back"))
         case .ready?:
@@ -2131,9 +2137,17 @@ struct LiveCaptionView: View {
     /// coloured words and an icon with no button shape between four glass
     /// buttons, the state ("Listening") as its big words and the action
     /// only in small type that dropped off at large text (#275).
+    @State private var localAppleLanguage: String?
+
+    private var activeAppleLanguage: String? {
+        guard viewModel.captionsAreRunning, viewModel.pipeline.activeEngineKind == .appleSpeech else { return nil }
+        return viewModel.pipeline.activeSettings?.languageCode
+    }
+
     private var statusControl: some View {
         let current = presentation
         let colors = theme.controlColors(for: welcomeMode, solid: solidControls)
+        let detail = statusDetail(current)
         return VStack(spacing: 4) {
             if current.action == .none {
                 // Starting the microphone or loading the model: nothing to
@@ -2156,10 +2170,10 @@ struct LiveCaptionView: View {
                 .ozenGlassFlows("status", in: barGlass)
                 .accessibilityLabel(current.actionLabel ?? current.title)
                 .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
-                .accessibilityHint(failureReason(current).isEmpty ? current.stateDetail ?? "" : "")
+                .accessibilityHint(failureReason(current).isEmpty ? detail ?? "" : "")
                 .accessibilityShowsLargeContentViewer()
             }
-            statusStateLine(current, color: colors?.accent ?? current.tint.readable(on: theme.colorScheme))
+            statusStateLine(current, detail: detail, color: colors?.accent ?? current.tint.readable(on: theme.colorScheme))
                 .accessibilityHidden(true)
             if let progress = current.progress {
                 ProgressView(value: progress)
@@ -2175,6 +2189,9 @@ struct LiveCaptionView: View {
         .frame(maxWidth: .infinity)
         // Only when the button comes or goes. Its words change at once.
         .animation(statusButtonMotion, value: current.action == .none)
+        .onChange(of: activeAppleLanguage, initial: true) { _, code in
+            localAppleLanguage = code.flatMap { AppleSpeechEngine.supportsLocalLanguage($0) ? $0 : nil }
+        }
     }
 
     /// Moves only where the glass itself flows (see `ozenGlassFlows`).
@@ -2189,6 +2206,11 @@ struct LiveCaptionView: View {
     }
 
     private func statusDetail(_ current: PhasePresentation) -> String? {
+        if viewModel.captionsAreRunning, !soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
+           let engine = viewModel.pipeline.activeEngineKind, let active = viewModel.pipeline.activeSettings {
+            guard let destination = active.statusDestination(engine, appleLocal: localAppleLanguage == active.languageCode) else { return current.stateDetail }
+            return [current.stateDetail, destination].compactMap { $0 }.joined(separator: " · ")
+        }
         guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }
         return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
@@ -2234,8 +2256,7 @@ struct LiveCaptionView: View {
     /// colour; under a retry or a setting the title is on the button and
     /// this holds only the detail.
     @ViewBuilder
-    private func statusStateLine(_ current: PhasePresentation, color: Color) -> some View {
-        let detail = statusDetail(current)
+    private func statusStateLine(_ current: PhasePresentation, detail: String?, color: Color) -> some View {
         if current.actionLabel != nil || detail != nil {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if current.actionLabel != nil {
@@ -2472,7 +2493,8 @@ struct LiveCaptionView: View {
                 }
             }
         case .retry:
-            Task { await viewModel.retry() }
+            if viewModel.isInterruptedBySystem { viewModel.reclaimMicrophoneAfterCall() }
+            else { Task { await viewModel.retry() } }
         case .openSystemSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 openURL(url)

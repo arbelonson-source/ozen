@@ -3125,7 +3125,7 @@ class SettingsScreenDeviceTest {
 
     private companion object {
         const val OLDER_PRINT = "Saved by an older version and not recognized. To fix: “Add speaker” with the same name."
-        const val BLOCKED = "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off."
+        const val BLOCKED = "Notifications are off"
         const val LOCK_SCREEN_BLOCKED = "Ozen’s notifications are turned off in the phone’s settings, so captions won’t appear on the lock screen."
     }
 

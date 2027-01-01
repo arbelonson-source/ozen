@@ -60,6 +60,7 @@ private suspend fun hop() {
  * assert on ordering (e.g. "inputs were listed before the engine loaded").
  */
 class FakeAudioCapturer : AudioCapturing {
+    override var waitingForMicrophone = false
     override var availableInputs: List<AudioInputDescriptor> = listOf(
         AudioInputDescriptor(uid = "builtin", portName = "iPhone Microphone", portType = AudioPortType.BuiltInMic),
     )
@@ -70,6 +71,7 @@ class FakeAudioCapturer : AudioCapturing {
     override var onCaptureLost: (() -> Unit)? = null
 
     /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
+    override var needsCaptionSource = false
     override var capturingPlayback = false
 
     /** What [silenceIsCall] answers, and how often it was asked. */
@@ -160,10 +162,19 @@ class FakeAudioCapturer : AudioCapturing {
         inputsOnRefresh?.let { availableInputs = it }
     }
 
+    override fun endPhoneSound() {
+        if (!capturingPlayback) return
+        needsCaptionSource = true
+        capturingPlayback = false
+        selectedInputUID = availableInputs.firstOrNull { it.portType == AudioPortType.BuiltInMic }?.uid
+        onInputsChanged?.invoke()
+    }
+
     override fun selectInput(uid: String) {
         calls.add("selectInput:$uid")
         if (availableInputs.none { it.uid == uid }) throw FakeAudioError("FakeAudio", 1)
         selectedInputUID = uid
+        needsCaptionSource = false
     }
 
     val isCapturing: Boolean get() = channel != null
@@ -229,6 +240,8 @@ class FakeEngine(
      */
     var prepareGate: PrepareGate? = null
     var afterProgressGate: PrepareGate? = null
+    var reportLate: ((EnginePreparationProgress) -> Unit)? = null
+        private set
 
     /** Waits this long between progress reports, as a real download does. */
     var progressSpacing: Duration? = null
@@ -252,6 +265,7 @@ class FakeEngine(
     val heldPrepares: Int get() = held
     private var held = 0
     private var tokenChannel: Channel<TranscriptToken>? = null
+    val request get() = tokenChannel
     var chunksSeen = 0
         private set
     private val heardChunks = ArrayList<FloatArray>()
@@ -273,6 +287,7 @@ class FakeEngine(
 
     override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit): EngineAvailability {
         if (!ignoresCancellation) hop()
+        reportLate = progress
         prepareCount += 1
         val gate = prepareGate
         if (gate != null) {

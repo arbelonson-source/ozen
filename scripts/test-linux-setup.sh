@@ -411,7 +411,7 @@ STUB
 cat > "$d/bin/venv-python" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-    -c) case "$2" in *secrets*) echo stub-code-1234 ;; esac ;;
+    -c) case "$2" in *secrets*) echo stub-code-123456 ;; esac ;;
     */pairing.py) echo "No home address" >&2; exit 1 ;;
     */wait_ready.py) [[ -e "$STUB_ANSWERS" ]] || exit 1 ;;
 esac
@@ -438,7 +438,7 @@ env -i HOME="$d/home" USER=tester PATH="$d/bin:/usr/bin:/bin" OZEN_HOME="$d/ozen
     STUB_ANSWERS="$d/answers" STUB_SYSTEMCTL_LOG="$d/systemctl.log" bash "$root/server/setup.sh" --service < /dev/null > "$d.out" 2>&1 || st=$?
 check svc-over-plain-exits-0 test "$st" = 0
 check pairing-failure-explained grep -q "No home address" "$d.out"
-check pairing-failure-manual-code grep -q "Pairing code:  stub-code-1234" "$d.out"
+check pairing-failure-manual-code grep -q "Pairing code:  stub-code-123456" "$d.out"
 check pairing-failure-manual-steps grep -q "Settings, Transcription engine, Home computer" "$d.out"
 check svc-over-plain-restarts-service grep -q "restart ozen-server" "$d/systemctl.log"
 check svc-over-plain-earlier-server-stopped test ! -d "/proc/$earlier"

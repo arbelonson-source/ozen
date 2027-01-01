@@ -6,7 +6,7 @@ import Testing
 struct HiddenVoiceJoinedTests {
     @Test("A reply joins a reader's draft before or after hiding ends")
     func joined() async throws {
-        for seed in 0..<24 {
+        for seed in (0..<30).reversed() {
             let audio = FakeAudioCapturer()
             let engine = FakeEngine()
             engine.reportsSpeechPositions = true
@@ -49,16 +49,22 @@ struct HiddenVoiceJoinedTests {
             let draft = "Lunch is ready"
             write(draft, final: false)
             if seed % 4 < 2 { edit() }
-            let reply = seed < 16
-            if seed < 20 { try await hear(0, 1_600 * (1 + seed * 7 % 6)) }
+            let reply = seed < 16 || (26...27).contains(seed)
+            if seed < 20 || seed >= 24 { try await hear(0, 1_600 * (1 + seed * 7 % 6)) }
             let length = [3, 8, 14, 15, 20, 40][seed * 5 % 6]
-            if reply || seed >= 20 { try await hear(reply ? -0.5 : 0.5, length * 1_600) }
+            if reply || seed >= 20 { try await hear(reply || seed >= 28 ? -0.5 : 0.5, length * 1_600) }
             if seed % 4 >= 2 { edit() }
             #expect(pipeline.segments.isEmpty)
             try await hear(0, 4_800)
-            let final = reply ? draft + " Yes please" : draft + " now"
+            let final: String
+            switch seed {
+            case 28, 29: final = "Lunch is served Yes please"
+            case 26, 27: final = "Dinner is ready Yes please"
+            case 24, 25: final = draft
+            default: final = reply ? draft + " Yes please" : draft + " now"
+            }
             write(final, final: true)
-            #expect(pipeline.segments.map(\.text) == (reply ? [final] : []), "seed \(seed)")
+            #expect(pipeline.segments.map(\.text) == (reply ? ["Yes please"] : []), "seed \(seed)")
             #expect(pipeline.committedLineCount == (reply ? 1 : 0))
         }
     }

@@ -35,6 +35,8 @@ public struct TranscriptToken: Sendable, Equatable {
     public var text: String
     public let isFinal: Bool
     public let timestamp: TimeInterval
+    /// An empty pass carried the previous words forward to a later audio position.
+    public var reusesPreview: Bool
     public var speakerClusterID: Int?
     /// Engine-reported confidence in 0...1 when the engine has one (Apple
     /// Speech reports per-segment confidence; Whisper exposes log-probs that
@@ -57,6 +59,8 @@ public struct TranscriptToken: Sendable, Equatable {
     /// grace uses it: words that begin after it are live speech. Nil means
     /// nothing is said, and the words count as before the grace.
     public var speechStartSample: Int?
+    /// Earliest audio in the request, even when the speaker's individual turn has no times.
+    public var historyStartSample: Int?
     /// Where the audio this text was read from ends, counted as
     /// `speechStartSample` is. With both, a line that appears late takes
     /// the voice heard in its own audio.
@@ -65,6 +69,8 @@ public struct TranscriptToken: Sendable, Equatable {
     public var scoredBy: CaptionConfidence.Scorer? = nil
     /// A final for a line the lost connection cut short: shown as it stands, but not finished.
     public var isCutOff = false
+    /// The exact preceding line when a duration limit divided continuous speech.
+    public let continuesAfterCut: UUID?
     /// Set by the pipeline: the spoken language the engine was listening in.
     public var languageCode: String? = nil
 
@@ -80,7 +86,10 @@ public struct TranscriptToken: Sendable, Equatable {
         voicedChunks: Int? = nil,
         speechStartSample: Int? = nil,
         speechEndSample: Int? = nil,
-        isCutOff: Bool = false
+        isCutOff: Bool = false,
+        continuesAfterCut: UUID? = nil,
+        reusesPreview: Bool = false,
+        historyStartSample: Int? = nil
     ) {
         self.utteranceID = utteranceID
         self.text = text
@@ -94,6 +103,9 @@ public struct TranscriptToken: Sendable, Equatable {
         self.speechStartSample = speechStartSample
         self.speechEndSample = speechEndSample
         self.isCutOff = isCutOff
+        self.continuesAfterCut = continuesAfterCut
+        self.reusesPreview = reusesPreview
+        self.historyStartSample = historyStartSample
     }
 }
 

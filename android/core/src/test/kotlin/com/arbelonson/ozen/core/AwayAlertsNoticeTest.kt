@@ -30,4 +30,12 @@ class AwayAlertsNoticeTest {
         assertEquals(table.getValue("title").jsonPrimitive.content, AwayAlertsNotice.title())
         assertEquals(table.getValue("detail").jsonPrimitive.content, AwayAlertsNotice.detail())
     }
+
+    @Test
+    fun dismissalEndsOnlyAfterRecoveryOrSwitchOff() {
+        assertEquals(true, AwayAlertsNotice.keepDismissed(true, true, false))
+        assertEquals(false, AwayAlertsNotice.keepDismissed(true, true, true))
+        assertEquals(false, AwayAlertsNotice.keepDismissed(true, false, false))
+        assertEquals(false, AwayAlertsNotice.keepDismissed(false, true, false))
+    }
 }

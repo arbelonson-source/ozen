@@ -478,7 +478,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
         }
         let numberLimit = maxRepeats > 1 ? max(maxRepeats, maxNumberRepeats) : maxRepeats
         for phraseLength in 1...maxPhraseWords {
-            let keys = words.map(normalize)
+            let keys = maxRepeats > 1 ? copyKeys(words) : words.map(normalize)
             var result: [String] = []
             var resultEmphasis: [Bool] = []
             var index = 0
@@ -496,7 +496,7 @@ public struct WhisperResultFilter: Sendable, Equatable {
                       keys[(index + repeats * phraseLength)..<(index + (repeats + 1) * phraseLength)].elementsEqual(phrase) {
                     repeats += 1
                 }
-                let limit = repeats > maxRepeats && phrase.allSatisfy(isSpokenNumber) ? numberLimit : maxRepeats
+                let limit = repeats > maxRepeats && phrase.allSatisfy({ isSpokenNumber(normalize($0)) }) ? numberLimit : maxRepeats
                 if repeats > limit {
                     result.append(contentsOf: words[index..<(index + (limit - 1) * phraseLength)])
                     let lastStart = index + (repeats - 1) * phraseLength
@@ -810,6 +810,24 @@ public struct WhisperResultFilter: Sendable, Equatable {
         return false
     }
 
+    // Only when removing copies from the caption. Keep the separate
+    // unit after a number case-sensitive too (mg and Mg differ).
+    private static func copyKeys(_ input: [String]) -> [String] {
+        let words = input.map(HebrewText.removingDirectionMarks)
+        var exact = Set<String>()
+        for (index, word) in words.enumerated() where word.contains(where: \.isNumber) {
+            exact.insert(word)
+            if index > 0, normalize(words[index - 1]).isEmpty { exact.insert(words[index - 1]) }
+            if word.last?.isNumber == true, index + 1 < words.count { exact.insert(words[index + 1]) }
+        }
+        return words.map { word in
+            guard exact.contains(word) else { return normalize(word) }
+            var key = word[...]
+            while let last = key.last, ".,!?;:".contains(last) { key = key.dropLast() }
+            return String(key)
+        }
+    }
+
     /// A sentence written two or three times over, each copy the same word
     /// for word, is shown once. Copies that only look alike stay as they
     /// are: "Sunday I take the white pill after food, Monday I take the blue
@@ -817,8 +835,9 @@ public struct WhisperResultFilter: Sendable, Equatable {
     /// read as complete while a dose was missing. Four or five copies are cut
     /// to three, as `collapsingRepeats` does for phrases up to four words.
     static func withoutExactCopies(_ text: String) -> String {
-        let tokens = text.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { !normalize($0).isEmpty }
-        guard let said = TextRepetition.saidOver(tokens.map(normalize)), said.size >= 5 else { return text }
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let tokens = text.contains(where: \.isNumber) ? words : words.filter { !normalize($0).isEmpty }
+        guard let said = TextRepetition.saidOver(copyKeys(tokens)), said.size >= 5 else { return text }
         if said.copies <= 3 { return said.rest == 0 ? tokens[..<said.size].joined(separator: " ") : text }
         return (tokens[..<(2 * said.size)] + tokens[((said.copies - 1) * said.size)...]).joined(separator: " ")
     }

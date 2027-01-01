@@ -555,6 +555,19 @@ class HomeServerEngineTest {
     }
 
     @Test
+    fun onlyAMarkedTimeLimitLinksTheNextHomeCaption() = runTest {
+        val replies = listOf(
+            """{"type":"text","utterance":0,"text":"show your boarding","final":true,"forced_cut":true}""",
+            """{"type":"text","utterance":1,"text":"pass at the gate","final":true}""",
+            """{"type":"text","utterance":2,"text":"thank you very much","final":true}""",
+        )
+        val heard = listen(engine(socket(READY, replies)), flowOf(FloatArray(16000))).tokens
+        assertEquals(3, heard.size)
+        assertEquals(heard[0].utteranceID, heard[1].continuesAfterCut)
+        assertNull(heard[2].continuesAfterCut)
+    }
+
+    @Test
     fun delayedHomeRepliesUseFinalBoundariesOnlyWhenHidingVoices() = runTest {
         val replies = listOf(
             """{"type":"text","utterance":0,"text":"first words","final":false,"end_s":3.5}""",
@@ -599,7 +612,21 @@ class HomeServerEngineTest {
     }
 
     @Test
-    fun `a phone that does not know what a slow computer says about dropped speech ignores it and keeps captioning`() = runTest {
+    fun `a skip with no preview shows a gap without cutting the next sentence`() = runTest {
+        val replies = listOf(
+            """{"type":"skipped","seconds":2,"end_s":2}""",
+            """{"type":"text","utterance":0,"text":"Please call me","final":true,"start_s":3,"end_s":4}""",
+        )
+        val server = engine(socket(READY, replies)).apply { includeSpeechBounds = true }
+        val heard = listen(server, flowOf(FloatArray(64_000)))
+        assertNull(heard.error)
+        assertEquals(listOf("[…]", "Please call me"), heard.tokens.map { it.text })
+        assertTrue(heard.tokens.all { it.isFinal && !it.isCutOff })
+        assertEquals(48_000, heard.tokens.last().speechStartSample)
+    }
+
+    @Test
+    fun `a skip cuts only the open line and leaves a visible gap`() = runTest {
         val socket = socket(READY)
         val feed = AudioFeed()
         val collected = collecting(engine(socket).stream("he", feed.flow))
@@ -611,13 +638,13 @@ class HomeServerEngineTest {
         socket.deliver(scriptedText(1, "ma nishma", final = false))
         socket.deliver("""{"type":"behind","seconds":0}""")
         socket.deliver(scriptedText(1, "ma nishma savta", final = true))
-        assertTrue(waitUntil { collected.tokens.size == 4 })
+        assertTrue(waitUntil { collected.tokens.lastOrNull()?.text == "ma nishma savta" })
         val tokens = collected.tokens.toList()
-        assertEquals(listOf("shalom", "shalom", "ma nishma", "ma nishma savta"), tokens.map { it.text })
-        assertEquals(listOf(false, true, false, true), tokens.map { it.isFinal })
-        assertTrue(tokens.none { it.isCutOff })
-        assertTrue(tokens[0].utteranceID == tokens[1].utteranceID && tokens[2].utteranceID == tokens[3].utteranceID)
-        assertTrue(tokens[1].utteranceID != tokens[2].utteranceID)
+        assertEquals(listOf("shalom", "shalom…", "[…]", "ma nishma", "ma nishma savta"), tokens.map { it.text })
+        assertEquals(listOf(false, true, true, false, true), tokens.map { it.isFinal })
+        assertEquals(listOf(false, true, false, false, false), tokens.map { it.isCutOff })
+        assertTrue(tokens[0].utteranceID == tokens[1].utteranceID && tokens[3].utteranceID == tokens[4].utteranceID)
+        assertTrue(tokens[1].utteranceID != tokens[3].utteranceID)
         feed.finish()
         socket.drop()
     }

@@ -233,6 +233,8 @@ extension CarbonMonoxideAlarmPatternTests {
         let name: String
         let starts: [Int]
         let offAt: Int?
+        let resumeAt: Int?
+        let restart: Bool?
         let lastHz: Int?
         let lastCount: Int?
         let alerts: [Int]
@@ -243,7 +245,8 @@ extension CarbonMonoxideAlarmPatternTests {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/logic/co-continuation.json")
         for item in try JSONDecoder().decode([ContinuationCase].self, from: Data(contentsOf: file)) {
-            let pattern = CarbonMonoxideAlarmPattern()
+            let history = CarbonMonoxideAlarmPattern.History()
+            var pattern = CarbonMonoxideAlarmPattern(history: history)
             var gate = SoundAlertGate()
             var policy = SoundEventPolicy()
             var alerts: [Int] = []
@@ -251,13 +254,18 @@ extension CarbonMonoxideAlarmPatternTests {
             // Keep listening past the 18-second sound history so the first beep
             // falling out of the buffer cannot turn a rejected round into an alert.
             for second in 0..<(last + 20) {
+                if item.restart == true && second == item.resumeAt {
+                    pattern = CarbonMonoxideAlarmPattern(history: history)
+                    gate = SoundAlertGate()
+                }
+                let enabled = item.offAt.map { !($0..<(item.resumeAt ?? $0 + 1)).contains(second) } ?? true
                 let count = second == last ? item.lastCount ?? 4 : 4
                 let hz = second == last ? item.lastHz ?? 3100 : 3100
                 let beep = tone(Double(hz), 0.1)
                 for tick in 0..<10 {
                     let on = item.starts.contains(second) && tick.isMultiple(of: 2) && tick < 2 * count
-                    for chunk in gate.pass(on ? beep : quiet(0.1), alertsOn: second != item.offAt) where pattern.add(chunk) {
-                        let time = Double(second) + Double(tick + 1) / 10
+                    let time = Double(second) + Double(tick + 1) / 10
+                    for chunk in gate.pass(on ? beep : quiet(0.1), alertsOn: enabled) where pattern.add(chunk, endingAt: time) {
                         let reading = SoundObservation(identifier: "carbon_monoxide_alarm", confidence: 1, timestamp: time)
                         if policy.evaluate(reading) != nil { alerts.append(Int(time)) }
                     }

@@ -183,10 +183,12 @@ struct EnergyVoiceDetectorTests {
     @Test("the floor is capped so a loud fan can't disable detection")
     func floorIsCapped() {
         var detector = EnergyVoiceDetector()
+        let fan = tone(amplitude: 0.05)
         for _ in 0..<1_000 {
-            detector.isSpeech(tone(amplitude: 0.004))
+            detector.isSpeech(fan)
         }
-        #expect(detector.noiseFloor <= detector.maximumNoiseFloor)
+        #expect(detector.maximumNoiseFloor == 0.02)
+        #expect(detector.noiseFloor == detector.maximumNoiseFloor)
         let loud = detector.isSpeech(tone(amplitude: 0.2))
         #expect(loud)
     }

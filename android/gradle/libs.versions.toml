@@ -10,7 +10,6 @@ kotlin = "2.4.21"
 serialization = "1.13.0"
 zxing = "3.5.4"
 litert = "2.4.1"
-fragment = "1.9.1"
 window = "1.5.1"
 
 [libraries]
@@ -29,7 +28,6 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
-androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 androidx-window = { module = "androidx.window:window", version.ref = "window" }
 androidx-window-testing = { module = "androidx.window:window-testing", version.ref = "window" }
 litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }

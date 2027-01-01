@@ -6,8 +6,8 @@ includes `Ozen.apk` for [Android](../README.md#installing-on-android) and an uns
 `Ozen.ipa` for iPhone and iPad. [Release v0.4.132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
 was released on 1 January 2027. It pairs Android 0.4.132 with iOS 0.4.3 (132). [Ozen 0.4.3](release-notes/0.4.3.md) is also on TestFlight.
 Apple released
-[iPhone and iPad version 0.4.1](release-notes/0.4.1.md) on 29 December 2026.
-Its build number in **Settings → About → Version** is 130.15.1.
+[iPhone and iPad version 0.4.4](release-notes/0.4.4.md) on 1 January 2027.
+Its build number in **Settings → About → Version** is 132.20.1.
 If you installed Ozen from the App Store, update it there.
 
 Android [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129)

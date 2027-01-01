@@ -1,5 +1,9 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -117,6 +121,38 @@ private fun PvRig.pvStream(vararg parts: Pair<Float, Double>) = engine.stream("h
 private val PV_NOBODY = PreviewDemand(appInFront = false, lockScreenCaptions = false, alertWordsSet = false)
 
 class OnDeviceWhisperEnginePreviewsTest {
+    @Test
+    fun only_fresh_readings_confirm_words() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/fresh-readings.json")
+        for (row in Json.parseToJsonElement(file.readText()).jsonArray) {
+            val words = row.jsonArray.map { it.jsonPrimitive.content }
+            val rig = pvRigOf()
+            rig.passes.reply = { call ->
+                val text = if (call.index < 3) words[call.index] else ""
+                if (call.isFinal || text.isEmpty()) emptyList()
+                else listOf(pvSegment(text, pvWords(*text.split(" ").map { it to 0.9f }.toTypedArray())))
+            }
+            val tokens = rig.pvStream(pvSpeech(4.0), pvSilence(1.0)).toList()
+            assertTrue(tokens.take(3).all { !it.isFinal })
+            assertTrue(tokens[2].timestamp - tokens[0].timestamp < 2.5)
+            assertTrue(tokens[1].speechEndSample!! > tokens[0].speechEndSample!!)
+            val source = FakeEngine(kind = TranscriptionEngineKind.WhisperKit)
+            val pipeline = captionPipeline(audio = FakeAudioCapturer(), engineFactory = { source }, now = { 4.0 })
+            pipeline.start(AppSettings.default)
+            for ((index, token) in tokens.take(3).withIndex()) {
+                assertEquals(words[index].isEmpty(), token.reusesPreview)
+                source.emit(token)
+                assertTrue(eventually { pipeline.stats.tokensReceived == index + 1 })
+                assertEquals(if (index == 2) words.last() else words.first(), pipeline.segments.single().text)
+            }
+            assertTrue(tokens.last().isFinal && tokens.last().reusesPreview)
+            source.emit(tokens.last())
+            assertTrue(eventually { pipeline.segments.single().isCommitted })
+            assertEquals(words[2], pipeline.segments.single().text)
+            pipeline.stop()
+        }
+    }
+
     @Test
     fun with_nobody_looking_a_line_gets_only_its_finished_pass_and_it_is_saved() = runTest {
         val rig = pvRigOf(demand = { PV_NOBODY })

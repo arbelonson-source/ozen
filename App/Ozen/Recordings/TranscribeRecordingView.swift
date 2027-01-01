@@ -83,6 +83,7 @@ struct TranscribeRecordingView: View {
     private func readyForm(_ ready: FileTranscription.Ready) -> some View {
         Form {
             Section {
+                if let message = ready.interruption { Text(message) }
                 Text(ready.name)
                     .font(.headline)
                 if let seconds = ready.durationSeconds {
@@ -199,8 +200,8 @@ struct TranscribeRecordingView: View {
                     Text(done.history.message)
                         .foregroundStyle(.readable(.orange))
                 }
-                if done.endMissing {
-                    Text(FileTranscription.Done.endMissingMessage)
+                if let notice = done.endNotice {
+                    Text(notice)
                         .foregroundStyle(.readable(.orange))
                 }
                 if let problem = done.stoppedBy {

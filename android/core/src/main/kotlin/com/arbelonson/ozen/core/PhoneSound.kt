@@ -11,6 +11,18 @@ object PhoneSound {
         get() = tr(
             "סרטונים וקולות אחרים שמתנגנים בטלפון. בזמן שיחות ובחלק מהאפליקציות האפשרות הזאת חסומה. אנדרואיד יבקש אישור לשיתוף המסך. אוזן קולטת רק את הקול עד שהכתוביות נעצרות. אם משתמשים בשירות ענן או במחשב הביתי לכתוביות, גם הקול הזה נשלח לשם.",
             "Videos and other sound playing on this phone. Calls and some apps block this. Android asks to share the screen. Ozen takes only the sound until captions stop. If you use a cloud service or home computer for captions, it receives this audio too.",
+        ) + " " + roomWarning
+
+    val roomWarning: String
+        get() = tr(
+            "בזמן שיתוף הקול מהטלפון, אוזן לא שומעת צלילים בחדר, גם אם גלאי העשן מצפצף.",
+            "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.",
+        )
+
+    val chooseAgain: String
+        get() = tr(
+            "הכתוביות נעצרו. הקישו כאן כדי לשתף שוב את הקול מהטלפון או לבחור מיקרופון.",
+            "Captions paused. Tap to share phone sound again or choose a microphone.",
         )
 
     val stoppedNotice: String

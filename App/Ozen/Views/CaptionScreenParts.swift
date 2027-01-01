@@ -408,7 +408,7 @@ struct SoundAlertBanner: View {
 
     /// The banner and the announcement VoiceOver makes as it arrives.
     static func spoken(_ alert: SoundAlert) -> String {
-        SoundAlertSpeech.spoken(alert.event)
+        SoundAlertSpeech.spoken(alert)
     }
 
     private var soundAndTime: some View {
@@ -420,11 +420,16 @@ struct SoundAlertBanner: View {
                 .symbolEffect(.bounce, value: rung)
                 .onAppear { if !reduceMotion, heardAt == nil { rung = true } }
             VStack(alignment: .leading, spacing: 4) {
-                BannerTitle(alert.event.name, style: .sound)
-                Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .opacity(BannerPalette.subtitleOpacity)
+                BannerTitle(alert.displayName, style: .sound)
+                if let explanation = alert.explanation {
+                    Text(explanation).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                }
+                if alert.explanation == nil || heardWhileAway != nil {
+                    Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(BannerPalette.subtitleOpacity)
+                }
             }
             .multilineTextAlignment(.leading)
         }
@@ -451,7 +456,7 @@ struct SoundAlertBanner: View {
             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))
+        .accessibilityLabel(heardWhileAway.map { "\(alert.spokenName). \($0)" } ?? Self.spoken(alert))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
 }
@@ -470,7 +475,7 @@ struct AwaySoundBanner: View {
     var body: some View {
         SoundAlertBanner(alert: heard.alert, heardAt: time, onDismiss: onDismiss)
             .accessibilityIdentifier("awaySoundBanner")
-            .announcing("\(heard.alert.event.name). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
+            .announcing("\(heard.alert.spokenName). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
     }
 }
 

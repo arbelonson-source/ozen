@@ -431,7 +431,7 @@ struct CaptionPipelineVocabularyTests {
         #expect(pipeline.activeSettings?.vocabulary == ["סבתא", "דני"])
     }
 
-    @Test("a vocabulary edit while stopped is remembered for the next start, not sent to a dead engine")
+    @Test("a stopped pipeline ignores a vocabulary edit and starts with the supplied settings")
     func vocabularyWhileStopped() async throws {
         let engine = FakeEngine()
         let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])

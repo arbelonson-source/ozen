@@ -4,50 +4,43 @@ import OzenKit
 struct AwayAlertsBlockedBanner: View {
     let reach: NotificationReach
     let claim: () -> Bool
+    let dismiss: () -> Void
     @Environment(\.openURL) private var openURL
-    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var iconLayout: AnyLayout {
-        BannerIconLayout.layout(at: dynamicTypeSize)
-    }
-
-    private var spoken: String {
-        "\(AwayAlertsNotice.title(for: reach)). \(AwayAlertsNotice.detail(for: reach))"
+    static func title(_ reach: NotificationReach) -> String {
+        switch reach {
+        case .off, .notAsked: AwayAlertsNotice.title
+        default: tr("בדקו את ההתראות", "Check notifications")
+        }
     }
 
     var body: some View {
-        Button {
-            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                openURL(url)
-            }
-        } label: {
-            iconLayout {
-                Image(systemName: "bell.slash.fill")
-                    .font(.system(size: iconSize, weight: .semibold))
-                VStack(alignment: .leading, spacing: 2) {
-                    BannerTitle(AwayAlertsNotice.title(for: reach))
-                    Text(AwayAlertsNotice.detail(for: reach))
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .opacity(BannerPalette.subtitleOpacity)
+        HStack(spacing: 4) {
+            Button {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    openURL(url)
                 }
-                .multilineTextAlignment(.leading)
+            } label: {
+                Text(Self.title(reach))
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .frame(maxWidth: .infinity)
-            .background(Color.red.deepShade.opacity(BannerPalette.fillAlpha), in: RoundedRectangle(cornerRadius: 16))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+            .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("awayAlertsBlockedBanner")
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(tr("סגירה", "Close"))
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
-        .accessibilityAddTraits([.isButton, .isHeader])
-        .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
-        .announcingEachChange(of: spoken)
-        .onAppear { if claim() { Announcement.post(spoken) } }
-        .accessibilityIdentifier("awayAlertsBlockedBanner")
+        .padding(.leading, 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .onAppear { if claim() { Announcement.post(AwayAlertsNotice.detail(for: reach)) } }
     }
 }

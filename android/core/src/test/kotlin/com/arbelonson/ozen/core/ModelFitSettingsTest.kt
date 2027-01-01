@@ -20,6 +20,22 @@ class ModelFitSettingsTest {
     }
 
     @Test
+    fun `declining small does not hide base if small later falls behind`() {
+        val settings = behind()
+        val small = settings.modelFitOffer(plenty, phone) { true }!!
+        assertEquals("small", small.variant)
+        settings.dismissModelFitOffer(small.variant, phone)
+        val loaded = AppSettings.fromJson(settings.toJson())
+        assertNull(loaded.modelFitOffer(plenty, phone) { true })
+        loaded.phoneModelFile = small.file
+        loaded.handPickedModelFile = small.file
+        loaded.phoneLiveMeasurement = ModelFitWatch.measurement(small, 20, 48.0, now = 600.0, device = phone)
+        assertEquals("base", loaded.modelFitOffer(plenty, phone) { true }?.variant)
+        loaded.dismissModelFit(small.variant, phone)
+        assertNull(AppSettings.fromJson(loaded.toJson()).modelFitOffer(plenty, phone) { true })
+    }
+
+    @Test
     fun `older settings files have no live measurement and no dismissals`() {
         val old = AppSettings.fromJson("""{"engine":"whisperKit","phoneSpeed":{"gflops":50.0,"threads":4,"measuredAt":1.0}}""")
         assertNull(old.phoneLiveMeasurement)
