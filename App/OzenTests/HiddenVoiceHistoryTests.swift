@@ -111,7 +111,7 @@ struct HiddenVoiceHistoryTests {
         #expect(saved.segments[reply ? 1 : 0].isStarred)
     }
 
-    @Test("A private line cannot enter a file after removing split lines", arguments: Array(0..<32))
+    @Test("A private line cannot enter a file after removing split lines", arguments: Array(0..<64))
     func withdrawnPrivacy(seed: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -151,7 +151,9 @@ struct HiddenVoiceHistoryTests {
         if seed % 4 < 2 { pipeline.handle(token: token(UUID(), "private", final: true, at: now)) }
         if seed % 8 < 4 { model.saveHistory = true }
         if seed % 16 < 8 { try await model.deleteConversation(id: owner) }
-        pipeline.handle(token: token(id, "the price is 50", final: true, at: now))
+        let remaining = seed < 32 ? "the price is 50" : "yes"
+        pipeline.handle(token: token(id, remaining, final: true, at: now))
+        #expect(model.segments.filter { !$0.text.contains("private") }.map(\.text) == [remaining])
         if !model.saveHistory { pipeline.handle(token: token(UUID(), "private again", final: true, at: now)) }
         model.saveHistory = true
         try await freshAudio()
@@ -163,7 +165,11 @@ struct HiddenVoiceHistoryTests {
         let files = history.listSummaries().compactMap { history.load(id: $0.id) }
         #expect(!files.flatMap(\.segments).contains { $0.text.contains("private") })
         #expect(files.flatMap(\.segments).filter { $0.text == "public" }.count == 1)
-        if seed % 16 < 8 { #expect(history.load(id: owner) == nil) }
+        if seed % 16 < 8 {
+            #expect(history.load(id: owner) == nil)
+        } else {
+            #expect(history.load(id: owner)?.segments.map(\.text) == visible)
+        }
     }
 
     @Test("A line extended while saving is off opens only its saved beginning")
