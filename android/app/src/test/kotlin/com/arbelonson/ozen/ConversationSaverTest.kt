@@ -77,6 +77,52 @@ class ConversationSaverTest {
         forgetSound = { soundsForgotten += 1 },
     )
 
+    @Test
+    fun withdrawnSplitPrivacy() {
+        settings.saveHistory = true
+        start()
+        val random = kotlin.random.Random(145)
+        var leaks = 0
+        var missing = 0
+        repeat(32) { turn ->
+            say("head $turn")
+            lines[lines.lastIndex] = lines.last().copy(speakerClusterID = 1)
+            val owner = saver.currentId
+            val count = random.nextInt(1, 3)
+            repeat(count) { say("reply $turn $it") }
+            val original = lines.takeLast(count + 1).map { it.id }
+            saver.switchSaving(false)()
+            val early = random.nextBoolean()
+            if (early) saver.switchSaving(true)()
+            repeat(count) {
+                val index = lines.lastIndex
+                lines.removeAt(index)
+            }
+            if (!early) {
+                say("private $turn")
+                saver.switchSaving(true)()
+                saver.toggleLiveStar(lines.last().id)
+                assertNull(saver.savedConversation(lines.lastIndex))
+            }
+            say("public $turn")
+            assertEquals(saver.currentId, saver.savedConversation(lines.lastIndex))
+            names[1] = "Sam $turn"
+            if (random.nextBoolean()) saver.toggleLiveStar(lines.last().id)
+            saver.speakerLabelsChanged()
+            writer.waitUntilIdle()
+            val savedLines = store.load(owner)!!.segments
+            assertEquals(original, savedLines.map { it.id })
+            assertEquals(names[1], savedLines.first().speakerName)
+            val prior = savedLines.map { it.text }
+            if (prior.any { it.startsWith("private") }) leaks++
+            if (store.load(saver.currentId)?.segments?.none { it.text == "public $turn" } != false) missing++
+            saver.switchSaving(false)()
+            saver.switchSaving(true)()
+        }
+        val privateFiles = saved().count { file -> store.load(file.id)!!.segments.any { it.text.startsWith("private") } }
+        assertEquals(listOf(0, 0, 0), listOf(leaks, missing, privateFiles))
+    }
+
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()

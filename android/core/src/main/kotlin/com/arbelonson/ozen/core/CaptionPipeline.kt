@@ -3369,7 +3369,7 @@ class CaptionPipeline(
 
     // Align the entire draft, including the replies. A cut is a position in
     // the final, never a reason to keep words from an earlier pass.
-    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>): List<Int> {
+    private fun finalCuts(cuts: List<Int>, draft: List<String>, final: List<String>, raw: List<String>): List<Int> {
         val m = draft.size
         val n = final.size
         if (m > 1_000_000 / maxOf(1, n)) return cuts.map { minOf(it, n) }
@@ -3401,8 +3401,10 @@ class CaptionPipeline(
                     j++
                 }
             }
-            // Extra words before the next speaker's unchanged opening
-            // complete the current line.
+            // A complete question keeps its boundary. New words such as
+            // “No” before “sorry” start the answer.
+            if (j > 0 && raw[j - 1].last() in ".!?؟。！？") return@map j
+            if (cut == cuts.first() && j == cut && draft.take(cut) == final.take(j)) return@map j
             while (i == cut && j < n && draft[i] != final[j] && cost[i][j] == 1 + cost[i][j + 1] &&
                 cost[i][j] != 1 + cost[i + 1][j + 1]
             ) {
@@ -3416,7 +3418,7 @@ class CaptionPipeline(
         val raw = splitWords(text)
         val ids = listOf(id) + route.parts
         if (raw.isEmpty() || ids.any { visibility.withheld(it) || stabilizer.line(it) == null }) return null
-        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()))
+        val cuts = finalCuts(route.cuts, (route.spoken + route.reply).map { it.lowercase() }, comparableWords(text.lowercase()), raw)
         var start = 0
         for ((line, end) in ids.zip(cuts + raw.size)) {
             val from = start
@@ -3426,6 +3428,13 @@ class CaptionPipeline(
             if (from == end) {
                 stabilizer.commit(line)
                 shownLines = ChunkedList.of(segments.filter { it.id != line })
+                val previous = splitSuccessors.entries.firstOrNull { it.value == line }?.key
+                if (previous != null) {
+                    val next = splitSuccessors.remove(line)
+                    if (next == null) splitSuccessors.remove(previous) else splitSuccessors[previous] = next
+                    if (keywordLine == line) keywordLine = previous
+                    if (cutBeforeKeywordLine == line) cutBeforeKeywordLine = previous
+                }
                 keywordHitSegmentIDs = keywordHitSegmentIDs - line
                 incomingText.remove(line)
                 statsData.hasOpenLine = stabilizer.hasOpenLine
