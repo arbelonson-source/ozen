@@ -42,7 +42,7 @@ struct HomeQuestionTests {
         settings.engine = .homeServer
         settings.homeServerAddress = "desktop.local"
         let home = HomeServerEngine(address: settings.homeServerAddress, token: { "example" },
-            connector: access.connector(settings, base: computer, discover: { _ in nil }))
+            connector: access.connector(settings, base: computer, checkPlain: { _ in }, discover: { _ in nil }))
         let phone = FakeEngine(kind: .whisperKit)
         if !installed { phone.pendingDownload = 400 }
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { selected in
@@ -98,7 +98,7 @@ struct HomeQuestionTests {
         _ = model.storeHomeServerAddress("desktop.local")
         let access = HomeAccess(defaults: defaults)
         access.owner = model
-        let connector = access.connector(model.settings, explicit: true, base: Computer(), discover: { _ in nil })
+        let connector = access.connector(model.settings, explicit: true, base: Computer(), checkPlain: { _ in }, discover: { _ in nil })
         let url = try #require(HomeServer.url(from: "desktop.local"))
         var finished = false
         let first = Task { _ = try? await connector.open(url); finished = true }

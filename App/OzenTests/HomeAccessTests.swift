@@ -39,7 +39,7 @@ struct HomeAccessTests {
         access.owner = model
         let computer = Computer()
         let pin = String(repeating: "A", count: 43)
-        let connector = access.connector(model.settings, base: computer, discover: { _ in encrypted ? pin : nil })
+        let connector = access.connector(model.settings, base: computer, checkPlain: { _ in }, discover: { _ in encrypted ? pin : nil })
         let address = try #require(HomeServer.url(from: "desktop.local"))
         let opening = Task { try await connector.open(address) }
         if !encrypted {
@@ -55,5 +55,31 @@ struct HomeAccessTests {
         #expect(store.load().homeServerAddress == (encrypted ? "wss://desktop.local:8766" : "desktop.local"))
         try await connector.open(address).close()
         #expect(await computer.attempts == (encrypted ? [pin, pin] : ["plain", "plain"]))
+    }
+
+    @Test func noAnswerNeedsNoDecision() async throws {
+        let name = "home-test-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = SettingsStore(fileURL: file)
+        let model = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { FakeEngine(kind: $0.engine) }, embedder: FakeEmbedder())
+        )
+        _ = model.storeHomeServerAddress("127.0.0.1:9")
+        let access = HomeAccess(defaults: defaults)
+        access.owner = model
+        let computer = Computer()
+        let engine = HomeServerEngine(address: model.settings.homeServerAddress, token: { "example" },
+            connector: access.connector(model.settings, explicit: true, base: computer, discover: { _ in nil }))
+        var result: HomeServerCheck?
+        let check = Task { result = HomeServerCheck(availability: await engine.checkAvailability(languageCode: "en"), seconds: 0) }
+        defer { check.cancel() }
+        #expect(await eventually(within: .seconds(4)) { result != nil || access.question != nil })
+        #expect(access.question == nil)
+        #expect(result == .unreachable)
+        #expect(await computer.attempts.isEmpty)
     }
 }

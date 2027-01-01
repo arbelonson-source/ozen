@@ -17,6 +17,7 @@ extension TranscriptionEngine {
 }
 
 public struct HomeConnection: HomeServerConnecting {
+    private let checkPlain: @Sendable (URL) async throws -> Void
     private let approved: @Sendable () async -> Bool
     private let base: any HomeServerConnecting
     private let discover: @Sendable (URL) async -> String?
@@ -27,11 +28,13 @@ public struct HomeConnection: HomeServerConnecting {
     public init(
         base: any HomeServerConnecting,
         discover: @escaping @Sendable (URL) async -> String?,
+        checkPlain: @escaping @Sendable (URL) async throws -> Void = { _ in },
         approved: @escaping @Sendable () async -> Bool = { false },
         allowPlain: @escaping @Sendable () async -> Bool,
         remember: @escaping @Sendable (URL, String) async -> Bool,
         savedPin: @escaping @Sendable (URL) async throws -> String? = { _ in nil }
     ) {
+        self.checkPlain = checkPlain
         self.approved = approved
         self.base = base
         self.discover = discover
@@ -61,7 +64,11 @@ public struct HomeConnection: HomeServerConnecting {
         try Task.checkCancellation()
         if let pin = try await savedPin(secure) { return try await base.open(secure, pinnedTo: pin) }
         guard let found else {
-            if HomeQuestion.starting, !(await approved()) { throw HomeQuestion.waiting }
+            if !(await approved()) {
+                try await checkPlain(url)
+                try Task.checkCancellation()
+                if HomeQuestion.starting { throw HomeQuestion.waiting }
+            }
             guard await allowPlain() else { throw HomeQuestion.declined }
             try Task.checkCancellation()
             return try await base.open(url)

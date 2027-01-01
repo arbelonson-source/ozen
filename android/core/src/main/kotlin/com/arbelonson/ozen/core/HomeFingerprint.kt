@@ -39,3 +39,8 @@ suspend fun discoverHomePin(url: URI, route: (String) -> PrivatePath?): String? 
     }
     null
 }
+
+suspend fun checkHomePort(url: URI, route: (String) -> PrivatePath?) = withContext(Dispatchers.IO) {
+    require(url.scheme.equals("ws", ignoreCase = true))
+    WebSocketConnector(connectTimeoutMillis = 2000, privateRoute = route).connect(url).close()
+}

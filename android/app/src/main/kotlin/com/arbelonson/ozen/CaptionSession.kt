@@ -20,6 +20,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
+import com.arbelonson.ozen.core.checkHomePort
 import com.arbelonson.ozen.core.discoverHomePin
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
@@ -178,6 +179,7 @@ class CaptionSession(
     internal val homeAccess = HomeAccess(
         { context.getSharedPreferences("ozen-home-connection", Context.MODE_PRIVATE) },
         settings, homeServerCode, connector, { discoverHomePin(it, homeRoute) },
+        checkPlain = { checkHomePort(it, homeRoute) },
     )
     private fun homeNetwork(host: String): Network? {
         if (!HomeServer.isPrivate(host)) return null

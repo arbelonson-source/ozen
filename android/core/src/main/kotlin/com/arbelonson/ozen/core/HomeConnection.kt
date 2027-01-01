@@ -22,6 +22,7 @@ class HomeConnection(
     private val discover: suspend (URI) -> String?,
     private val allowPlain: suspend () -> Boolean,
     private val remember: suspend (URI, String) -> Boolean,
+    private val checkPlain: suspend (URI) -> Unit = {},
     private val approved: () -> Boolean = { false },
     private val savedPin: suspend (URI) -> String? = { null },
 ) : HomeServerConnecting {
@@ -35,7 +36,11 @@ class HomeConnection(
         coroutineContext.ensureActive()
         savedPin(secure)?.let { return base.openPinned(secure, it) }
         if (pin == null) {
-            if (coroutineContext[StartingHome.Key] != null && !approved()) throw HomeQuestion(true)
+            if (!approved()) {
+                checkPlain(url)
+                coroutineContext.ensureActive()
+                if (coroutineContext[StartingHome.Key] != null) throw HomeQuestion(true)
+            }
             if (!allowPlain()) throw HomeQuestion(false)
             coroutineContext.ensureActive()
             return base.open(url)

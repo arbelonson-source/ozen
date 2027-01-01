@@ -81,6 +81,7 @@ final class HomeAccess {
     func connector(
         _ settings: AppSettings, explicit: Bool = false, reviewing: Bool = false,
         base: any HomeServerConnecting = URLSessionHomeServerConnector(),
+        checkPlain: @escaping @Sendable (URL) async throws -> Void = HomeFingerprint.checkPort,
         discover: @escaping @Sendable (URL) async -> String? = HomeFingerprint.discover
     ) -> any HomeServerConnecting {
         let address = settings.homeServerAddress
@@ -90,6 +91,7 @@ final class HomeAccess {
             return HomeConnection(
                 base: base,
                 discover: discover,
+                checkPlain: checkPlain,
                 approved: { await self.approved(address, id) },
                 allowPlain: {
                     if reviewing && !explicit { return false }
