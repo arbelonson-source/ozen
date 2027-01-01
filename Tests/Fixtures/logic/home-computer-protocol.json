@@ -243,25 +243,25 @@
   {
    "name": "words still forming",
    "scenario": {"kind": "text", "final": false, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]}},
-   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
+   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": false, "forced_cut": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
    "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}]}
   },
   {
    "name": "the finished line",
    "scenario": {"kind": "text", "final": true, "gpu": {"text": "שלום עולם", "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]}},
-   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
+   "json": {"type": "text", "utterance": 0, "text": "שלום עולם", "final": true, "forced_cut": false, "confidence": 0.75, "segments": [{"text": "שלום עולם", "no_speech": 0.25, "logprob": -0.5, "compression": 1.5}]},
    "decoded": {"kind": "text", "utterance": 0, "text": "שלום עולם", "final": true, "confidence": 0.75, "segments": [{"text": "שלום עולם", "noSpeech": 0.25, "logprob": -0.5, "compression": 1.5}]}
   },
   {
    "name": "a finished line with two pieces and quotes",
    "scenario": {"kind": "text", "final": true, "gpu": {"text": "he said \"hi\" / bye", "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "no_speech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "no_speech": 0.5, "logprob": -1, "compression": 2}]}},
-   "json": {"type": "text", "utterance": 0, "text": "he said \"hi\" / bye", "final": true, "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "no_speech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "no_speech": 0.5, "logprob": -1, "compression": 2}]},
+   "json": {"type": "text", "utterance": 0, "text": "he said \"hi\" / bye", "final": true, "forced_cut": false, "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "no_speech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "no_speech": 0.5, "logprob": -1, "compression": 2}]},
    "decoded": {"kind": "text", "utterance": 0, "text": "he said \"hi\" / bye", "final": true, "confidence": 0.5, "segments": [{"text": "he said \"hi\"", "noSpeech": 0, "logprob": -0.25, "compression": 1}, {"text": " / bye", "noSpeech": 0.5, "logprob": -1, "compression": 2}]}
   },
   {
    "name": "a finished line with no words, no confidence and no pieces",
    "scenario": {"kind": "text", "final": true, "gpu": {"text": "", "confidence": null, "segments": []}},
-   "json": {"type": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []},
+   "json": {"type": "text", "utterance": 0, "text": "", "final": true, "forced_cut": false, "confidence": null, "segments": []},
    "decoded": {"kind": "text", "utterance": 0, "text": "", "final": true, "confidence": null, "segments": []}
   },
   {
