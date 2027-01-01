@@ -7,6 +7,8 @@ import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -100,13 +102,20 @@ class BuiltInSpeechEngineDeviceTest {
         repeat(2) { attempt ->
             val before = pipes()
             val returning = CompletableDeferred<Runnable>()
+            lateinit var stream: Job
             val dispatcher = object : CoroutineDispatcher() {
                 override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    if (Looper.myLooper() == Looper.getMainLooper() && returning.complete(block)) return
+                    // Cancel before Main can deliver a language error on a
+                    // phone without offline English. Keep the return paused.
+                    if (Looper.myLooper() == Looper.getMainLooper() && returning.complete(block)) {
+                        stream.cancel()
+                        return
+                    }
                     Dispatchers.Default.dispatch(context, block)
                 }
             }
-            val stream = launch(dispatcher) { engine.stream("en", flow { awaitCancellation() }).toList() }
+            stream = launch(dispatcher, start = CoroutineStart.LAZY) { engine.stream("en", flow { awaitCancellation() }).toList() }
+            stream.start()
             val resume = withTimeout(5_000) { returning.await() }
             val opened = (pipes() - before.keys).filterValues { it >= 2 }.keys
             stream.cancel()
