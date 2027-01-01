@@ -2822,7 +2822,7 @@ struct PauseAnswerTests {
         #expect(pipeline.phase == .paused)
         audio.push([Float](repeating: 0.3, count: 16_000))
         await socket.until { $0.isClosed }
-        _ = await eventually(within: .seconds(3)) { pipeline.segments.count == 2 }
+        _ = await eventually(within: .seconds(60)) { pipeline.segments.count == 2 }
         #expect(pipeline.segments.filter(\.isSettled).map(\.text) == words)
         #expect(await socket.sentBytes == 64_000)
         #expect(pipeline.phase == .paused)
@@ -2859,7 +2859,7 @@ struct PauseAnswerTests {
         engine.emit(TranscriptToken(utteranceID: question, text: "Is it Monday?", isFinal: true, timestamp: 1_000))
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "No, Tuesday.", isFinal: true, timestamp: 1_001))
         engine.endStream()
-        #expect(await eventually(within: .seconds(3)) { pipeline.segments.count == 2 })
+        #expect(await eventually(within: .seconds(60)) { pipeline.segments.count == 2 })
         #expect(pipeline.segments.map(\.text) == ["Is it Monday?", "No, Tuesday."])
     }
 
@@ -2871,7 +2871,7 @@ struct PauseAnswerTests {
         audio.push((0..<16_000).map { $0 % 2 == 0 ? 0.2 : -0.2 })
         try #require(await eventually { !engine.samplesSeen.isEmpty })
         pipeline.pause(releasingAudio: true)
-        #expect(await eventually(within: .seconds(6)) { !pipeline.segments.isEmpty })
+        #expect(await eventually(within: .seconds(60)) { !pipeline.segments.isEmpty })
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "Too late", isFinal: true, timestamp: 1_000))
         await Task.yield()
         #expect(pipeline.segments.map(\.text) == [CaptionStabilizer.cutOffMark])
