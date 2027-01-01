@@ -19,10 +19,10 @@ object PhoneModelPartialCleanup {
         for (entry in PhoneModelStorage(modelsRoot, "").list()) {
             if (!entry.name.endsWith(PART)) continue
             val part = File(modelsRoot, entry.name)
-            if (nowMillis - part.lastModified() <= maxAgeMillis) continue
+            if (nowMillis - part.modelModified() <= maxAgeMillis) continue
             val model = File(modelsRoot, entry.name.removeSuffix(PART))
             var gone = false
-            val idle = PhoneModelDownloader.ifNotDownloading(model) { gone = mayRemove(model.name) && part.delete() }
+            val idle = PhoneModelDownloader.ifNotDownloading(model) { gone = mayRemove(model.name) && part.removeModel() }
             if (idle && gone) removed++
         }
         return removed

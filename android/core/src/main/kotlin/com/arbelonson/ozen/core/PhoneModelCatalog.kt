@@ -15,16 +15,18 @@ data class PhoneModel(
     val stateBytes: Long,
     val finishedLineMinimumWindowSeconds: Double = WhisperAudioContext.FINISHED_LINE_MINIMUM_SECONDS,
 ) {
+    fun installedAt(path: java.io.File): Boolean = source.installedAt(path)
+
     val displayName: String get() = nameText()
 
     val note: String get() = noteText()
 
-    val bytes: Long get() = source.bytes
+    val bytes: Long get() = source.totalBytes
 
-    val comfortableRamBytes: Long get() = source.bytes * PhoneModelCatalog.RAM_PER_FILE_BYTE
+    val comfortableRamBytes: Long get() = source.totalBytes * PhoneModelCatalog.RAM_PER_FILE_BYTE
 
-    /** What whisper.cpp holds in memory once this model is loaded and has made a pass: the weights it reads in whole, and [stateBytes]. */
-    val workingBytes: Long get() = source.bytes + stateBytes
+    /** The weights and working memory after the first pass. */
+    val workingBytes: Long get() = source.totalBytes + stateBytes
 
     /**
      * The least total memory this model can run in at all: what makes it
@@ -36,7 +38,7 @@ data class PhoneModel(
 
     fun runsIn(totalMemoryBytes: Long?): Boolean = totalMemoryBytes == null || totalMemoryBytes >= leastRamBytes
 
-    val megabytes: Int get() = ((source.bytes + 999_999) / 1_000_000).toInt()
+    val megabytes: Int get() = ((source.totalBytes + 999_999) / 1_000_000).toInt()
 
     /** The accuracy shown to people: 0 where the model can't write the language; see [PhoneModelLanguage]. */
     fun quality(language: UILanguage): Int = if (PhoneModelLanguage.writes(variant, language)) rank(language) else 0
@@ -47,6 +49,8 @@ data class PhoneModel(
 
 object PhoneModelCatalog {
     const val OZEN_HEBREW_FILE = "ggml-ozen-a3-q5_0.bin"
+    const val LIVE_HEBREW_FILE = "zipformer2-he"
+    private const val LIVE = "https://huggingface.co/thewh1teagle/zipformer2-66m-streaming-he/resolve/6c07526ebfdfc71d12ed4ce6aaebe32774a2613a/sherpa-onnx"
     const val GENERAL_FILE = "ggml-large-v3-turbo-q5_0.bin"
 
     /**
@@ -142,6 +146,22 @@ object PhoneModelCatalog {
             isHebrewOnly = false, hebrewQuality = 4, otherQuality = 5, passGflop = 470.0, stateBytes = TURBO_STATE_BYTES,
         ),
         PhoneModel(
+            file = LIVE_HEBREW_FILE,
+            variant = "zipformer-he",
+            nameText = { tr("עברית בזמן אמת", "Live Hebrew") },
+            noteText = { tr("לטלפונים איטיים יותר. מילים באנגלית עשויות להופיע אות־אות או בתרגום לעברית. שמות עשויים להופיע באותיות עבריות או עם טעויות.", "For slower phones. English words may be spelled out letter by letter or translated into Hebrew. Names may appear in Hebrew letters or come out wrong.") },
+            source = PhoneModelSource(
+                URI("$LIVE/encoder.int8.onnx"), 70_478_964, "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
+                companions = listOf(
+                    PhoneModelSource(URI("$LIVE/decoder.int8.onnx"), 1_049_105, "feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a906"),
+                    PhoneModelSource(URI("$LIVE/joiner.int8.onnx"), 771_805, "1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae"),
+                    PhoneModelSource(URI("$LIVE/tokens.txt"), 17_086, "e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a"),
+                ),
+            ),
+            isHebrewOnly = true, hebrewQuality = 4, otherQuality = 0, passGflop = 14.0, stateBytes = 121_000_000L,
+            finishedLineMinimumWindowSeconds = NO_FINISHED_LINE_MINIMUM_SECONDS,
+        ),
+        PhoneModel(
             file = "ggml-small-q5_1.bin",
             variant = "small",
             nameText = { tr("קטן", "Small") },
@@ -214,7 +234,7 @@ object PhoneModelEstimate {
      * and four A520, with dotprod/i8mm) needed about a minute for a line, or
      * never answered, with the Turbo-sized model. A phone at half the speed
      * of a Snapdragon 8 Gen 3 (about 125 GFLOPS here) must therefore land
-     * on Small or Base, not on Turbo.
+     * on Live Hebrew for Hebrew or Small or Base for other languages.
      *
      * Without a speed figure (the phone test failed or never ran) a phone
      * whose memory is known still gets a model that memory holds: the most
@@ -239,7 +259,8 @@ object PhoneModelEstimate {
                 .minByOrNull { it.passGflop }
                 ?.let { return it }
         }
-        return bestThatRuns(offered, language, measuredGflops, totalMemoryBytes, accuracy) ?: offered.minBy { it.passGflop }
+        return bestThatRuns(offered, language, measuredGflops, totalMemoryBytes, accuracy)
+            ?: offered.filter { it.runsIn(totalMemoryBytes) }.ifEmpty { offered }.minBy { it.passGflop }
     }
 
     private fun bestThatRuns(
@@ -291,7 +312,8 @@ object PhoneModelEstimate {
      */
     fun onlyLightModelsFit(language: UILanguage, measuredGflops: Double, totalMemoryBytes: Long? = null): Boolean {
         val offered = PhoneModelCatalog.offered(language)
-        val fitting = bestThatRuns(offered, language, measuredGflops, totalMemoryBytes) ?: offered.minBy { it.passGflop }
+        val fitting = bestThatRuns(offered, language, measuredGflops, totalMemoryBytes)
+            ?: offered.filter { it.runsIn(totalMemoryBytes) }.ifEmpty { offered }.minBy { it.passGflop }
         return fitting.rank(language) <= LIGHT_QUALITY
     }
 }

@@ -1950,7 +1950,7 @@ class CaptionSession(
     private fun modelFitOfferFits(model: PhoneModel): Boolean {
         val file = File(modelFolder, model.file)
         val shortfall = PhoneModelDownloader(file, model.source, modelFetcher).shortfallMegabytes(freeSpace())
-        return ModelFitWatch.fitsOnPhone(installed = file.isFile, shortfallMegabytes = shortfall)
+        return ModelFitWatch.fitsOnPhone(installed = model.installedAt(file), shortfallMegabytes = shortfall)
     }
 
     fun dismissModelFitOffer(model: PhoneModel) = settings.change { it.dismissModelFitOffer(model.variant, Build.MODEL.orEmpty()) }
@@ -2507,7 +2507,7 @@ class CaptionSession(
         val room = freeSpace
         val newest = backupLooks.ask()
         val found = withContext(Dispatchers.IO) {
-            BackupFiles(model, model.isFile, download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) })
+            BackupFiles(model, download.installed, download.pendingMegabytes()?.let { StorageSpaceGate.shortfallMegabytes(it, room()) })
         }
         // A newer look publishes its own answer.
         if (!newest()) return found
@@ -2532,7 +2532,7 @@ class CaptionSession(
             engine = current.engine,
             installed = files?.installed == true,
             backupAllowed = loadCrash.backupAllowed(current.phoneModel.file),
-            sizeMegabytes = ((current.phoneModel.source.bytes + 999_999) / 1_000_000).toInt(),
+            sizeMegabytes = ((current.phoneModel.bytes + 999_999) / 1_000_000).toInt(),
             downloading = backupProgress.takeIf { backupLanguage == language },
             failed = backupFailedLanguage == language,
             shortfallMegabytes = files?.shortfallMegabytes,
@@ -2553,7 +2553,7 @@ class CaptionSession(
         return BackupModel.shouldOffer(unreachable, backupState.value, current.spokenLanguage, current.phoneModel.variant)
     }
 
-    override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.source.bytes + 999_999) / 1_000_000).toInt()
+    override fun backupSizeMegabytes(): Int = ((settings.current.value.phoneModel.bytes + 999_999) / 1_000_000).toInt()
 
     override fun downloadBackup(): Boolean {
         val current = settings.current.value

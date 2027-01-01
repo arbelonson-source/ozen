@@ -15,9 +15,9 @@ class PhoneModelStorage(private val modelsRoot: File, private val activeFileName
 
     fun list(): List<StoredPhoneModel> =
         (modelsRoot.listFiles() ?: emptyArray())
-            .filter { it.isFile && isManaged(it.name) }
+            .filter { isManaged(it.name) && it.isModelEntry() }
             .sortedBy { it.name }
-            .map { StoredPhoneModel(it.name, it.length(), isActive(it.name)) }
+            .map { StoredPhoneModel(it.name, it.modelBytes(), isActive(it.name)) }
 
     fun delete(name: String): Long {
         require(isManaged(name)) { "Not a phone model file: $name" }
@@ -26,9 +26,9 @@ class PhoneModelStorage(private val modelsRoot: File, private val activeFileName
         var freed = 0L
         val targets = if (name.endsWith(PART)) listOf(File(modelsRoot, name)) else listOf(File(modelsRoot, base), File(modelsRoot, base + PART))
         for (file in targets) {
-            if (!file.isFile) continue
-            val size = file.length()
-            if (file.delete()) freed += size
+            if (!file.isModelEntry()) continue
+            val size = file.modelBytes()
+            if (file.removeModel()) freed += size
         }
         return freed
     }
@@ -36,4 +36,16 @@ class PhoneModelStorage(private val modelsRoot: File, private val activeFileName
     private companion object {
         const val PART = ".part"
     }
+}
+
+internal fun File.isModelEntry(): Boolean =
+    isFile || (isDirectory && PhoneModelCatalog.byFile(name.removeSuffix(".part"))?.source?.companions?.isNotEmpty() == true)
+
+fun File.modelBytes(): Long = if (isDirectory) listFiles()?.sumOf { it.length() } ?: 0L else length()
+
+internal fun File.modelModified(): Long = maxOf(lastModified(), listFiles()?.maxOfOrNull { it.lastModified() } ?: 0L)
+
+fun File.removeModel(remove: (File) -> Boolean = { it.delete() }): Boolean {
+    if (isDirectory && listFiles()?.all { it.isFile && remove(it) } != true) return false
+    return remove(this)
 }

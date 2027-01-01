@@ -809,6 +809,7 @@ private fun OzenApp(
                                 offersNameAlert = current.offersNameAlert,
                                 onNameAlert = { namingAlert = true },
                                 onDismissNameAlert = app.captions::dismissNameAlertOffer,
+                                upgradingHebrew = current.phoneModel.variant in setOf("small", "base") && current.spokenLanguage == UILanguage.Hebrew,
                                 modelOffer = fitOffer?.takeIf { it.file != modelSwitch.downloadingFile },
                                 modelOfferWaiting = modelSwitch.let { it is PhoneModelSwitch.WaitingForWiFi && it.file == fitOffer?.file },
                                 inUseModelBytes = inUseModelBytes,
@@ -1116,6 +1117,7 @@ private fun CaptionScreen(
     offersNameAlert: Boolean,
     onNameAlert: () -> Unit,
     onDismissNameAlert: () -> Unit,
+    upgradingHebrew: Boolean = false,
     modelOffer: PhoneModel?,
     modelOfferWaiting: Boolean,
     inUseModelBytes: Long?,
@@ -1578,7 +1580,7 @@ private fun CaptionScreen(
                             val recent = state.recentConversation
                             loadCrashCard?.invoke()
                             listeningCutCard?.invoke()
-                            if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
+                            if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) }, upgradingHebrew)
                             if (recent != null) {
                                 RecentConversationCard(recent, look, languageCode, onOpen = { onOpenConversation(recent.id) }, onDismiss = onDismissRecent)
                             } else if (offer == null && loadCrashCard == null && listeningCutCard == null && state.welcome.allowsNameOffer && offersNameAlert) {
@@ -1600,7 +1602,7 @@ private fun CaptionScreen(
                             {
                                 loadCrashCard?.invoke()
                                 listeningCutCard?.invoke()
-                                if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) })
+                                if (offer != null) LighterModelOffer(offer, modelOfferWaiting, inUseModelBytes, { onSwitchModel(offer) }, { onDismissModelOffer(offer) }, upgradingHebrew)
                             }
                         }
                         CaptionLines({ screen.value.lines }, state.away, state.earlier, linesDisplay, look, list, following, marks, Modifier.nestedScroll(rereading), trailing, onStar, onOpen, onFix = { fixing = it.text; fixingLine = it.id; fixingLanguage = it.languageCode; fixRefused = false }, onName = nameSpeakerOf, onAskToRepeat = onAskToRepeat, onMarkProblem = markHeldLine, leading = leading)

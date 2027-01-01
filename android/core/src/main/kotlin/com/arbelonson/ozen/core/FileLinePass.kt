@@ -32,7 +32,7 @@ class FileLinePass(
     val longestStretchSeconds: Double get() = WhisperKitDecodeRoom.longestLineSeconds(promptTokenCount, MAXIMUM_STRETCH_SECONDS) - 2 * PAD_SECONDS
 
     suspend fun text(stretch: FloatArray, voicedChunks: Int?): String {
-        val heard = SpeechGain.normalized(stretch)
+        val heard = if (passes is StreamingPasses) stretch else SpeechGain.normalized(stretch)
         val results = try {
             run(heard)
         } catch (error: CancellationException) {
@@ -41,6 +41,7 @@ class FileLinePass(
             delay(retryDelayMillis)
             run(heard)
         }
+        if (passes is StreamingPasses) return results.firstOrNull()?.text.orEmpty()
         val summaries = results.map {
             WhisperSegmentSummary(
                 text = it.text,
@@ -68,7 +69,7 @@ class FileLinePass(
     }
 
     private fun promptTokens(terms: List<String>): List<Int>? {
-        if (terms.isEmpty()) return null
+        if (terms.isEmpty() || passes is StreamingPasses) return null
         val begin = passes.specialTokenBegin
         val encode = { text: String -> passes.tokenize(text).filter { it < begin } }
         val text = VocabularyHints.whisperPrompt(terms, WhisperKitDecodeRoom.maxPromptTokens) { encode(it).size }

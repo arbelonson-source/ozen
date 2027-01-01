@@ -22,7 +22,7 @@ class ModelLoadCrashTest {
         assertEquals(turbo, ModelLoadCrash.lighter(ivrit, UILanguage.English, 2 * gigabyte))
         assertEquals(small, ModelLoadCrash.lighter(ivrit, UILanguage.English, 1 * gigabyte))
         assertEquals(ozen, ModelLoadCrash.lighter(ivrit, UILanguage.Hebrew, 2 * gigabyte))
-        assertEquals(small, ModelLoadCrash.lighter(ivrit, UILanguage.Hebrew, 1 * gigabyte))
+        assertEquals(PhoneModelCatalog.byFile(PhoneModelCatalog.LIVE_HEBREW_FILE), ModelLoadCrash.lighter(ivrit, UILanguage.Hebrew, 1 * gigabyte))
     }
 
     @Test
@@ -38,7 +38,7 @@ class ModelLoadCrashTest {
 
     @Test
     fun `a model of the same size is not lighter`() {
-        assertEquals(small, ModelLoadCrash.lighter(ozen, UILanguage.Hebrew, null))
+        assertEquals(PhoneModelCatalog.byFile(PhoneModelCatalog.LIVE_HEBREW_FILE), ModelLoadCrash.lighter(ozen, UILanguage.Hebrew, null))
         assertEquals(small, ModelLoadCrash.lighter(turbo, UILanguage.English, null))
     }
 

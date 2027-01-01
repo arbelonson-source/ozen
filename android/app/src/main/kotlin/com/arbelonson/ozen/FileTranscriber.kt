@@ -79,7 +79,7 @@ class FileTranscriber(
 
     /** Reads which models are on the phone; device tests put one in that answers when told. */
     internal var modelsOnPhone: () -> Set<String> = {
-        PhoneModelCatalog.managedFiles.filter { File(captions.modelDirectory, it).isFile }.toSet()
+        PhoneModelCatalog.all.filter { it.installedAt(File(captions.modelDirectory, it.file)) }.map { it.file }.toSet()
     }
     private val work = FileTranscriptionJob(shown, scope, Dispatchers.Default)
 
@@ -278,7 +278,7 @@ class FileTranscriber(
             }
             if (problem != null) throw Problem(problem)
         }
-        shown.value = working(model, if (file.isFile) Stage.Loading else Stage.Downloading)
+        shown.value = working(model, if (downloader.installed) Stage.Loading else Stage.Downloading)
         val loader = ModelFileLoader(
             file, context.applicationInfo.nativeLibraryDir, PhoneSpeedMeter.engineThreads(),
             download = downloader, network = { captions.networkNow() }, freeBytes = { captions.freeSpace() }, makeRoom = { captions.makeRoom(it) }, variant = model.variant,

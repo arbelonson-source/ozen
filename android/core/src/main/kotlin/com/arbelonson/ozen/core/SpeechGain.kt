@@ -14,6 +14,13 @@ object SpeechGain {
         return min(max(TARGET_PEAK / loud, 1f), MAXIMUM_GAIN)
     }
 
+    fun streamingGain(samples: FloatArray): Float {
+        val opening = samples.copyOf(minOf(samples.size, 16000))
+        if (opening.none { abs(it) >= 1f / 32768 }) return 1f
+        val gain = gain(opening)
+        return if (gain >= 4f) gain else 1f
+    }
+
     fun normalized(samples: FloatArray): FloatArray {
         val gain = gain(samples)
         if (!(gain > 1)) return samples

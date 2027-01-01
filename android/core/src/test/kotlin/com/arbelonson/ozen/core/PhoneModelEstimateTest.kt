@@ -59,7 +59,7 @@ class PhoneModelEstimateTest {
         assertEquals(PhoneModelFit.KeepsUp, PhoneModelEstimate.fit(small, speed))
         assertTrue(PhoneModelEstimate.fit(turbo, speed) != PhoneModelFit.KeepsUp)
         assertEquals(small.file, PhoneModelEstimate.recommend(UILanguage.English, speed).file)
-        assertEquals(small.file, PhoneModelEstimate.recommend(UILanguage.Hebrew, speed).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, speed).file)
     }
 
     @Test
@@ -76,10 +76,10 @@ class PhoneModelEstimateTest {
         val base = model("base")
         val behind = speedFor(base, (PhoneModelEstimate.KEEPS_UP_SECONDS + PhoneModelEstimate.BEHIND_SECONDS) / 2)
         assertEquals(PhoneModelFit.ALittleBehind, PhoneModelEstimate.fit(base, behind))
-        assertTrue(PhoneModelCatalog.all.none { it !== base && PhoneModelEstimate.fit(it, behind) != PhoneModelFit.TooSlow })
+        assertTrue(PhoneModelCatalog.offered(UILanguage.English).none { it !== base && PhoneModelEstimate.fit(it, behind) != PhoneModelFit.TooSlow })
         assertEquals(base.file, PhoneModelEstimate.recommend(UILanguage.English, behind).file)
         assertEquals(base.file, PhoneModelEstimate.recommend(UILanguage.English, speedFor(base, PhoneModelEstimate.BEHIND_SECONDS * 4)).file)
-        assertEquals(base.file, PhoneModelEstimate.recommend(UILanguage.Hebrew, 0.5).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, 0.5).file)
     }
 
     @Test
@@ -91,10 +91,10 @@ class PhoneModelEstimateTest {
 
     @Test
     fun `without a speed figure a phone whose memory is known is recommended the best model that memory holds`() {
-        assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, null, 1_500_000_000).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, null, 1_500_000_000).file)
         assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.English, null, 1_500_000_000).file)
-        assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, Double.NaN, 1_500_000_000).file)
-        assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, 0.0, 1_500_000_000).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, Double.NaN, 1_500_000_000).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, 0.0, 1_500_000_000).file)
     }
 
     @Test
@@ -111,13 +111,13 @@ class PhoneModelEstimateTest {
     }
 
     @Test
-    fun `without a speed figure a 2 or 3 GB phone is recommended Small, not a 574 MB model its memory holds but its processor cannot keep up with`() {
+    fun `without a speed figure a 2 or 3 GB phone gets Live Hebrew or Small`() {
         for (memory in listOf(1_850_000_000L, 1_900_000_000L, 2_800_000_000L, 3_000_000_000L)) {
             for (language in listOf(UILanguage.Hebrew, UILanguage.English)) {
-                assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(language, null, memory).file, "$language, $memory bytes")
+                assertEquals(if (language == UILanguage.Hebrew) PhoneModelCatalog.LIVE_HEBREW_FILE else "ggml-small-q5_1.bin", PhoneModelEstimate.recommend(language, null, memory).file, "$language, $memory bytes")
             }
         }
-        assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, Double.NaN, 1_850_000_000).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, Double.NaN, 1_850_000_000).file)
     }
 
     @Test
@@ -130,7 +130,7 @@ class PhoneModelEstimateTest {
 
     @Test
     fun `with a speed figure a 2 GB phone is judged by its speed as before, so a fast one still gets the best model`() {
-        assertEquals("ggml-base-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, 40.0, 1_850_000_000).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, 40.0, 1_850_000_000).file)
         assertEquals("ggml-ozen-a3-q5_0.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, 500.0, 1_850_000_000).file)
     }
 
@@ -181,13 +181,13 @@ class PhoneModelEstimateTest {
     }
 
     @Test
-    fun `that emulator is told Turbo is too slow and Small and Base keep up, and is recommended Small for Hebrew and for English`() {
+    fun `that emulator is told Turbo is too slow and Small and Base keep up, and gets Live Hebrew for Hebrew and Small for English`() {
         val labels = PhoneModelCatalog.all.associate { it.file to PhoneModelEstimate.fit(it, 77.2) }
         assertEquals(PhoneModelFit.TooSlow, labels.getValue("ggml-ozen-a3-q5_0.bin"))
         assertEquals(PhoneModelFit.TooSlow, labels.getValue("ggml-large-v3-turbo-q5_0.bin"))
         assertEquals(PhoneModelFit.KeepsUp, labels.getValue("ggml-small-q5_1.bin"))
         assertEquals(PhoneModelFit.KeepsUp, labels.getValue("ggml-base-q5_1.bin"))
-        assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.Hebrew, 77.2).file)
+        assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, PhoneModelEstimate.recommend(UILanguage.Hebrew, 77.2).file)
         assertEquals("ggml-small-q5_1.bin", PhoneModelEstimate.recommend(UILanguage.English, 77.2).file)
     }
 
@@ -203,7 +203,8 @@ class PhoneModelEstimateTest {
         for (speed in listOf(20.0, 40.0, 80.0, 125.0, 160.0)) {
             for (language in listOf(UILanguage.Hebrew, UILanguage.English)) {
                 val file = PhoneModelEstimate.recommend(language, speed).file
-                assertTrue(file == "ggml-small-q5_1.bin" || file == "ggml-base-q5_1.bin", "$speed $language $file")
+                if (language == UILanguage.Hebrew) assertEquals(PhoneModelCatalog.LIVE_HEBREW_FILE, file)
+                else assertTrue(file == "ggml-small-q5_1.bin" || file == "ggml-base-q5_1.bin", "$speed $language $file")
             }
         }
     }
@@ -252,13 +253,13 @@ class PhoneModelEstimateTest {
         val crawling = speedFor(model("base"), PhoneModelEstimate.BEHIND_SECONDS - 0.1)
 
         assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, fast))
-        assertTrue(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, middling))
+        assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, middling))
         assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.English, middling))
         assertTrue(PhoneModelEstimate.onlyLightModelsFit(UILanguage.English, crawling))
         val stuck = speedFor(model("base"), PhoneModelEstimate.BEHIND_SECONDS + 1)
         assertEquals(PhoneModelFit.TooSlow, PhoneModelEstimate.fit(model("base"), stuck))
-        assertTrue(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, stuck))
-        assertTrue(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, fast, turbo.comfortableRamBytes - 1))
+        assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, stuck))
+        assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, fast, turbo.comfortableRamBytes - 1))
         assertFalse(PhoneModelEstimate.onlyLightModelsFit(UILanguage.Hebrew, fast, turbo.comfortableRamBytes))
     }
 }

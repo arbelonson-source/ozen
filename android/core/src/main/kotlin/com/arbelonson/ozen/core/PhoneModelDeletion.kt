@@ -25,9 +25,9 @@ class PhoneModelDeletion(
     private fun removeBoth(name: String): Result {
         var freed = 0L
         for (file in listOf(File(modelsRoot, "$name.part"), File(modelsRoot, name))) {
-            if (!file.isFile) continue
-            val size = file.length()
-            if (!remove(file)) return Result.Failed
+            if (!file.isModelEntry()) continue
+            val size = file.modelBytes()
+            if (!file.removeModel(remove)) return Result.Failed
             freed += size
         }
         return Result.Freed(freed)

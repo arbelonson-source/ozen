@@ -14,11 +14,18 @@ class PhoneModelCatalogTest {
     fun `every model has a file, a size, a checksum and a download from a host the app already uses, pinned to one release or revision`() {
         assertTrue(PhoneModelCatalog.all.size >= 5)
         for (model in PhoneModelCatalog.all) {
-            assertTrue(model.file.endsWith(".bin"), model.file)
+            if (model.file == PhoneModelCatalog.LIVE_HEBREW_FILE) {
+                assertEquals(72_316_960L, model.bytes)
+                assertEquals(4, model.source.files.size)
+                for (source in model.source.files) {
+                    assertTrue(huggingFace.matches(source.url.toString().replace("/sherpa-onnx/", "/")))
+                    assertTrue(source.bytes > 0 && Regex("[0-9a-f]{64}").matches(source.sha256))
+                }
+            } else assertTrue(model.file.endsWith(".bin"), model.file)
             assertTrue(model.source.bytes > 1_000_000, model.file)
             assertTrue(Regex("[0-9a-f]{64}").matches(model.source.sha256), model.file)
             val url = model.source.url.toString()
-            assertTrue(ozenModels.matches(url) || huggingFace.matches(url), url)
+            assertTrue(ozenModels.matches(url) || huggingFace.matches(url.replace("/sherpa-onnx/", "/")), url)
             assertTrue(model.passGflop > 0, model.file)
             assertTrue(model.hebrewQuality in 1..5, model.file)
             assertTrue(model.isHebrewOnly || model.otherQuality in 1..5, model.file)
@@ -39,7 +46,7 @@ class PhoneModelCatalogTest {
         assertTrue(PhoneModelCatalog.all.any { it.source.url.toString().contains("/ivrit-ai/whisper-large-v3-turbo-ggml/") })
         assertTrue(PhoneModelCatalog.all.any { it.file.contains("small") })
         assertTrue(PhoneModelCatalog.all.any { it.file.contains("base") })
-        assertEquals(setOf("ggml-ozen-a3-q5_0.bin", "ggml-ivrit-large-v3-turbo.bin"), PhoneModelCatalog.all.filter { it.isHebrewOnly }.map { it.file }.toSet())
+        assertEquals(setOf("ggml-ozen-a3-q5_0.bin", "ggml-ivrit-large-v3-turbo.bin", PhoneModelCatalog.LIVE_HEBREW_FILE), PhoneModelCatalog.all.filter { it.isHebrewOnly }.map { it.file }.toSet())
     }
 
     @Test

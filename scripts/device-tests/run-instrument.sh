@@ -23,6 +23,13 @@ for model in "${MODELS_DIR%/}"/*.bin; do
   case "$(basename "$model")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $model"; continue;; esac
   adb push "$model" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files && cp /data/local/tmp/$(basename "$model") files/' && rm /data/local/tmp/$(basename "$model")" || exit 1
 done
+if [ -d "$MODELS_DIR/zipformer2-he" ]; then
+  adb shell "run-as $APP mkdir -p files/zipformer2-he" || exit 1
+  for item in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do
+    adb push "$MODELS_DIR/zipformer2-he/$item" /data/local/tmp/ &&
+      adb shell "run-as $APP cp /data/local/tmp/$item files/zipformer2-he/ && rm /data/local/tmp/$item" || exit 1
+  done
+fi
 if [ -n "${OZEN_WER_CLIPS:-}" ] && [ -f "${OZEN_WER_CLIPS%/}/refs.jsonl" ]; then
   adb shell "run-as $APP sh -c 'rm -rf files/wer-clips; mkdir -p files/wer-clips'" || exit 1
   for clip in "${OZEN_WER_CLIPS%/}"/*.wav "${OZEN_WER_CLIPS%/}"/refs.jsonl; do
