@@ -218,7 +218,7 @@ public final class AVAudioInputManager: AudioCapturing {
         let handBack = deactivate
         let latest = Task.detached(priority: .userInitiated) {
             await earlier?.value
-            handBack()
+            try? await Self.onOwnThread(handBack)
         }
         deactivation = latest
         handingBack = true
@@ -489,7 +489,7 @@ public final class AVAudioInputManager: AudioCapturing {
         guard unanswered < 3 else { throw CaptureError.activationTimedOut }
         unanswered += 1
         let asked = grants
-        let worker = Task.detached(priority: .userInitiated) { try work() }
+        let worker = Task.detached(priority: .userInitiated) { try await Self.onOwnThread(work) }
         Task { [weak self] in
             let granted = (try? await worker.value) != nil
             guard let self else { return }
@@ -502,6 +502,17 @@ public final class AVAudioInputManager: AudioCapturing {
         } catch {
             worker.cancel()
             throw error
+        }
+    }
+
+    private nonisolated static let audioService = DispatchQueue(label: "ozen.audio-service", qos: .userInitiated, attributes: .concurrent)
+
+    /// The audio service can hold a call for seconds, or for good. Swift runs
+    /// everything else on a handful of shared threads, and a few calls that
+    /// hang there would stop captions, timers and the very limits above.
+    private nonisolated static func onOwnThread(_ work: @escaping @Sendable () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { (answer: CheckedContinuation<Void, Error>) in
+            audioService.async { answer.resume(with: Result { try work() }) }
         }
     }
 

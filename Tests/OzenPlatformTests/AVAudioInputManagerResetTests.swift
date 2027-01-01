@@ -128,6 +128,22 @@ struct AVAudioInputManagerResetTests {
         try await manager.prepareSession(preferredInputUID: nil)
     }
 
+    @Test("Hanging audio calls never take the threads everything else runs on", .timeLimit(.minutes(1)))
+    func hangingCallsLeaveThreads() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let onSharedThread = Activations()
+        let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {
+            if String(cString: __dispatch_queue_get_label(nil)) != "ozen.audio-service" { try onSharedThread.next() }
+            _ = gate.wait(timeout: .now() + 20)
+        })
+        manager.startLimit = .milliseconds(100)
+        for _ in 1...3 {
+            await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
+        }
+        #expect(onSharedThread.total == 0)
+        for _ in 1...3 { gate.signal() }
+    }
+
     @Test("A call the phone still reports never refuses a start")
     func startDuringReportedCall() async throws {
         let manager = AVAudioInputManager(retry: .standard, wait: { _ in }, activate: {})
