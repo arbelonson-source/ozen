@@ -45,6 +45,8 @@ class ServiceRestartDeviceTest {
             it.notifyWhenInBackground = true
         }
         manager.cancelAll()
+        waitUntil { stoppedNotice() == null }
+        assertNull("a previous session left a notification", stoppedNotice())
         app.captions.appIsActive = false
     }
 
@@ -60,6 +62,8 @@ class ServiceRestartDeviceTest {
             it.notifyWhenInBackground = before.notifyWhenInBackground
         }
         manager.cancelAll()
+        waitUntil { stoppedNotice() == null }
+        assertNull("the notification was still active after cleanup", stoppedNotice())
     }
 
     private fun stoppedNotice() = manager.activeNotifications.firstOrNull { it.tag == StoppedCaptionsNotice.IDENTIFIER }
@@ -286,7 +290,11 @@ class ServiceRestartDeviceTest {
         instrumentation.runOnMainSync {
             session = CaptionSession(
                 context,
-                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                SettingsHolder(SettingsStore(File(work, "settings.json"))).apply {
+                    // This fake refusal measures permission reads. It must not
+                    // post a real notice that the next restart test can see.
+                    change { it.notifyWhenInBackground = false }
+                },
                 HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
                 CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
                 audio,
