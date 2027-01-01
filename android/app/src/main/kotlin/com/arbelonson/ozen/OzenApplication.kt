@@ -29,8 +29,13 @@ class OzenApplication : Application() {
     private var recordings = lazy { FileTranscriber(this, settings, captions) }
     val transcriber: FileTranscriber get() = recordings.value
 
+    /** The notes above the captions someone closed: read while the app starts, since its first screen asks for them on the main thread. */
+    internal lateinit var closedNotes: PreferencesOpening
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        closedNotes = openClosedNotes(this)
         ClockFormat.phoneUses24Hours = { DateFormat.is24HourFormat(this) }
         StartupResources.onMainThread = { mainLooper.isCurrentThread }
         Thread({

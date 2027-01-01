@@ -313,7 +313,7 @@ class MainActivity : ComponentActivity() {
         if (microphoneAnswer.value == false && hasMicrophone()) microphoneAnswer.value = true
         val allowed = AlertNotifier.allowed(this)
         if (notificationsAnswer.value == false && allowed) notificationsAnswer.value = true
-        val notes = getSharedPreferences("closedNotificationNotes", 0)
+        val notes = closedNotes(this)
         if (allowed) clearChannelNote(this, "away")
         if (notes.contains("important") && AlertNotifier.importantChannelImportance(this) != android.app.NotificationManager.IMPORTANCE_NONE) {
             clearChannelNote(this, "important")
@@ -1167,7 +1167,7 @@ private fun CaptionScreen(
     // Looked at again on coming back from the phone's settings.
     LifecycleResumeEffect(soundAlertsOn, awayAlertsOn) {
         notificationsAllowed = AlertNotifier.allowed(context)
-        val closed = context.getSharedPreferences("closedNotificationNotes", 0).getBoolean("away", false)
+        val closed = closedNotes(context).getBoolean("away", false)
         if (!awayAlertsOn || (closed && !AwayAlertsNotice.keepDismissed(closed, awayAlertsOn, notificationsAllowed))) clearChannelNote(context, "away")
         val next = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
         if (emergencyWarning != EmergencyChannelNotice.Warning.None && next.severity > emergencyWarning.severity) ScreenReader.forgetSaid("channel-emergency")

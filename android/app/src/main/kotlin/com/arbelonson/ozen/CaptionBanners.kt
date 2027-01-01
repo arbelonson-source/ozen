@@ -252,8 +252,15 @@ internal fun AwayAlertsBlockedBanner(onOpenSettings: () -> Unit) {
     ChannelNote("away", AwayAlertsNotice.title(), onOpenSettings)
 }
 
+private const val CLOSED_NOTES = "closedNotificationNotes"
+
+internal fun openClosedNotes(context: android.content.Context) = PreferencesOpening.aside(context, CLOSED_NOTES, "away")
+
+internal fun closedNotes(context: android.content.Context): android.content.SharedPreferences =
+    (context.applicationContext as? OzenApplication)?.closedNotes?.preferences ?: context.getSharedPreferences(CLOSED_NOTES, 0)
+
 internal fun clearChannelNote(context: android.content.Context, key: String) {
-    val notes = context.getSharedPreferences("closedNotificationNotes", 0)
+    val notes = closedNotes(context)
     ScreenReader.forgetSaid("channel-$key")
     if (notes.contains(key)) notes.edit().remove(key).apply()
 }
@@ -268,7 +275,7 @@ internal fun ChannelNote(
     warning: EmergencyChannelNotice.Warning? = null,
 ) {
     val context = LocalContext.current
-    val notes = remember(context) { context.getSharedPreferences("closedNotificationNotes", 0) }
+    val notes = remember(context) { closedNotes(context) }
     var closed by remember(key, warning) {
         mutableStateOf(if (warning == null) notes.getBoolean(key, false)
         else EmergencyChannelNotice.keepClosed(notes.all[key] as? String, warning))
