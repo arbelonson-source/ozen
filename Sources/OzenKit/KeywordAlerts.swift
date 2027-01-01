@@ -712,6 +712,14 @@ public enum HebrewText {
 
     static func isInflectedForm(_ word: String, of phrase: String) -> Bool {
         guard phrase.count >= 4, word != phrase, !containsHebrew(phrase) else { return false }
+        // Keep exceptions to the loose ending rule local to the suggested
+        // word. A similar ending on a personal name is not evidence against it.
+        switch (phrase, word) {
+        case ("ліки", "лікар"), ("abuela", "abuelo"), ("abuela", "abuelos"),
+             ("medecin", "medecine"), ("medecin", "medecines"): return false
+        case ("ліки", "ліками"): return true
+        default: break
+        }
         var stem = phrase
         if let last = stem.last, vowels.contains(last) { stem.removeLast() }
         return word.hasPrefix(stem) && word.count - stem.count <= 2

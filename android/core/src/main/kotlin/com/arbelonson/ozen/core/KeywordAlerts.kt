@@ -906,6 +906,15 @@ object HebrewText {
     internal fun isInflectedForm(word: String, phrase: String): Boolean {
         val phraseLetters = graphemesOf(phrase)
         if (phraseLetters.size < 4 || word == phrase || containsHebrew(phrase)) return false
+        // Only exclude distinct words from the suggested word's ending rule.
+        when (phrase) {
+            "ліки" -> {
+                if (word == "лікар") return false
+                if (word == "ліками") return true
+            }
+            "abuela" -> if (word == "abuelo" || word == "abuelos") return false
+            "medecin" -> if (word == "medecine" || word == "medecines") return false
+        }
         val stem = if (phraseLetters.last() in vowels) phraseLetters.dropLast(1) else phraseLetters
         val wordLetters = graphemesOf(word)
         return wordLetters.size >= stem.size && wordLetters.subList(0, stem.size) == stem && wordLetters.size - stem.size <= 2

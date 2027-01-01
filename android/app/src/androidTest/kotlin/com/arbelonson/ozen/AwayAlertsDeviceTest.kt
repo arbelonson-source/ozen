@@ -47,6 +47,50 @@ class AwayAlertsDeviceTest {
         for (tag in posted) manager.cancel(tag, 0)
     }
 
+    @Test
+    fun aDoorbellDuringAnAlarmShowsWithoutRequestingAnotherBuzz() {
+        val notifier = AlertNotifier(context)
+        val smoke = BackgroundAlertPolicy.nightTestNotification
+        val door = BackgroundAlertPolicy.testNotification
+        posted.addAll(listOf(smoke.identifier, door.identifier))
+        assertNotNull(notifier.deliver(smoke).buzz)
+        val delivery = notifier.deliver(door)
+        assertTrue(delivery.posted)
+        assertNull("doorbell requested a second buzz", delivery.buzz)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            val live = manager.activeNotifications.associate { it.tag to it.notification }
+            val notice = live[door.identifier]
+            if (notice != null && smoke.identifier in live) {
+                assertEquals(Notification.GROUP_ALERT_SUMMARY, notice.groupAlertBehavior)
+                assertNotNull(notice.group)
+                return
+            }
+            Thread.sleep(50)
+        }
+        throw AssertionError("both notices should remain visible")
+    }
+
+    @Test
+    fun anAlarmCanBuzzInPriorityModeWithoutAChannelBypass() {
+        val smoke = BackgroundAlertPolicy.nightTestNotification
+        posted += smoke.identifier
+        shell("cmd notification allow_dnd ${context.packageName}")
+        val before = manager.currentInterruptionFilter
+        try {
+            manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            val deadline = System.currentTimeMillis() + 5_000
+            while (manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_PRIORITY && System.currentTimeMillis() < deadline) Thread.sleep(50)
+            assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, manager.currentInterruptionFilter)
+            val delivery = AlertNotifier(context).deliver(smoke)
+            assertFalse(manager.getNotificationChannel(AlertNotifier.ALARM_CHANNEL_ID).canBypassDnd())
+            assertNotNull("missing priority alarm buzz", delivery.buzz)
+        } finally {
+            manager.setInterruptionFilter(before)
+            shell("cmd notification disallow_dnd ${context.packageName}")
+        }
+    }
+
     private fun postedWhileAway(identifier: String): Notification {
         val now = System.currentTimeMillis() / 1_000.0
         val alert = SoundAlert(event = SoundEventCatalog.event(identifier)!!, confidence = 0.9, timestamp = now)
