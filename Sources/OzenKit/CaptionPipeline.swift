@@ -5006,7 +5006,7 @@ public final class CaptionPipeline {
     /// `replayWordsGraceSeconds`, since the engine may write it later than
     /// that: words that begin after the replayed audio are the live speech's.
     private func endsReplayOverlapAtLiveSpeech(_ token: TranscriptToken) -> Bool {
-        guard replayOwedUntil != nil, replayedSamples > 0, let start = token.speechStartSample else { return false }
+        guard replayedSamples > 0, let start = token.speechStartSample else { return false }
         return start >= replayedSamples
     }
 
@@ -5027,6 +5027,11 @@ public final class CaptionPipeline {
     /// after the overlap are kept as they arrive.
     private func trimmingReplayedWords(_ token: TranscriptToken, cleaned: String) -> String? {
         guard !replayDedupe.isEmpty else { return cleaned }
+        if endsReplayOverlapAtLiveSpeech(token) {
+            replayUtterance = nil
+            replayDedupe = []
+            return cleaned
+        }
         let raw = cleaned.split(whereSeparator: \.isWhitespace)
         let words = raw.map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
         guard !words.isEmpty else { return cleaned }

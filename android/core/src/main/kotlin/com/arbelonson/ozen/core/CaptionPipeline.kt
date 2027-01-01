@@ -3206,7 +3206,7 @@ class CaptionPipeline(
      * that: words that begin after the replayed audio are the live speech's.
      */
     private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
-        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        if (replayedSamples == 0L) return false
         val start = token.speechStartSample ?: return false
         return start >= replayedSamples
     }
@@ -6396,7 +6396,8 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) return cleaned
         // A disconnect can finish a hidden preview long after the next
         // speaker started. The guest can repeat its words verbatim.
-        if (replayDedupeHidden && !visibility.enabled) {
+        if (endsReplayOverlapAtLiveSpeech(token) || (replayDedupeHidden && !visibility.enabled)) {
+            replayUtterance = null
             replayDedupe = emptyList()
             replayVoiceStart = null
             return cleaned
