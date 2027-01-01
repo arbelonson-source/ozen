@@ -3396,6 +3396,7 @@ class PhoneContract(unittest.TestCase):
                 return "shalom", 0.9, [{"text": "shalom", "no_speech": 0.01, "logprob": -0.2, "compression": 1.1}]
 
         frames, segment_keys = self.phone_reads()
+        frames["text"].update(("start_s", "end_s"))
         hello = {"type": "hello", "token": "example-code-123"}
         session = PhoneSocket(hello, [*speech_frames(1.5), json.dumps({"type": "report", "text": "the diagnostics"}),
                                       json.dumps({"type": "end"})])
@@ -3407,9 +3408,18 @@ class PhoneContract(unittest.TestCase):
             asyncio.run(S.handle(wrong, Words(), "example-code-123", 1.0))
             asyncio.run(S.handle(garbled, Words(), "example-code-123", 1.0))
         sent = [json.loads(text) for ws in (session, wrong, garbled) for text in ws.sent]
+        backlog = Backlog().after_a_live_line(125)
+        at = next(i for i, frame in enumerate(backlog) if frame["type"] == "skipped")
+        interrupted = backlog[at + 1]
+        sent.extend((backlog[at], interrupted))
         self.assertEqual({frame["type"] for frame in sent}, set(frames))
         for frame in sent:
-            self.assertLessEqual(frames[frame["type"]], set(frame), frame)
+            required = frames[frame["type"]]
+            if frame["type"] == "text":
+                self.assertIs(frame.get("cut_off", False), frame is interrupted)
+                if frame is not interrupted:
+                    required = required - {"cut_off"}
+            self.assertLessEqual(required, set(frame), frame)
             for piece in frame.get("segments") or []:
                 self.assertLessEqual(segment_keys, set(piece), piece)
         refused = [frame["code"] for frame in sent if frame["type"] == "error"]
