@@ -58,7 +58,10 @@ extension OzenScreenshotUITests {
         for (index, identifier) in identifiers.enumerated() {
             assertInsideScreen(app, app.buttons[identifier], "\(language): \(identifier)")
             XCTAssertGreaterThanOrEqual(app.buttons[identifier].frame.height, 60)
+            let frame = app.buttons[identifier].frame
             let needed = textSize(words[index], style: .caption1).width
+            let whole = (words[index] as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: 13)]).width
+            XCTAssertGreaterThanOrEqual(frame.width, whole + 20, language)
             XCTAssertGreaterThanOrEqual(app.buttons[identifier].frame.width, needed, "\(language): \"\(words[index])\" is cut off in the bar")
             for other in identifiers.dropFirst(index + 1) {
                 let shared = app.buttons[identifier].frame.intersection(app.buttons[other].frame)

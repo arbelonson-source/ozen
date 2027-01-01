@@ -63,7 +63,8 @@ struct CaptionWelcomeHeaderLayoutTests {
                     #expect(mode.hint != live.hint)
                     for state in [mode, live] {
                         let size = measure(state, width: 280, vertical: .compact, direction: .rightToLeft)
-                        #expect(size.height >= 28)
+                        #expect(size.height >= (state == .listening ? 44 : 28))
+                        #expect(abs(size.width - 280) <= 0.5)
                         #expect(size.width <= 280.5)
                     }
                 }

@@ -102,7 +102,7 @@ struct BatteryBanner: View {
             systemImage: isCritical ? "battery.0percent" : "battery.25percent",
             title: tr("הסוללה ב־%1%", "Battery at %1%", args: ["\(notice.warning.percent)"]),
             detail: advice,
-            tint: (isCritical ? Color.red : Color.orange).deepShade.opacity(BannerPalette.fillAlpha),
+            tint: isCritical ? OzenPalette.danger : OzenPalette.amber,
             spoken: Self.spoken(notice.warning),
             closeIdentifier: "batteryClose",
             onClose: onDismiss

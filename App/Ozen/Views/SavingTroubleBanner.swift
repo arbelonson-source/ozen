@@ -11,7 +11,7 @@ struct SavingTroubleBanner: View {
             systemImage: "exclamationmark.triangle.fill",
             title: title,
             detail: detail,
-            tint: Color.orange.deepShade.opacity(BannerPalette.fillAlpha),
+            tint: OzenPalette.danger,
             closeIdentifier: "savingTroubleClose",
             onClose: onDismiss
         )

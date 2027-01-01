@@ -32,7 +32,8 @@ struct ListeningCutBanner: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-        .padding(.bottom, 4)
+        .padding(.bottom, BannerIconLayout.iconAbove(at: dynamicTypeSize) ? 16 : 4)
+        .padding(.vertical, BannerIconLayout.iconAbove(at: dynamicTypeSize) ? iconSize * 0.4 : 0)
         .frame(maxWidth: .infinity)
         .background(OzenPalette.paper)
         .foregroundStyle(OzenPalette.amber)

@@ -37,6 +37,6 @@ struct WarningCard: View {
         }
         .frame(maxWidth: .infinity)
         .background(OzenPalette.paper)
-        .foregroundStyle(OzenPalette.amber)
+        .foregroundStyle(tint)
     }
 }

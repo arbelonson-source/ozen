@@ -47,6 +47,8 @@ enum RecordingScreenPresenter {
                 TranscribeRecordingView(model: model, onClose: { [weak controller] in controller?.dismiss(animated: true) })
             }
             .alertOverlay(for: viewModel)
+            .environment(\.ozenDisplay, viewModel.display)
+            .buttonStyle(OzenButtonStyle())
         )
         top.present(controller, animated: true)
     }

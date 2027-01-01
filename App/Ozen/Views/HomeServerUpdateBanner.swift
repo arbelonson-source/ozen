@@ -35,7 +35,7 @@ struct HomeServerUpdateBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
+            .buttonStyle(OzenButtonStyle(labelColor: OzenPalette.amber))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(HomeServerUpdateNotice.spoken())
             .accessibilityAddTraits([.isButton, .isHeader])
@@ -50,7 +50,7 @@ struct HomeServerUpdateBanner: View {
                     .padding(.trailing, 6)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
+            .buttonStyle(OzenButtonStyle(labelColor: OzenPalette.amber))
             .accessibilityLabel(tr("סגירה", "Close"))
             .accessibilityIdentifier("homeServerUpdateBannerClose")
         }

@@ -775,7 +775,9 @@ final class VoiceOverWalkUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         take("alarm", name)
         let banner = app.buttons[Self.english.alarm].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 5) && banner.isHittable, "\(name): the recording's screen shows no smoke alarm")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: banner)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "\(name): the alarm must be visible and tappable")
+        XCTAssertTrue(banner.exists && banner.isHittable)
         let found = walk(app, name)
         XCTAssertEqual(found.filter { $0.label == Self.english.alarm }.count, 1, "\(name): the alarm is not read once")
     }

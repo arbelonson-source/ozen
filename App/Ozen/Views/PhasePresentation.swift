@@ -61,6 +61,19 @@ struct PhasePresentation {
         }
     }
 
+    var warningInk: Color {
+        if action == .resume || action == .stopSpeaking { return OzenPalette.secondary }
+        if tint == .red || (!isBusy && (action == .openEngineSettings || action == .openBackupSettings || action == .retry)) {
+            return OzenPalette.danger
+        }
+        if tint == .orange { return OzenPalette.amber }
+        return OzenPalette.secondary
+    }
+
+    var spokenAction: String {
+        spokenButton(actionWord, actionLabel ?? title)
+    }
+
     var actionWord: String {
         switch action {
         case .start: tr("התחלה", "Start")

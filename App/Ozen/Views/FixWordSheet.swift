@@ -6,7 +6,7 @@ import OzenKit
 private nonisolated struct WordFixDetent: CustomPresentationDetent {
     static func height(in context: Context) -> CGFloat? {
         let height = context.maxDetentValue * 0.7
-        return height >= 560 ? height : nil
+        return height >= 560 ? height : context.maxDetentValue
     }
 }
 
@@ -119,11 +119,15 @@ struct FixWordSheet: View {
                                 dismiss()
                             }
                         }
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                        .fixedSize()
                         .disabled(!feedback.canSave)
                         .accessibilityHint(feedback.problem ?? feedback.prompt ?? "")
                     }
                     ToolbarItem(placement: .cancellationAction) {
                         Button(tr("ביטול", "Cancel")) { dismiss() }
+                            .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                            .fixedSize()
                     }
                 }
         }
@@ -170,8 +174,10 @@ struct FixWordSheet: View {
     private func wordButton(_ index: Int, _ word: String) -> some View {
         let selected = picked?.contains(index) == true
         return Button { tap(index) } label: {
-            Text(word)
-                .underline(selected)
+            HStack(spacing: 4) {
+                Text(word)
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
                 .font(.body.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)

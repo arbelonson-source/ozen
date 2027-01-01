@@ -92,7 +92,7 @@ struct LiveCaptionRowLayoutTests {
             return UIHostingController(rootView: row.environment(\.dynamicTypeSize, .large))
                 .sizeThatFits(in: CGSize(width: width, height: .infinity)).height
         }
-        #expect(height(true, 350) - height(false, 350) <= 26)
+        #expect(height(true, 350) - height(false, 350) <= 12)
         #expect(height(true, 100) > height(true, 350))
     }
 }

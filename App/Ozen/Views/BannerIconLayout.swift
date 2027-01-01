@@ -53,6 +53,7 @@ struct BannerTitle: View {
 
     var body: some View {
         Text(text)
+            .bold()
             .font(BannerIconLayout.titleFont(text, room: room, at: dynamicTypeSize, style: style))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

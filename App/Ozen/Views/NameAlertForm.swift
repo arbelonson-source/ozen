@@ -125,7 +125,7 @@ struct NameAlertForm: View {
             viewModel.addKeywordAlert(phrase: word)
             Announcement.added(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
         } label: {
-            Text(AlertSuggestions.label(for: word, in: viewModel.uiLanguage))
+            Text(AlertSuggestions.label(for: word, in: viewModel.uiLanguage) + (added ? " · " + tr("נבחר", "Selected") : ""))
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
@@ -174,6 +174,8 @@ struct NameAlertSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סיום", "Done")) { dismiss() }
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                        .fixedSize()
                 }
             }
         }

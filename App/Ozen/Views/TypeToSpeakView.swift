@@ -181,7 +181,7 @@ struct TypeToSpeakView: View {
                 }
                 .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .fixedSize()
-                .accessibilityLabel(tr("הסתרת המקלדת", "Hide keyboard"))
+                .accessibilityLabel(spokenButton(tr("הסתרה", "Hide"), tr("הסתרת המקלדת", "Hide keyboard")))
                 .accessibilityIdentifier("hideReplyKeyboard")
                 .accessibilityShowsLargeContentViewer()
             }
@@ -381,7 +381,7 @@ struct TypeToSpeakView: View {
         }
         .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 56))
         .disabled(!speaking)
-        .accessibilityLabel(tr("עצירת הדיבור", "Stop speaking"))
+        .accessibilityLabel(spokenButton(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")))
         .accessibilityIdentifier("stopSpeakingButton")
     }
 
@@ -398,7 +398,7 @@ struct TypeToSpeakView: View {
                 if !reduceMotion { replayTurns += 1 }
             } label: {
                 Group {
-                    Text(phrase)
+                    Text(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
                         .contentTransition(reduceMotion ? .identity : .opacity)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: phrase)
                 }

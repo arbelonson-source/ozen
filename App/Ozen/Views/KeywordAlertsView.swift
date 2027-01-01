@@ -37,7 +37,7 @@ struct KeywordAlertsView: View {
                         .foregroundStyle(.readable(.secondary))
                 }
             } footer: {
-                Text(tr("כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תודגש בצהוב עם פעמון. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.", "When a word from the list is said, the phone will vibrate and the line will be highlighted in yellow with a bell. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too."))
+                Text(tr("כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תסומן כחשובה. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.", "When a word from the list is said, the phone will vibrate and the line will be marked as important. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too."))
                     .foregroundStyle(.readable(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
             }

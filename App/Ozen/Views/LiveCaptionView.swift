@@ -41,6 +41,8 @@ struct LiveCaptionView: View {
     /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
+    @State private var wideLandscape = false
+    @State private var revealHeight: CGFloat = 84
     @State private var controlBarHeight: CGFloat = 96
     @State private var showingHistory = false
     /// Where the captions and the buttons sit while the phone is half
@@ -205,7 +207,7 @@ struct LiveCaptionView: View {
     /// of screen under it instead of sitting near the handle.
     private var reservedBottomSpace: CGFloat {
         if foldSplit != nil { return 16 }
-        return controlsHidden ? 56 : controlBarHeight + 16
+        return controlsHidden ? revealHeight + 8 : controlBarHeight + 16
     }
 
     /// A conversation with more lines than fit on screen, pinned to the
@@ -258,11 +260,16 @@ struct LiveCaptionView: View {
         return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
     }
 
+    private var dangerSoundShown: Bool {
+        visibleSoundAlert?.event.importance == .critical ||
+            viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical }
+    }
+
     private func bannerStripMask(cutOff: Bool) -> some View {
         VStack(spacing: 0) {
             Color.black
             LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
-                .frame(height: cutOff ? 28 : 0)
+                .frame(height: cutOff && !dangerSoundShown ? 28 : 0)
         }
     }
 
@@ -323,6 +330,9 @@ struct LiveCaptionView: View {
                         }
                 }
             }
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width >= 600 && proxy.size.width > proxy.size.height
+            } action: { wideLandscape = $0 }
             .padding(captionsPadding)
 
             if pinchScale != 1 {
@@ -546,7 +556,7 @@ struct LiveCaptionView: View {
             }
             awayJumpButton
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, dangerSoundShown ? 0 : 16)
         .padding(.top, hasTopBanner ? 8 : 0)
         .padding(.bottom, hasTopBanner ? 4 : 0)
         .animation(reduceMotion ? nil : .default, value: battery.notice)
@@ -653,7 +663,7 @@ struct LiveCaptionView: View {
         .onChange(of: controlsHidden) { _, _ in
             scrollToLatestAfterLayout()
         }
-        .onChange(of: controlBarHeight) { _, _ in
+        .onChange(of: reservedBottomSpace) { _, _ in
             scrollToLatestAfterLayout()
         }
         .onChange(of: isCoveredBySheet) { _, covered in
@@ -1158,7 +1168,13 @@ struct LiveCaptionView: View {
             }
             if segment.isCommitted {
                 Button {
-                    fixingWordFromSegment = segment
+                    // The system menu is still dismissing when its action runs.
+                    let request = outsideRequest
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard request == outsideRequest, !isCoveredBySheet else { return }
+                        fixingWordFromSegment = segment
+                    }
                 } label: {
                     Text(tr("תיקון מילה", "Fix a word"))
                 }
@@ -1823,12 +1839,11 @@ struct LiveCaptionView: View {
                 .font(.headline)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 60)
-                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
         }
-        .buttonStyle(OzenButtonStyle())
-        .foregroundStyle(theme.chrome)
+        .buttonStyle(OzenButtonStyle(kind: .grey))
         .padding(.bottom, 8)
         .accessibilityLabel(tr("הצגת הכפתורים", "Show the buttons"))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { revealHeight = $0 }
         .accessibilityIdentifier("showControlsButton")
     }
 
@@ -1919,30 +1934,22 @@ struct LiveCaptionView: View {
     /// One glass group: the bar and its buttons are drawn together, so the
     /// buttons' glass takes its look from the bar under it.
     private var controlBar: some View {
-        VStack(spacing: 5) {
-            Divider()
+        let sideways = wideLandscape || verticalSizeClass == .compact
+        let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
+        return layout {
+            if !sideways { Divider() }
             statusControl
-                .dynamicTypeSize(...primaryStatusMaximumSize)
+                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : primaryStatusMaximumSize))
+                .frame(width: sideways ? 156 : nil)
                 .accessibilitySortPriority(1)
-            Group {
-                if dynamicTypeSize >= .xLarge && verticalSizeClass != .compact {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 8) { settingsButton; typeToSpeakButton }
-                        HStack(spacing: 8) { historyButton; clearButton }
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        settingsButton
-                        typeToSpeakButton
-                        historyButton
-                        clearButton
-                    }
-                }
+            CaptionBarLayout(sideways: sideways) {
+                settingsButton
+                typeToSpeakButton
+                historyButton
+                clearButton
             }
-            .buttonStyle(OzenButtonStyle(wide: true, height: 60))
-            .lineLimit(1)
-            .minimumScaleFactor(0.78)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
+            .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlBar")
@@ -1973,7 +1980,7 @@ struct LiveCaptionView: View {
                 Text(viewModel.isSpeaking ? stop : say)
             }
         }
-        .accessibilityLabel(viewModel.isSpeaking ? tr("עצירת הדיבור", "Stop speaking") : tr("להגיד משהו בקול", "Say something out loud"))
+        .accessibilityLabel(viewModel.isSpeaking ? spokenButton(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")) : spokenButton(say, tr("להגיד משהו בקול", "Say something out loud")))
         .accessibilityShowsLargeContentViewer()
         .accessibilityIdentifier("typeToSpeakButton")
     }
@@ -1989,7 +1996,7 @@ struct LiveCaptionView: View {
 
     private var clearButton: some View {
         Button(tr("ניקוי", "Clear")) { clearQuestion = viewModel.clearQuestion }
-            .accessibilityLabel(tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen"))
+            .accessibilityLabel(spokenButton(tr("ניקוי", "Clear"), tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen")))
             .accessibilityShowsLargeContentViewer()
             .disabled(viewModel.segments.isEmpty)
             .accessibilityIdentifier("clearButton")
@@ -2037,7 +2044,7 @@ struct LiveCaptionView: View {
                     Text(current.actionWord).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 }
                     .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
-                    .accessibilityLabel(current.actionLabel ?? current.title)
+                    .accessibilityLabel(current.spokenAction)
                     .accessibilityValue([current.actionLabel == nil ? reason : current.title, externalInput].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                     .accessibilityHint(reason.isEmpty ? current.stateDetail ?? "" : "")
                     .accessibilityShowsLargeContentViewer()
@@ -2047,7 +2054,7 @@ struct LiveCaptionView: View {
             }
         }
         .font(.subheadline)
-        .foregroundStyle(viewModel.phase.failure == nil ? OzenPalette.secondary : OzenPalette.danger)
+        .foregroundStyle(current.warningInk)
         .multilineTextAlignment(.center)
         .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
@@ -2347,5 +2354,46 @@ private struct OnReflow: ViewModifier {
             .onChange(of: horizontal) { _, _ in action() }
             .onChange(of: vertical) { _, _ in action() }
             .onChange(of: typeSize) { _, _ in action() }
+    }
+}
+
+struct CaptionBarLayout: Layout {
+    let sideways: Bool
+    private let gap: CGFloat = 8
+
+    func widths(_ ideal: [CGFloat], in width: CGFloat) -> [CGFloat] {
+        let cell = max(1, (width - 3 * gap) / 4)
+        let widest = ideal.max() ?? 0
+        // Small type uses wider tracking. Leave room for that change
+        // and for rounding to the nearest screen pixel.
+        let minimum = max(44, (widest - 24) * 13 / 17 + 24 + 6)
+        if sideways || cell >= minimum {
+            return Array(repeating: cell, count: 4)
+        }
+        return Array(repeating: (width - gap) / 2, count: 2)
+    }
+
+    private func frames(_ children: Subviews, width: CGFloat) -> [CGRect] {
+        let columns = widths(children.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }, in: width)
+        let height = children.indices.map { i in
+            children[i].sizeThatFits(.init(width: columns[i % columns.count], height: nil)).height
+        }.max() ?? 60
+        return children.indices.map { i in
+            let col = i % columns.count
+            let x = columns.prefix(col).reduce(0, +) + CGFloat(col) * gap
+            return CGRect(x: x, y: i < columns.count ? 0 : height + 6, width: columns[col], height: height)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? max(44, $0) : nil } ?? subviews.reduce(3 * gap) { $0 + $1.sizeThatFits(.unspecified).width.rounded(.up) }
+        return CGSize(width: width, height: frames(subviews, width: width).last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (child, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
+            child.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                        proposal: ProposedViewSize(frame.size))
+        }
     }
 }

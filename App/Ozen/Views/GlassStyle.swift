@@ -2,10 +2,17 @@ import SwiftUI
 import UIKit
 import OzenKit
 
+func spokenButton(_ text: String, _ description: String) -> String {
+    description.localizedCaseInsensitiveContains(text) ? description : text + ", " + description
+}
+
 enum OzenPalette {
+    static let alarm = Color(red: 0.66, green: 0, blue: 0)
     static let ink = Color.primary
     static let paper = Color(uiColor: .systemBackground)
-    static let grey = Color(uiColor: .secondarySystemBackground)
+    static let grey = Color(uiColor: UIColor { @Sendable traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.24 : 0.86, alpha: 1)
+    })
     static let secondary = Color(uiColor: UIColor { @Sendable traits in
         UIColor(white: traits.userInterfaceStyle == .dark ? 0.74 : 0.32, alpha: 1)
     })
@@ -32,8 +39,9 @@ extension EnvironmentValues {
 }
 
 struct OzenButtonStyle: ButtonStyle {
-    enum Kind { case word, main, grey, primaryAction, toolbar, uncertainty }
+    enum Kind { case word, bar, main, grey, primaryAction, toolbar, uncertainty }
     var kind: Kind = .word
+    var labelColor: Color?
     var wide = false
     var height: CGFloat = 44
     @Environment(\.isEnabled) private var enabled
@@ -44,12 +52,22 @@ struct OzenButtonStyle: ButtonStyle {
         let strong = preference.usesHighContrastButtons(system: contrast == .increased)
         let word = kind == .word || kind == .toolbar || kind == .uncertainty
         let filled = kind == .main || (kind == .primaryAction && strong)
-        let ink = configuration.role == .destructive ? OzenPalette.danger : (kind == .uncertainty && !strong ? OzenPalette.secondary : OzenPalette.ink)
+        let ink = labelColor ?? (configuration.role == .destructive ? OzenPalette.danger : (kind == .uncertainty && !strong ? OzenPalette.secondary : OzenPalette.ink))
         let shape = RoundedRectangle(cornerRadius: 12)
-        return configuration.label
+        return Group {
+            if kind == .bar {
+                ViewThatFits(in: .horizontal) {
+                    configuration.label.font(.body).fixedSize()
+                    configuration.label.font(.system(size: 15)).fixedSize()
+                    configuration.label.font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                configuration.label
+            }
+        }
             .labelStyle(.titleOnly)
             .font(kind == .toolbar ? .subheadline : (word ? .body : .title3))
-            .fontWeight(strong ? .bold : (word ? .regular : .semibold))
+            .fontWeight(strong ? .bold : (word ? nil : .semibold))
             .foregroundStyle(filled ? OzenPalette.paper : ink)
             .padding(.horizontal, strong ? 12 : (word ? 2 : 10))
             .padding(.vertical, strong ? 8 : 0)

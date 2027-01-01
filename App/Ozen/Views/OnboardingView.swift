@@ -865,8 +865,8 @@ private struct LanguageChoiceRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
                 Text(name)
-                    .underline(selected)
                     .font(.title3.weight(selected ? .semibold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -892,8 +892,8 @@ private struct EngineCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
                     Text(title)
-                        .underline(selected)
                         .font(.title3.weight(.semibold))
                 }
                 Text(subtitle)

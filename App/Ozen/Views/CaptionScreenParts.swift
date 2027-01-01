@@ -23,6 +23,12 @@ struct CaptionRow: View {
 
     private var grey: Color { Color(white: theme.colorScheme == .dark ? 0.74 : 0.32) }
 
+    @ScaledMetric(relativeTo: .subheadline) private var nameSize: Double = 16
+
+    private var headingSize: Double {
+        max(15, min(max(16, nameSize, display.fontSize * 0.5), display.fontSize * 0.8, 32))
+    }
+
     private var heading: String {
         var parts: [String] = []
         if showsSpeakerLabel, let speakerName { parts.append(speakerName) }
@@ -58,8 +64,8 @@ struct CaptionRow: View {
 
     private var speaker: some View {
         Text(heading)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(headingColor)
+            .font(.system(size: headingSize, weight: isKeywordHit ? .bold : .semibold))
+            .foregroundStyle(isKeywordHit ? theme.text : headingColor)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -67,7 +73,7 @@ struct CaptionRow: View {
         Button {
             onAskToRepeat?()
         } label: {
-            Text(tr("לא ברור", "Unclear")).fixedSize(horizontal: false, vertical: true)
+            Text(tr("לא ברור", "Unclear")).font(.system(size: headingSize)).fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(OzenButtonStyle(kind: .uncertainty))
         .allowsHitTesting(onAskToRepeat != nil)
@@ -88,7 +94,7 @@ struct CaptionRow: View {
                     }
                 }
             } else if !heading.isEmpty {
-                speaker
+                speaker.frame(minHeight: 32)
             }
             words
                 .overlay(alignment: .leading) {
@@ -99,6 +105,11 @@ struct CaptionRow: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+        .overlay(alignment: .leading) {
+            if isKeywordHit {
+                Rectangle().fill(theme.text).frame(width: 4).padding(.leading, -12)
+            }
+        }
         // Each line reads the way its own words do, whatever language the
         // buttons around it are in: Hebrew from the right, English from
         // the left.
@@ -238,7 +249,7 @@ struct NameSpeakerSheet: View {
                             let saved = speaker.name
                             let chosen = saved == chosenName
                             savedChoice(speaker) {
-                                Text(saved)
+                                Text(chosen ? saved + " · " + tr("נבחר", "Selected") : saved)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -254,10 +265,14 @@ struct NameSpeakerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("שמירה", "Save"), action: askOrSave)
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                        .fixedSize()
                         .disabled(!canSave)
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("ביטול", "Cancel")) { dismiss() }
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                        .fixedSize()
                 }
             }
         }
@@ -310,6 +325,20 @@ struct NameSpeakerSheet: View {
     }
 }
 
+private extension View {
+    func alertBand(critical: Bool) -> some View {
+        bold()
+            .foregroundStyle(critical ? Color.white : OzenPalette.ink)
+            .background(critical ? OzenPalette.alarm : OzenPalette.paper)
+            .overlay(alignment: .top) {
+                if !critical { Rectangle().fill(OzenPalette.ink).frame(height: 4) }
+            }
+            .overlay(alignment: .bottom) {
+                if !critical { Rectangle().fill(OzenPalette.ink).frame(height: 4) }
+            }
+    }
+}
+
 struct SoundAlertBanner: View {
     let alert: SoundAlert
     /// The time a sound heard while the app was away was heard: said
@@ -348,13 +377,13 @@ struct SoundAlertBanner: View {
             BannerFrame {
                 soundAndTime
             } close: {
-                Text(tr("סגירה", "Close")).font(.headline).padding(6)
+                Text(tr("סגירה", "Close")).font(.headline.bold()).padding(.horizontal, 12).padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity)
-            .foregroundStyle(alert.event.importance == .critical ? OzenPalette.danger : OzenPalette.ink)
-            .background(OzenPalette.paper)
+            .alertBand(critical: alert.event.importance == .critical)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(OzenButtonStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
@@ -494,11 +523,11 @@ struct KeywordHitPill: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .frame(minHeight: 44)
-                .background(OzenPalette.paper)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .alertBand(critical: false)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(OzenButtonStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel(Text(Self.spokenLabel(hit.match, speaker: speakerName, line: line, languageCode: languageCode)))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
         .accessibilityIdentifier("keywordHitPill")

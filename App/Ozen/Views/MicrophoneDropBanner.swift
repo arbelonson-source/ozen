@@ -29,7 +29,7 @@ struct MicrophoneDropBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
+            .buttonStyle(OzenButtonStyle(labelColor: OzenPalette.amber))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             .accessibilityHint(tr("הקישו כדי לבחור מיקרופון", "Tap to choose a microphone"))
@@ -43,7 +43,7 @@ struct MicrophoneDropBanner: View {
                     .padding(.trailing, 6)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(OzenButtonStyle())
+            .buttonStyle(OzenButtonStyle(labelColor: OzenPalette.amber))
             .accessibilityLabel(tr("סגירה", "Close"))
             .accessibilityIdentifier("microphoneDropBannerClose")
         }

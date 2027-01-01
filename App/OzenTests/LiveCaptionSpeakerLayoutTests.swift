@@ -9,6 +9,16 @@ import UIKit
 struct LiveCaptionSpeakerLayoutTests {
     private let column: CGFloat = 280
 
+    @Test func markedHeightAtUsualSize() {
+        for language in ["he", "en"] {
+            Localization.$override.withValue(language == "he" ? .hebrew : .english) {
+                let plain = measure(row("123", language: language, name: "A"), at: .large)
+                let marked = measure(row("123", language: language, name: "A", marked: true), at: .large)
+                #expect(abs(marked.height - plain.height) <= 12)
+            }
+        }
+    }
+
     private enum Phase { case pending, provisional, settled }
 
     private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, phase: Phase = .settled) -> CaptionRow {

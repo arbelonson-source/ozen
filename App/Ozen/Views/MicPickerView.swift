@@ -95,7 +95,7 @@ struct MicPickerView: View {
                         .accessibilityIdentifier("noMicrophonesRefresh")
                     } else {
                         Button(tr("רענון", "Refresh")) { viewModel.refreshInputs() }
-                            .buttonStyle(OzenButtonStyle())
+                            .buttonStyle(OzenButtonStyle(wide: true))
                     }
                     ForEach(viewModel.availableInputs) { input in
                         choice(input)
@@ -265,7 +265,7 @@ private struct InputRow: View {
 
     private var name: some View {
         Text(input.portType == .builtInMic ? tr("הטלפון", "This phone") : input.portName)
-            .accessibilityLabel(input.portName)
+            .accessibilityLabel(input.portType == .builtInMic ? spokenButton(tr("הטלפון", "This phone"), input.portName) : input.portName)
             .font(.body.weight(isSelected ? .semibold : .regular))
     }
 

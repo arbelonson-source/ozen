@@ -19,7 +19,7 @@ struct InstallExpiryBanner: View {
             systemImage: "calendar.badge.exclamationmark",
             title: Self.title(expiresAt: expiresAt, now: now),
             detail: InstallExpiry.warningDetail,
-            tint: Color.purple.deepShade.opacity(0.92),
+            tint: OzenPalette.amber,
             closeIdentifier: "installExpiryClose",
             onClose: onDismiss
         )

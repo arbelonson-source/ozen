@@ -100,20 +100,25 @@ struct BannerIconLayoutTests {
             (.accessibility5, .accessibilityExtraExtraExtraLarge),
         ]
         for (size, category) in sizes {
+            let icon = 0.8 * UIFontMetrics(forTextStyle: .headline).scaledValue(for: 26, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
             let close = max(44, lineHeight(.body, category: category) - 1)
             let title = lineHeight(.headline, category: category)
             let note = lineHeight(.subheadline, category: category)
             let card = WarningCard(systemImage: "battery.25percent", title: "Hi", detail: "Ok", tint: .red, closeIdentifier: "close", onClose: {})
+            #expect(height(card, at: size) >= icon + 8 + title + 24, "warning card \(size)")
             #expect(height(card, at: size) >= close + note + title + 24, "warning card \(size)")
             let mic = MicrophoneDropBanner(title: "Hi", detail: "Ok", onChooseMicrophone: {}, onDismiss: {})
+            #expect(height(mic, at: size) >= icon + 8 + title + 24, "microphone banner \(size)")
             #expect(height(mic, at: size) >= close + note + title + 24, "microphone banner \(size)")
             let cut = ListeningCutBanner(text: "Ok", onDismiss: {})
             let cutTwo = ListeningCutBanner(text: "Ok\nOk", onDismiss: {})
             #expect(height(cutTwo, at: size) >= height(cut, at: size) + note - 1)
+            #expect(height(cut, at: size) >= icon + 8 + note + 64, "listening cut banner \(size)")
             #expect(height(cut, at: size) >= close + note + 16, "listening cut banner \(size)")
             let again = RepeatNotHeardBanner(text: "Ok", onDismiss: {})
             let againTwo = RepeatNotHeardBanner(text: "Ok\nOk", onDismiss: {})
             #expect(height(againTwo, at: size) >= height(again, at: size) + note - 1)
+            #expect(height(again, at: size) >= icon + 8 + note + 64, "repeat not heard banner \(size)")
             #expect(height(again, at: size) >= close + note + 16, "repeat not heard banner \(size)")
             let sound = SoundAlert(event: SoundEventCatalog.events[0], confidence: 1, timestamp: 0)
             let hit = KeywordHit(segmentID: UUID(), match: KeywordMatch(alertID: UUID(), phrase: "Dana", matchedText: "Dana", wordIndex: 0), timestamp: 0)
@@ -140,6 +145,7 @@ struct BannerIconLayoutTests {
                 let renderer = ImageRenderer(content: banner.environment(\.dynamicTypeSize, size).frame(width: bannerWidth))
                 #expect((renderer.uiImage?.size.height ?? 0) >= 44)
             }
+            #expect(height(doorbell, at: size, width: 2_000) >= 30 + 8 + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
             #expect(height(doorbell, at: size, width: 2_000) >= close + lineHeight(.title3, category: category) + note + 24, "sound banner \(size)")
         }
     }

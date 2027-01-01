@@ -82,7 +82,7 @@ struct SettingsSectionsMenu: View {
         }
         .buttonStyle(.plain)
         .menuOrder(.fixed)
-        .accessibilityLabel(tr("חלקי ההגדרות", "Settings sections"))
+        .accessibilityLabel(spokenButton(tr("תפריט", "Menu"), tr("חלקי ההגדרות", "Settings sections")))
         .accessibilityIdentifier("settingsSections")
     }
 }

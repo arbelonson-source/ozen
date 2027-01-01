@@ -332,7 +332,8 @@ struct HistoryView: View {
             speakerFilter = isSelected ? nil : name
         } label: {
             HStack(spacing: 6) {
-                Text(name).underline(isSelected)
+                Text(name)
+                if isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
             .font(.subheadline.weight(isSelected ? .semibold : .regular))
             .padding(.horizontal, 4)
@@ -425,7 +426,6 @@ struct HistoryView: View {
                 }
             }
         }
-        .tint(.primary)
         .listSectionSpacing(.compact)
         .scrollDismissesKeyboard(.interactively)
     }

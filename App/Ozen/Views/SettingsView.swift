@@ -1630,7 +1630,10 @@ struct SettingsView: View {
                 showingEnrollment = true
             } label: {
                 Text(tr("הוספת דובר", "Add speaker"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(OzenButtonStyle(wide: true))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("addSpeakerButton")
             Button {
@@ -1644,6 +1647,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .buttonStyle(OzenButtonStyle(wide: true))
             .disabled(viewModel.importingRecordings || viewModel.recordingImport != nil)
             .accessibilityValue(viewModel.importingRecordings ? tr("רק רגע", "Just a moment") : "")
             .accessibilityIdentifier("importRecordingsButton")

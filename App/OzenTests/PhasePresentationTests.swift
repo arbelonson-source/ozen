@@ -8,6 +8,24 @@ import Testing
 @Suite("Status line")
 @MainActor
 struct PhasePresentationTests {
+    @Test func statusNamesAndWarningColors() {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let fault = PipelinePhase.failed(PipelineFailure(kind: .audioSessionFailed, detail: ""))
+                let waiting = failure(EngineUnavailability(kind: .waitingForWiFi, detail: ""))
+                for phase in [PipelinePhase.paused, .listening, .idle, fault, waiting] {
+                    let status = PhasePresentation(phase: phase, engine: .whisperKit, interruptedBySystem: false)
+                    #expect(status.spokenAction.localizedCaseInsensitiveContains(status.actionWord))
+                    #expect(status.spokenAction.contains(status.actionLabel ?? status.title))
+                }
+                let retry = PhasePresentation(phase: fault, engine: .whisperKit, interruptedBySystem: false, scheduledRetry: ScheduledRetry(at: 0, attempt: 1))
+                #expect(retry.warningInk == OzenPalette.amber)
+                #expect(PhasePresentation(phase: waiting, engine: .whisperKit, interruptedBySystem: false).warningInk == OzenPalette.amber)
+                #expect(PhasePresentation(phase: fault, engine: .whisperKit, interruptedBySystem: false).warningInk == OzenPalette.danger)
+            }
+        }
+    }
+
     private func failure(_ why: EngineUnavailability) -> PipelinePhase {
         .failed(PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why))
     }
