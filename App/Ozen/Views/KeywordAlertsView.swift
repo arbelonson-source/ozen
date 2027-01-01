@@ -10,19 +10,25 @@ struct KeywordAlertsView: View {
     @State private var pendingDelete: KeywordAlert?
     @FocusState private var isEditing: Bool
 
+    static var turnOn: String { tr("הפעלה", "Turn on") }
+
+    static func disabledHint(for phrase: String) -> String {
+        tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על ״%2״ כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap “%2” to turn it back on.", args: ["\(phrase)", "\(turnOn)"])
+    }
+
     var body: some View {
         List {
             Section {
                 AlertPhraseEntry(
                     title: tr("מילה או שם, למשל: סבתא", "A word or name, e.g., grandma"), text: $newPhrase,
-                    actionTitle: listed?.isEnabled == false ? tr("הפעלה", "Turn on") : tr("הוספה", "Add"),
+                    actionTitle: listed?.isEnabled == false ? Self.turnOn : tr("הוספה", "Add"),
                     canAdd: AlertSuggestions.canBeFound(newPhrase) && !typedWordIsOn,
                     focus: $isEditing, add: add
                 )
                 .announcing(otherLettersNote, whenTurningTrue: HebrewText.isInOtherLetters(newPhrase, captionLanguage: viewModel.settings.languageCode))
                 .announcing(noLettersNote ?? "", whenTurningTrue: noLettersNote != nil)
                 if let listed {
-                    Text(listed.isEnabled ? tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", args: ["\(shown(listed.phrase))"]) : tr("״%1״ כבר ברשימה, במצב כבוי. הקישו על הפלוס כדי להפעיל אותה שוב.", "“%1” is already in the list, turned off. Tap the plus to turn it back on.", args: ["\(shown(listed.phrase))"]))
+                    Text(listed.isEnabled ? tr("״%1״ כבר ברשימה.", "“%1” is already in the list.", args: ["\(shown(listed.phrase))"]) : Self.disabledHint(for: shown(listed.phrase)))
                         .font(.subheadline)
                         .foregroundStyle(.readable(.secondary))
                 }
@@ -37,7 +43,7 @@ struct KeywordAlertsView: View {
                         .foregroundStyle(.readable(.secondary))
                 }
             } footer: {
-                Text(tr("כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תודגש בצהוב עם פעמון. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.", "When a word from the list is said, the phone will vibrate and the line will be highlighted in yellow with a bell. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too."))
+                Text(tr("כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תסומן כחשובה. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.", "When a word from the list is said, the phone will vibrate and the line will be marked as important. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too."))
                     .foregroundStyle(.readable(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -72,7 +78,7 @@ struct KeywordAlertsView: View {
                         Button(role: .destructive) {
                             pendingDelete = alert
                         } label: {
-                            Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                            Text(tr("מחיקה", "Delete"))
                         }
                     }
                 }
@@ -87,11 +93,12 @@ struct KeywordAlertsView: View {
                             viewModel.addKeywordAlert(phrase: word)
                             Announcement.added(title)
                         } label: {
-                            Label(title, systemImage: "plus.circle")
+                            Text(title)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(OzenButtonStyle(kind: .row))
                         .accessibilityLabel(tr("הוספה: %1", "Add: %1", args: ["\(title)"]))
                     }
                 }

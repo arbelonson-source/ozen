@@ -25,7 +25,7 @@ struct WordFixesSection: View {
                 focus = nil
                 Announcement.post(tr("התיקון נוסף", "Fix added"))
             } label: {
-                Label(tr("הוספת תיקון", "Add fix"), systemImage: "plus.circle.fill")
+                Text(tr("הוספת תיקון", "Add fix"))
                     .font(.body.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -34,22 +34,8 @@ struct WordFixesSection: View {
             .disabled(refusal != nil)
             .accessibilityHint(refusalNote ?? "")
             ForEach(viewModel.wordFixes, id: \.self) { fix in
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        Text(fix.heard).foregroundStyle(.readable(.secondary))
-                        Image(systemName: "arrow.forward").foregroundStyle(.readable(.secondary))
-                        Text(fix.written).fontWeight(.semibold)
-                    }
-                    .fixedSize()
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(fix.heard).foregroundStyle(.readable(.secondary))
-                        Image(systemName: "arrow.down")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.readable(.secondary))
-                        Text(fix.written).fontWeight(.semibold)
-                    }
+                Text(WordFixes.spokenLabel(fix, in: Localization.language))
                     .fixedSize(horizontal: false, vertical: true)
-                }
                 .font(.body)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .accessibilityElement(children: .ignore)

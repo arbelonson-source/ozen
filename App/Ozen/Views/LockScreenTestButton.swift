@@ -19,11 +19,10 @@ struct LockScreenTestButton: View {
                 Announcement.post(LockScreenTest.instructions)
             }
         } label: {
-            Label(
+            Text(
                 deadline == nil
                     ? tr("בדיקה שהתראה מגיעה כשהטלפון נעול", "Test that an alert arrives when the phone is locked")
-                    : LockScreenTest.instructions,
-                systemImage: deadline == nil ? "bell.and.waves.left.and.right" : "clock"
+                    : LockScreenTest.instructions
             )
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)

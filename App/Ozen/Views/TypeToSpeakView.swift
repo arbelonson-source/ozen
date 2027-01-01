@@ -17,7 +17,6 @@ struct TypeToSpeakView: View {
     /// Keep the last spoken draft available even while typing the next one.
     @State private var lastTyped: String?
     @State private var replayShown = false
-    @State private var replayTurns = 0
     @State private var editingPhrases = false
     @State private var showingBigText = false
     /// Read once a second while the screen is open: phrases are said on
@@ -46,9 +45,20 @@ struct TypeToSpeakView: View {
         NavigationStack {
             List {
                 Section {
+                    // Keep the action row independent of list height rounding
+                    // when Replay or a route notice appears below it.
+                    VStack(alignment: .leading, spacing: 12) {
+                        draftField
+                        replyActions
+                    }
+                    .padding(.vertical, 12)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+
                     VStack(spacing: 0) {
-                        composer
-                            .padding(.vertical, 12)
+                        composerDetails
+                            .padding(.bottom, 12)
 
                         // On this leaf view, not the VStack that wraps the
                         // composer: putting it there made the VStack swallow
@@ -62,6 +72,7 @@ struct TypeToSpeakView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                    .environment(\.defaultMinListRowHeight, 0)
                 }
 
                 Section {
@@ -143,8 +154,20 @@ struct TypeToSpeakView: View {
 
     @ToolbarContentBuilder
     private var replyToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            ViewThatFits(in: .horizontal) {
+                Text(tr("להגיד משהו", "Say something")).fixedSize()
+                Text(tr("להגיד", "Say")).fixedSize()
+            }
+            .font(.headline)
+            .accessibilityLabel(tr("להגיד משהו", "Say something"))
+            .accessibilityAddTraits(.isHeader)
+        }
         ToolbarItem(placement: .cancellationAction) {
             Button(tr("סגירה", "Close")) { dismiss() }
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                .fixedSize()
+                .accessibilityLabel(tr("סגירה", "Close"))
                 .keyboardShortcut(.cancelAction)
         }
         if keyboardVisible && focus != nil {
@@ -152,9 +175,12 @@ struct TypeToSpeakView: View {
                 Button {
                     focus = nil
                 } label: {
-                    Label(tr("הסתרת המקלדת", "Hide keyboard"), systemImage: "keyboard.chevron.compact.down")
-                        .labelStyle(.iconOnly)
+                    Text(tr("הסתרה", "Hide"))
+                        .labelStyle(.titleOnly)
                 }
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                .fixedSize()
+                .accessibilityLabel(spokenButton(tr("הסתרה", "Hide"), tr("הסתרת המקלדת", "Hide keyboard")))
                 .accessibilityIdentifier("hideReplyKeyboard")
                 .accessibilityShowsLargeContentViewer()
             }
@@ -181,6 +207,7 @@ struct TypeToSpeakView: View {
                 .frame(minWidth: 48, minHeight: 48)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(OzenButtonStyle())
     }
 
     private var quickPhrases: some View {
@@ -194,11 +221,10 @@ struct TypeToSpeakView: View {
                         .font(.title3)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    Image(systemName: "speaker.wave.2")
-                        .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
             }
+            .buttonStyle(OzenButtonStyle(kind: .row))
             .foregroundStyle(canSay ? .primary : .secondary)
             .disabled(!canSay)
             .accessibilityLabel(phrase)
@@ -206,11 +232,8 @@ struct TypeToSpeakView: View {
         }
     }
 
-    private var composer: some View {
+    private var composerDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
-            draftField
-            replyActions
-
             if let silentNotice {
                 MediaVolumeNotice(notice: silentNotice)
             }
@@ -232,17 +255,17 @@ struct TypeToSpeakView: View {
             }
 
             if UILanguage.isUnreadable(text, otherwise: Localization.language) {
-                Label(MissingVoiceHint.unreadableText, systemImage: "exclamationmark.triangle")
+                Text(MissingVoiceHint.unreadableText)
                     .font(.footnote)
                     .foregroundStyle(.readable(.orange))
             }
             if !viewModel.hasVoiceForAppLanguage {
-                Label(MissingVoiceHint.appLanguage(viewModel.uiLanguage.nativeName), systemImage: "exclamationmark.triangle")
+                Text(MissingVoiceHint.appLanguage(viewModel.uiLanguage.nativeName))
                     .font(.footnote)
                     .foregroundStyle(.readable(.orange))
             }
             if !viewModel.hasHebrewVoice {
-                Label(MissingVoiceHint.hebrewShort(), systemImage: "exclamationmark.triangle")
+                Text(MissingVoiceHint.hebrewShort())
                     .font(.footnote)
                     .foregroundStyle(.readable(.orange))
             }
@@ -286,7 +309,7 @@ struct TypeToSpeakView: View {
                     .accessibilityHidden(true)
             }
             .overlay {
-                shape.strokeBorder(focused ? Color.accentColor : Color(.separator), lineWidth: focused ? 2 : 1)
+                shape.strokeBorder(focused ? Color.primary : Color.clear, lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
     }
@@ -329,11 +352,11 @@ struct TypeToSpeakView: View {
             focus = nil
             showingBigText = true
         } label: {
-            Label(tr("מסך מלא באותיות גדולות", "Full screen, big letters"), systemImage: "textformat.size.larger")
+            Text(tr("מסך מלא באותיות גדולות", "Full screen, big letters"))
                 .fixedSize(horizontal: inline, vertical: true)
                 .frame(maxWidth: inline ? nil : .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
         .accessibilityHint(tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote"))
         .accessibilityIdentifier("bigTextButton")
     }
@@ -342,50 +365,27 @@ struct TypeToSpeakView: View {
     private func playbackButtons(canPlay: Bool, stacked: Bool) -> some View {
         let speaking = viewModel.isSpeaking
         Button(action: speakTyped) {
-            Label(tr("השמעה", "Play"), systemImage: "speaker.wave.3.fill")
+            Text(tr("השמעה", "Play"))
                 .fixedSize(horizontal: !stacked, vertical: true)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(OzenButtonStyle(kind: .main, wide: true, height: 52))
         .disabled(!canPlay)
         Button {
             viewModel.stopSpeaking()
         } label: {
-            Label {
-                Text(tr("עצירה", "Stop"))
-            } icon: {
-                // Reserve the larger symbol before playback so a change of
-                // state cannot make the button row switch layouts.
-                ZStack {
-                    Image(systemName: speaking ? "stop.fill" : "stop.circle.fill").hidden()
-                    Image(systemName: speaking ? "stop.circle.fill" : "stop.fill")
-                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: speaking)
-                }
-                .overlay {
-                    if speaking && !reduceMotion { ReplySpeechPulse() }
-                }
-                .accessibilityHidden(true)
-            }
+            Text(tr("עצירה", "Stop"))
             .fixedSize(horizontal: !stacked, vertical: true)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .tint(Color.red.readable(on: colorScheme))
-        .overlay {
-            RoundedRectangle(cornerRadius: Self.actionRadius, style: .continuous)
-                .strokeBorder(.readable(.red), lineWidth: 2)
-                .opacity(speaking ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: speaking)
-                .allowsHitTesting(false)
-        }
+        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
         .disabled(!speaking)
-        .accessibilityLabel(tr("עצירת הדיבור", "Stop speaking"))
+        .accessibilityLabel(spokenButton(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")))
         .accessibilityIdentifier("stopSpeakingButton")
     }
 
     private func sayAgainRow(_ phrase: String) -> some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
+        let stacked = true
         let shown = reduceMotion || replayShown
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -394,23 +394,18 @@ struct TypeToSpeakView: View {
         return layout {
             Button {
                 guard viewModel.speak(phrase) else { return }
-                if !reduceMotion { replayTurns += 1 }
             } label: {
-                Label {
-                    Text(phrase)
+                Group {
+                    Text(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
                         .contentTransition(reduceMotion ? .identity : .opacity)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: phrase)
-                } icon: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .rotationEffect(.degrees(shown ? -360 * Double(replayTurns) : 85))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: replayTurns)
                 }
                 .lineLimit(stacked ? nil : 2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
             .disabled(!viewModel.canSay(phrase))
             .accessibilityLabel(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
 
@@ -420,17 +415,14 @@ struct TypeToSpeakView: View {
                     Announcement.added(phrase)
                 } label: {
                     HStack {
-                        Image(systemName: "plus.bubble")
-                        if stacked {
-                            Text(addLabel)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        Text(addLabel)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(minWidth: 48, minHeight: 48)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(OzenButtonStyle())
                 .accessibilityLabel(addLabel)
                 .accessibilityValue(phrase)
                 .accessibilityShowsLargeContentViewer()
@@ -454,21 +446,6 @@ struct TypeToSpeakView: View {
     }
 }
 
-private struct ReplySpeechPulse: View {
-    @State private var expanded = false
-
-    var body: some View {
-        Circle()
-            .strokeBorder(lineWidth: 1.5)
-            .scaleEffect(expanded ? 1.55 : 0.8)
-            .opacity(expanded ? 0 : 0.85)
-            .allowsHitTesting(false)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.32)) { expanded = true }
-            }
-    }
-}
-
 private struct QuickPhrasesEditor: View {
     @Bindable var viewModel: LiveCaptionViewModel
     let focus: FocusState<ReplyField?>.Binding
@@ -486,12 +463,12 @@ private struct QuickPhrasesEditor: View {
                     .frame(minHeight: 48)
                     .onSubmit(add)
                 Button(action: add) {
-                    Image(systemName: "plus.circle.fill")
+                    Text(tr("הוספה", "Add"))
                         .font(.title2)
                         .frame(minWidth: 48, minHeight: 48)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(OzenButtonStyle())
                 .accessibilityLabel(tr("הוספה", "Add"))
                 .disabled(newPhrase.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -531,7 +508,7 @@ private struct QuickPhrasesEditor: View {
     }
 
     private var undoRow: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
+        let stacked = true
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 8))
@@ -548,7 +525,7 @@ private struct QuickPhrasesEditor: View {
                     .frame(minWidth: 48, minHeight: 48)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityIdentifier("undoDeletedPhrase")
         }
         .task(id: viewModel.removedQuickPhrases) {

@@ -1,223 +1,119 @@
 import SwiftUI
 import UIKit
+import OzenKit
+
+func spokenButton(_ text: String, _ description: String) -> String {
+    description.localizedCaseInsensitiveContains(text) ? description : text + ", " + description
+}
 
 enum OzenPalette {
-    static let teal = color(0x006D69, dark: 0x5EEAD4)
-    private static let skyRGB: UInt32 = 0x73C7FF
-    static let sky = color(0x135FA8, dark: skyRGB)
-    static let oceanSky = color(skyRGB)
-    static let amber = color(0x90540B, dark: 0xFFC369)
-    static let tealFill = color(0x006D69)
-    static let skyFill = color(0x135FA8)
-    static let barOpacity = 0.95
-
-    static let sheen = LinearGradient(colors: [teal, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
-
-    // SwiftUI asks for these on its own drawing thread. Without @Sendable the
-    // closure belongs to the main thread, and that stopped the app.
-    private static func color(_ light: UInt32, dark: UInt32? = nil) -> Color {
-        Color(uiColor: UIColor { @Sendable traits in
-            let rgb = traits.userInterfaceStyle == .dark ? (dark ?? light) : light
-            return UIColor(
-                red: CGFloat((rgb >> 16) & 0xFF) / 255,
-                green: CGFloat((rgb >> 8) & 0xFF) / 255,
-                blue: CGFloat(rgb & 0xFF) / 255,
-                alpha: 1
-            )
-        })
-    }
+    static let alarm = Color(red: 0.66, green: 0, blue: 0)
+    static let ink = Color.primary
+    static let paper = Color(uiColor: .systemBackground)
+    static let grey = Color(uiColor: UIColor { @Sendable traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.24 : 0.86, alpha: 1)
+    })
+    static let secondary = Color(uiColor: UIColor { @Sendable traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.74 : 0.32, alpha: 1)
+    })
+    static let danger = Color(uiColor: UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.66, blue: 0.66, alpha: 1)
+            : UIColor(red: 0.58, green: 0, blue: 0, alpha: 1)
+    })
+    static let amber = Color(uiColor: UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.8, blue: 0.45, alpha: 1)
+            : UIColor(red: 0.48, green: 0.27, blue: 0, alpha: 1)
+    })
+    static let teal = ink
+    static let sky = ink
+    static let tealFill = Color.black
+    static let skyFill = Color.black
+    static let barOpacity = 1.0
 }
 
-private extension EnvironmentValues {
-    @Entry var ozenSolidBar = false
-    @Entry var ozenBarSheen: LinearGradient? = nil
+extension EnvironmentValues {
+    @Entry var ozenDisplay = DisplayPreferences.default
 }
 
-private struct GlassPreference: DynamicProperty {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.ozenSolidBar) private var solidBar
-
-    var needsSolidBackground: Bool {
-        solidBar || reduceTransparency || contrast == .increased
-    }
-}
-
-private struct OzenGlassSurface<S: Shape>: ViewModifier {
-    let shape: S
-    let interactive: Bool
-    let fallback: Material
-    let sheen: LinearGradient?
-    var preference = GlassPreference()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if preference.needsSolidBackground {
-            content
-                .background(Color(uiColor: .systemBackground), in: shape)
-                .overlay {
-                    shape.stroke(.primary, lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-        } else {
-            material(content)
-                .overlay {
-                    if interactive {
-                        shape.stroke(sheen ?? OzenPalette.sheen, lineWidth: 1)
-                            .opacity(0.45)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder
-    private func material(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content.glassEffect(interactive && !reduceMotion ? .regular.interactive() : .regular, in: shape)
-        } else {
-            content.background(fallback, in: shape)
-        }
-        #else
-        content.background(fallback, in: shape)
-        #endif
-    }
-}
-
-private struct SecondaryGlassButtonStyle: ButtonStyle {
-    let solid: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlSize) private var controlSize
+struct OzenButtonStyle: ButtonStyle {
+    enum Kind { case word, row, bar, main, grey, primaryAction, toolbar, uncertainty }
+    var kind: Kind = .word
+    var labelColor: Color?
+    var wide = false
+    var height: CGFloat = 44
+    var frameInset: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.ozenBarSheen) private var barSheen
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.ozenDisplay) private var preference
+
+    func normalBackground(in scheme: ColorScheme) -> Color {
+        switch kind {
+        case .primaryAction: scheme == .light ? Color(uiColor: .secondarySystemBackground) : OzenPalette.grey
+        case .grey: OzenPalette.grey
+        case .main: OzenPalette.ink
+        case .bar, .row, .word, .toolbar, .uncertainty: .clear
+        }
+    }
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = enabled && configuration.isPressed
-        let sheen = barSheen ?? OzenPalette.sheen
-        let large = controlSize == .large
-        let shape = RoundedRectangle(cornerRadius: large ? 22 : 18, style: .continuous)
-        return configuration.label
-            .padding(.horizontal, large ? 16 : 10)
-            .padding(.vertical, large ? 12 : 6)
-            .frame(minWidth: 44, minHeight: 44)
-            .background {
-                if solid {
-                    shape.fill(Color.primary.opacity(pressed ? 0.16 : 0))
-                } else {
-                    shape.fill(sheen).opacity(pressed ? 0.2 : 0.06)
+        let strong = preference.usesHighContrastButtons(system: contrast == .increased)
+        let row = kind == .row
+        let word = row || kind == .word || kind == .toolbar || kind == .uncertainty
+        let filled = kind == .main || (kind == .primaryAction && strong)
+        let ink = labelColor ?? (configuration.role == .destructive ? OzenPalette.danger : (kind == .uncertainty && !strong ? OzenPalette.secondary : OzenPalette.ink))
+        let shape = RoundedRectangle(cornerRadius: 12)
+        return Group {
+            if kind == .bar {
+                ViewThatFits(in: .horizontal) {
+                    configuration.label.font(.body).fixedSize()
+                    configuration.label.font(.system(size: 15)).fixedSize()
+                    configuration.label.font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                configuration.label
+            }
+        }
+            .labelStyle(.titleOnly)
+            .font(kind == .toolbar ? .subheadline : (word ? .body : .title3))
+            .fontWeight(strong ? .bold : (word ? nil : .semibold))
+            .foregroundStyle(filled ? OzenPalette.paper : ink)
+            .padding(.horizontal, row ? 0 : strong ? 12 : (word ? 2 : 10))
+            .padding(.vertical, strong && !row ? 8 : 0)
+            .frame(minWidth: 44, maxWidth: wide || row ? .infinity : nil, minHeight: height, alignment: row ? .leading : .center)
+            .background(filled ? ink : (strong ? .clear : normalBackground(in: scheme)), in: shape)
+            .overlay {
+                if strong && !row && !filled {
+                    shape.strokeBorder(ink, lineWidth: 2).padding(.vertical, frameInset).allowsHitTesting(false)
                 }
             }
-            .ozenGlass(in: shape, fallback: .thinMaterial)
-            .overlay {
-                shape.strokeBorder(sheen, lineWidth: 1)
-                    .opacity(solid ? 0 : (pressed ? 0.9 : 0.24))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: pressed)
-            .opacity(enabled ? 1 : 0.5)
             .contentShape(Rectangle())
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.42)
     }
 }
 
-private struct OzenGlassButton: ViewModifier {
-    let prominent: Bool
-    var preference = GlassPreference()
+// List separators and accessories already show the row's bounds.
+private struct OzenRowLabel: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.ozenDisplay) private var display
 
     func body(content: Content) -> some View {
-        if prominent {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *), !preference.needsSolidBackground {
-                content.buttonStyle(.glassProminent)
-            } else {
-                content.buttonStyle(.borderedProminent)
-            }
-            #else
-            content.buttonStyle(.borderedProminent)
-            #endif
-        } else {
-            content.buttonStyle(SecondaryGlassButtonStyle(solid: preference.needsSolidBackground))
-        }
-    }
-}
-
-private struct OzenGlassFlow: ViewModifier {
-    let id: String
-    let namespace: Namespace.ID
-    var preference = GlassPreference()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), !reduceMotion, !preference.needsSolidBackground {
-            content.glassEffectID(id, in: namespace)
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
+        content.fontWeight(display.usesHighContrastButtons(system: contrast == .increased) ? .bold : nil)
     }
 }
 
 extension View {
-    func ozenGlass(in shape: some Shape, interactive: Bool = false, fallback: Material = .ultraThinMaterial, sheen: LinearGradient? = nil) -> some View {
-        modifier(OzenGlassSurface(shape: shape, interactive: interactive, fallback: fallback, sheen: sheen))
+    func ozenRows() -> some View {
+        buttonStyle(OzenButtonStyle(kind: .row))
+    }
+
+    func ozenRowLabel() -> some View {
+        modifier(OzenRowLabel())
     }
 
     func ozenGlassButton(prominent: Bool = false) -> some View {
-        modifier(OzenGlassButton(prominent: prominent))
-    }
-
-    /// On iOS 26, glass that comes and goes inside an `OzenGlassGroup` flows
-    /// out of the glass around it and back into it, rather than popping.
-    func ozenGlassFlows(_ id: String, in namespace: Namespace.ID) -> some View {
-        modifier(OzenGlassFlow(id: id, namespace: namespace))
-    }
-
-    @ViewBuilder
-    func ozenGlassBar(tint: Color, solid: Bool, sheen: LinearGradient) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
-        if solid {
-            background(tint, in: shape)
-                .environment(\.ozenSolidBar, true)
-                .overlay(shape.strokeBorder(.primary, lineWidth: 1.5).allowsHitTesting(false))
-                .padding(.horizontal, 10)
-        } else {
-            background {
-                shape.fill(tint.opacity(OzenPalette.barOpacity))
-                    .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
-            }
-            .ozenGlass(in: shape, fallback: .thinMaterial)
-            .overlay {
-                shape.strokeBorder(sheen, lineWidth: 1)
-                    .opacity(0.4)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .environment(\.ozenBarSheen, sheen)
-            .padding(.horizontal, 10)
-        }
-    }
-}
-
-struct OzenGlassGroup<Content: View>: View {
-    var spacing: CGFloat? = nil
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
+        buttonStyle(OzenButtonStyle(kind: prominent ? .main : .grey, height: 56))
     }
 }

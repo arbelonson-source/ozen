@@ -93,7 +93,7 @@ private struct AlertOverlay: ViewModifier {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilitySortPriority(1)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, shown?.event.importance == .critical ? 0 : 16)
                     .padding(.top, 8)
                 }
             }

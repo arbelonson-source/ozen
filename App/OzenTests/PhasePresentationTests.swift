@@ -8,6 +8,36 @@ import Testing
 @Suite("Status line")
 @MainActor
 struct PhasePresentationTests {
+    @Test("The Wi-Fi action names the first choice", arguments: UILanguage.allCases)
+    func waitingAction(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let waiting = failure(EngineUnavailability(kind: .waitingForWiFi, detail: ""))
+            for builtIn in [true, false] {
+                let status = PhasePresentation(phase: waiting, engine: .whisperKit, interruptedBySystem: false, builtInOffered: builtIn)
+                #expect(status.action == .confirmCellularDownload)
+                #expect(status.landscapeAction == (builtIn ? tr("כתוביות עכשיו", "Captions now") : tr("להוריד עכשיו", "Download now")))
+            }
+        }
+    }
+
+    @Test func statusNamesAndWarningColors() {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let fault = PipelinePhase.failed(PipelineFailure(kind: .audioSessionFailed, detail: ""))
+                let waiting = failure(EngineUnavailability(kind: .waitingForWiFi, detail: ""))
+                for phase in [PipelinePhase.paused, .listening, .idle, fault, waiting] {
+                    let status = PhasePresentation(phase: phase, engine: .whisperKit, interruptedBySystem: false)
+                    #expect(status.spokenAction.localizedCaseInsensitiveContains(status.actionWord))
+                    #expect(status.spokenAction.contains(status.actionLabel ?? status.title))
+                }
+                let retry = PhasePresentation(phase: fault, engine: .whisperKit, interruptedBySystem: false, scheduledRetry: ScheduledRetry(at: 0, attempt: 1))
+                #expect(retry.warningInk == OzenPalette.amber)
+                #expect(PhasePresentation(phase: waiting, engine: .whisperKit, interruptedBySystem: false).warningInk == OzenPalette.amber)
+                #expect(PhasePresentation(phase: fault, engine: .whisperKit, interruptedBySystem: false).warningInk == OzenPalette.danger)
+            }
+        }
+    }
+
     @Test func homeConnectionStatus() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/logic/home-question.json")
@@ -370,7 +400,7 @@ struct PhasePresentationTests {
         #expect(speaking.title == "הטלפון מדבר")
         #expect(speaking.action == .stopSpeaking)
         #expect(speaking.actionLabel == "עצירת הדיבור")
-        #expect(speaking.actionImage == "stop.fill")
+        #expect(speaking.actionWord == "עצירת הדיבור")
         #expect(speaking.stateDetail == "הכתוביות ימשיכו לבד כשהטלפון יסיים לדבר")
         #expect(speaking.detail?.contains("הקישו כדי לעצור אותו") == true)
         let byHand = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false)
@@ -469,15 +499,17 @@ struct PhasePresentationTests {
         #expect(timed.detail?.hasPrefix("עוד כ־3 דקות · ") == true)
     }
 
-    @Test("the status button says what a tap does, pause and continue differ in words and shape, and the state goes under it")
+    @Test("the status button says what a tap does, the written and spoken words differ for each action")
     func buttonSaysWhatATapDoes() {
         let listening = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false)
         let paused = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false)
         let off = PhasePresentation(phase: .idle, engine: .whisperKit, interruptedBySystem: false)
-        #expect(listening.actionLabel == "השהיית כתוביות" && listening.actionImage == "pause.fill")
-        #expect(paused.actionLabel == "המשך כתוביות" && paused.actionImage == "play.fill")
-        #expect(off.actionLabel == "התחלת כתוביות" && off.actionImage == "play.fill")
-        #expect(listening.actionLabel != paused.actionLabel && listening.actionImage != paused.actionImage)
+        #expect(listening.actionLabel == "השהיית כתוביות" && listening.actionWord == "השהיה")
+        #expect(paused.actionLabel == "המשך כתוביות" && paused.actionWord == "המשך")
+        #expect(off.actionLabel == "התחלת כתוביות" && off.actionWord == "התחלה")
+        #expect(listening.actionLabel != paused.actionLabel && listening.actionWord != paused.actionWord)
+        #expect(Set([listening.actionWord, paused.actionWord, off.actionWord]).count == 3)
+        #expect(listening.detail == "הקישו כדי להשהות")
         #expect(listening.title == "מאזינה" && paused.title == "מושהה")
         #expect(listening.stateDetail == nil && paused.stateDetail == nil && off.stateDetail == nil)
 
@@ -490,7 +522,7 @@ struct PhasePresentationTests {
 
         let setUp = PhasePresentation(phase: failure(EngineUnavailability(kind: .homeServerRejected, detail: "")), engine: .homeServer, interruptedBySystem: false)
         #expect(setUp.actionLabel == nil)
-        #expect(setUp.actionImage == setUp.systemImage && setUp.stateDetail == setUp.detail)
+        #expect(setUp.actionWord == setUp.title && setUp.stateDetail == setUp.detail)
     }
 
     @Test("after the last byte the screen says the file is being checked, with no bar")

@@ -43,6 +43,7 @@ struct PhasePresentation {
     let progress: Double?
     let isBusy: Bool
     let action: Action
+    private var offersImmediateCaptions = false
 
     /// The status button's words when a tap starts, pauses or continues the
     /// captions: the button says what it does, and the state ("Listening",
@@ -61,13 +62,58 @@ struct PhasePresentation {
         }
     }
 
-    /// Pause and Continue differ by shape, not only by colour or words.
-    var actionImage: String {
+    var warningInk: Color {
+        if action == .resume || action == .stopSpeaking { return OzenPalette.secondary }
+        if tint == .red || (!isBusy && (action == .openEngineSettings || action == .openBackupSettings || action == .retry)) {
+            return OzenPalette.danger
+        }
+        if tint == .orange { return OzenPalette.amber }
+        return OzenPalette.secondary
+    }
+
+    var spokenAction: String {
+        spokenButton(actionWord, actionLabel ?? title)
+    }
+
+    var needsLandscapeMessage: Bool {
+        actionLabel == nil || action == .retrySounds || stateDetail != nil
+    }
+
+    var landscapeAction: String {
         switch action {
-        case .pause: "pause.fill"
-        case .resume, .start: "play.fill"
-        case .stopSpeaking: "stop.fill"
-        default: systemImage
+        case .openSystemSettings: tr("פתיחת הגדרות הטלפון", "Open phone settings")
+        case .openBackupSettings: tr("הוספת גיבוי", "Add backup")
+        case .openEngineSettings: tr("הגדרות", "Settings")
+        case .confirmCellularDownload:
+            offersImmediateCaptions ? tr("כתוביות עכשיו", "Captions now") : tr("להוריד עכשיו", "Download now")
+        case .stopSpeaking: tr("עצירה", "Stop")
+        case .none: ""
+        default: actionWord
+        }
+    }
+
+    func landscapeMessage(detail: String?, input: String?) -> String {
+        [title, detail, input].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // The action itself still says Add backup. Keep the retry notice
+    // even when there is no room to repeat that action in the message.
+    func landscapeAlternatives(detail: String?, input: String?) -> [String] {
+        var choices = [landscapeMessage(detail: detail, input: input)]
+        if input != nil { choices.append(landscapeMessage(detail: detail, input: nil)) }
+        if action == .openBackupSettings, isBusy, let detail, let split = detail.range(of: " · ", options: .backwards) {
+            choices.append(landscapeMessage(detail: String(detail[..<split.lowerBound]), input: nil))
+        }
+        return choices
+    }
+
+    var actionWord: String {
+        switch action {
+        case .start: tr("התחלה", "Start")
+        case .resume: tr("המשך", "Resume")
+        case .pause: tr("השהיה", "Pause")
+        case .retry: tr("נסו שוב", "Try again")
+        default: actionLabel ?? title
         }
     }
 
@@ -317,6 +363,7 @@ struct PhasePresentation {
                     tint: tint,
                     action: .confirmCellularDownload
                 )
+                offersImmediateCaptions = true
             }
             if offerBackup, failure.engineUnavailability?.kind == .homeServerUnreachable,
                failure.engineUnavailability?.detail != HomeServer.waitingApproval,
@@ -403,7 +450,7 @@ struct PhasePresentation {
         case .audioSessionFailed where failure.silentInput != nil:
             self.init(
                 title: CaptionProblemText.microphoneSilent,
-                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר למטה", "Check the mute switch, then tap to retry or choose another microphone below"),
+                detail: tr("בדקו את מתג ההשתקה, ואז הקישו כדי לנסות שוב או בחרו מיקרופון אחר בהגדרות", "Check the mute switch, then tap to retry or choose another microphone in Settings"),
                 systemImage: "mic.slash", tint: .red, action: .retry
             )
 

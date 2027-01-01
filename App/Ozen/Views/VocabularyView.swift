@@ -24,7 +24,7 @@ struct VocabularyView: View {
             Section {
                 nameEntry(term: term, note: note)
                 if let note {
-                    Label(note, systemImage: "info.circle")
+                    Text(note)
                         .font(.subheadline)
                         .foregroundStyle(.readable(.secondary))
                         .fixedSize(horizontal: false, vertical: true)
@@ -42,7 +42,7 @@ struct VocabularyView: View {
             Section {
                 if viewModel.vocabulary.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(tr("עדיין אין שמות", "No names yet"), systemImage: "character.book.closed")
+                        Text(tr("עדיין אין שמות", "No names yet"))
                             .font(.headline)
                         Text(tr("הוסיפו את השמות שנאמרים הכי הרבה בבית.", "Add the names said most often at home."))
                             .font(.subheadline)
@@ -87,6 +87,7 @@ struct VocabularyView: View {
                     editing = false
                     withAnimation(reduceMotion ? nil : .default) { editMode = editMode.isEditing ? .inactive : .active }
                 }
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .disabled(!editMode.isEditing && viewModel.vocabulary.isEmpty && viewModel.wordFixes.isEmpty)
             }
         }
@@ -106,12 +107,12 @@ struct VocabularyView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { editing = true }
             Button(action: add) {
-                Image(systemName: "plus.circle.fill")
+                Text(tr("הוספה", "Add"))
                     .font(.title2)
                     .frame(minWidth: 48, minHeight: 48)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(OzenButtonStyle())
             .disabled(note != nil || term == nil)
             .accessibilityLabel(tr("הוספה", "Add"))
             .accessibilityHint(note ?? "")
@@ -128,7 +129,7 @@ struct VocabularyView: View {
                     Button {
                         viewModel.addSpeakerNamesToVocabulary()
                     } label: {
-                        Label(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"), systemImage: "person.2.badge.plus")
+                        Text(tr("הוספת שמות הדוברים השמורים", "Add the saved speaker names"))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(minHeight: 48)
                     }
@@ -142,12 +143,13 @@ struct VocabularyView: View {
                             fixesFocused = true
                         }
                     } label: {
-                        Label(tr("תיקוני מילים", "Word fixes"), systemImage: "arrow.down.to.line")
+                        Text(tr("תיקוני מילים", "Word fixes"))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(minHeight: 48)
                     }
                 }
             }
+            .ozenRows()
         }
     }
 

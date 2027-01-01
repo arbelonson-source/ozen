@@ -13,7 +13,7 @@ struct HomeServerBackupRow: View {
                 EmptyView()
             case .ready:
                 statusLabel(status, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.readable(.green))
+                    .foregroundStyle(.primary)
             case .heldAfterCrash:
                 note(Self.message(status) ?? "")
             case .missing(let megabytes):
@@ -29,20 +29,20 @@ struct HomeServerBackupRow: View {
                 .progressViewStyle(.linear)
                 .accessibilityLabel(Text(Self.message(status) ?? ""))
             case .waitingForWiFi:
-                note(Self.message(status) ?? "")
+                Text(Self.message(status) ?? "").font(.callout).foregroundStyle(OzenPalette.amber)
                 Button {
                     confirmingCellular = true
                 } label: {
                     HomeServerActionLabel(title: tr("להוריד עכשיו בחבילת הגלישה", "Download now over cellular data"), systemImage: "antenna.radiowaves.left.and.right")
                 }
             case .retrying, .offline:
-                note(Self.message(status) ?? "")
+                Text(Self.message(status) ?? "").font(.callout).foregroundStyle(OzenPalette.amber)
             case .notEnoughRoom:
                 statusLabel(status, systemImage: "externaldrive.badge.exclamationmark")
                     .foregroundStyle(.readable(.red))
             case .failed:
                 statusLabel(status, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.readable(.orange))
+                    .foregroundStyle(OzenPalette.danger)
                 downloadButton(megabytes: nil)
             }
             if let offered = viewModel.backupModelOption, status != .notNeeded,
@@ -50,7 +50,7 @@ struct HomeServerBackupRow: View {
                 note(languageNote)
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(OzenButtonStyle())
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("homeServerBackupRow")
         .confirmationDialog(tr("להוריד את המודל בחבילת הגלישה?", "Download the model over cellular data?"), isPresented: $confirmingCellular, titleVisibility: .visible) {
@@ -92,7 +92,7 @@ struct HomeServerBackupRow: View {
 
     private func statusLabel(_ status: BackupModelStatus, systemImage: String) -> some View {
         let message = Self.message(status) ?? ""
-        return Text("\(Image(systemName: systemImage)) \(message)")
+        return Text(message)
             .accessibilityLabel(message)
     }
 

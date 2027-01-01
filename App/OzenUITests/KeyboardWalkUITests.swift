@@ -86,7 +86,7 @@ final class KeyboardWalkUITests: XCTestCase {
         awaitBar(app)
         let seen = tabs(app, up: 14)
         record(seen, "caption-bar")
-        let wanted = ["micPickerButton", "typeToSpeakButton", "clearButton", "settingsButton"]
+        let wanted = ["settingsButton", "typeToSpeakButton", "historyButton", "clearButton"]
         let ids: [String] = seen.map { $0.identifier }
         let texts: [String] = seen.map { $0.text }
         var positions: [Int] = []

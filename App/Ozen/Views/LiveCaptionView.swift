@@ -20,6 +20,8 @@ struct LiveCaptionView: View {
     /// them for its download, so it waits for a yes.
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
+    @State private var currentAlarmBottom: CGFloat = 0
+    @State private var firstPastSoundBottom: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
     @State private var bannerIndicatorFlash = false
     @State private var namingSegment: TranscriptSegment?
@@ -41,9 +43,10 @@ struct LiveCaptionView: View {
     /// A keyboard keeps the bar: Tab walks its buttons, and a bar that
     /// hid mid-walk took the focus with it.
     @State private var hardwareKeyboardConnected = HardwareKeyboard.isConnected
+    @State private var wideLandscape = false
+    @State private var revealHeight: CGFloat = 84
     @State private var controlBarHeight: CGFloat = 96
-    @Namespace private var barGlass
-    @State private var barWidth: CGFloat = 0
+    @State private var showingHistory = false
     /// Where the captions and the buttons sit while the phone is half
     /// folded, so no line runs across the fold (see `FoldSplit`).
     @State private var foldSplit: FoldSplit?
@@ -97,7 +100,6 @@ struct LiveCaptionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// With Reduce Motion on, new lines jump into view instead of sliding.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     /// On an iPad, keeps caption lines and the control bar from stretching
     /// edge to edge, which otherwise makes lines too long to track by eye
@@ -112,7 +114,6 @@ struct LiveCaptionView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var theme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
-    private var solidControls: Bool { reduceTransparency || contrast == .increased || theme.boxesNumbers }
 
     /// The saved display settings with a pinch in progress applied, so the
     /// text grows under the fingers and only the final size is saved.
@@ -207,7 +208,7 @@ struct LiveCaptionView: View {
     /// of screen under it instead of sitting near the handle.
     private var reservedBottomSpace: CGFloat {
         if foldSplit != nil { return 16 }
-        return controlsHidden ? 56 : controlBarHeight + 16
+        return controlsHidden ? revealHeight + 8 : controlBarHeight + 16
     }
 
     /// A conversation with more lines than fit on screen, pinned to the
@@ -220,36 +221,19 @@ struct LiveCaptionView: View {
     /// keyword highlight or a colored number scrolling through here fades
     /// to true transparency instead of washing out toward the background's
     /// own color.
-    ///
-    /// On iOS 26 the lines fade out under the control bar too, as the
-    /// system's own bars do there: the bar covers them, but around its
-    /// rounded ends and under it whole words still stood at the edge of the
-    /// screen. The newest line rests above the bar and never fades.
     private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                 .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
             Color.black
-            if fadesUnderBar {
-                let reserved = reservedBottomSpace
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: min(Self.underBarFade, reserved))
-                Color.clear
-                    .frame(height: max(0, reserved - Self.underBarFade))
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
     }
 
-    private static let underBarFade: CGFloat = 40
-
-    /// Not where the bar is drawn solid: Increase Contrast and Reduce
-    /// Transparency ask for a plain edge. Not while following the newest
-    /// line either: a scroll too small to stop following would fade it.
-    private var fadesUnderBar: Bool {
-        guard #available(iOS 26.0, *) else { return false }
-        return !solidControls && foldSplit == nil && !isPinnedToBottom
+    // When reading back, the jump row already reserves space for the controls.
+    private var transcriptBottomSpace: CGFloat {
+        isPinnedToBottom || viewModel.segments.isEmpty ? reservedBottomSpace : 0
     }
 
     /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
@@ -257,14 +241,26 @@ struct LiveCaptionView: View {
     /// still while the bar slides in and out.
     private func bannerStripHeight(screen: CGFloat) -> CGFloat {
         let bar = foldSplit != nil ? 16 : controlBarHeight + 16
-        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
+        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar,
+                                  fontSize: liveDisplay.fontSize,
+                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil,
+                                  currentAlarmBottom: currentSound?.event.importance == .critical ? currentAlarmBottom : nil)
+    }
+
+    private var currentSound: SoundAlert? {
+        guard let alert = visibleSoundAlert, !viewModel.awaySoundsShown.contains(where: { $0.alert.id == alert.id }) else { return nil }
+        return alert
+    }
+
+    private var pastSoundFirst: Bool {
+        currentSound == nil && !viewModel.pipeline.soundAlertsNotWorking && !viewModel.awaySoundsShown.isEmpty
     }
 
     private func bannerStripMask(cutOff: Bool) -> some View {
         VStack(spacing: 0) {
             Color.black
             LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
-                .frame(height: cutOff ? 28 : 0)
+                .frame(height: cutOff ? (pastSoundFirst || viewModel.awaySoundsShown.isEmpty ? 28 : 8) : 0)
         }
     }
 
@@ -292,6 +288,7 @@ struct LiveCaptionView: View {
                     ScrollViewReader { reader in
                         ScrollView {
                             topBanners
+                                .coordinateSpace(name: "bannerStack")
                                 .id("bannerTop")
                                 .background {
                                     GeometryReader { banners in
@@ -309,6 +306,9 @@ struct LiveCaptionView: View {
                         .onChange(of: cutOff) { _, clipped in
                             if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
                         }
+                        .onChange(of: viewModel.awaySoundsShown.first?.alert.id) { _, id in
+                            if id != nil && pastSoundFirst { reader.scrollTo("bannerTop", anchor: .top) }
+                        }
                         .onChange(of: visibleSoundAlert?.id) { _, id in
                             if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
                         }
@@ -318,13 +318,22 @@ struct LiveCaptionView: View {
                     // The fade keeps the top line clear of the clock; under
                     // a banner the captions start below it, and the fade
                     // only hid the one line there was room for.
-                    transcript
-                        .simultaneousGesture(pinchToResize)
-                        .mask {
-                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                    CaptionReadback {
+                        transcript
+                            .simultaneousGesture(pinchToResize)
+                            .mask {
+                                if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                            }
+                    } jump: {
+                        if !isPinnedToBottom && !viewModel.segments.isEmpty {
+                            jumpToLatestPill.padding(.bottom, reservedBottomSpace)
                         }
+                    }
                 }
             }
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width >= 600 && proxy.size.width > proxy.size.height
+            } action: { wideLandscape = $0 }
             .padding(captionsPadding)
 
             if pinchScale != 1 {
@@ -332,19 +341,12 @@ struct LiveCaptionView: View {
                     .font(.headline.monospacedDigit())
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: false))
+                    .background(theme.background)
                     .foregroundStyle(theme.chrome)
                     .frame(maxHeight: .infinity, alignment: .center)
                     .padding(captionsPadding)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-            }
-
-            if !isPinnedToBottom && !viewModel.segments.isEmpty {
-                jumpToLatestPill
-                    .padding(.bottom, reservedBottomSpace)
-                    .padding(captionsPadding)
-                    .transition(.banner(from: .bottom, reduceMotion: reduceMotion))
             }
 
             hidingControlBar
@@ -445,11 +447,18 @@ struct LiveCaptionView: View {
             // The same sound once: as heard while away, with its time,
             // rather than as heard just now. An older banner, kept up by
             // VoiceOver, stays beside it.
-            if let alert = visibleSoundAlert, !viewModel.awaySoundsShown.contains(where: { $0.alert.id == alert.id }) {
-                SoundAlertBanner(alert: alert) {
+            if let alert = currentSound {
+                SoundAlertBanner(alert: alert, stackedWithDanger: alert.event.importance == .critical && !viewModel.awaySoundsShown.isEmpty) {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
+                .dynamicTypeSize(...(viewModel.awaySoundsShown.isEmpty || alert.event.importance == .critical ? DynamicTypeSize.accessibility5 : .large))
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("bannerStack")).maxY
+                } action: { bottom in
+                    currentAlarmBottom = bottom
+                }
+                .padding(.horizontal, alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             // The one warning that a smoke alarm may go unheard: first after
@@ -457,14 +466,14 @@ struct LiveCaptionView: View {
             // was heard while away (which stays until closed), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(compact: !viewModel.awaySoundsShown.isEmpty, microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             // Each different sound heard while away has its own banner,
             // the most important first, so a baby crying isn't lost behind
             // the doorbell that came after it.
             ForEach(viewModel.awaySoundsShown, id: \.alert.id) { away in
-                AwaySoundBanner(heard: away) {
+                AwaySoundBanner(heard: away, belowDanger: currentSound?.event.importance == .critical) {
                     withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
                         // behind it, came back without the time.
@@ -475,6 +484,14 @@ struct LiveCaptionView: View {
                         viewModel.closeAwaySound(id: away.alert.id)
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("bannerStack")).maxY
+                } action: { bottom in
+                    if away.alert.id == viewModel.awaySoundsShown.first?.alert.id {
+                        firstPastSoundBottom = bottom
+                    }
+                }
+                .padding(.horizontal, away.alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsAwayAlertsWarning, let reach = viewModel.notificationReach {
@@ -658,7 +675,7 @@ struct LiveCaptionView: View {
         .onChange(of: controlsHidden) { _, _ in
             scrollToLatestAfterLayout()
         }
-        .onChange(of: controlBarHeight) { _, _ in
+        .onChange(of: reservedBottomSpace) { _, _ in
             scrollToLatestAfterLayout()
         }
         .onChange(of: isCoveredBySheet) { _, covered in
@@ -798,9 +815,26 @@ struct LiveCaptionView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(tr("סגירה", "Close")) { openedConversation = nil }
+                            .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                            .fixedSize()
                             .keyboardShortcut(.cancelAction)
                     }
                 }
+            }
+            .alertOverlay(for: viewModel)
+            .pageSized()
+        }
+        .sheet(isPresented: $showingHistory) {
+            NavigationStack {
+                HistoryView(viewModel: viewModel)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(tr("סגירה", "Close")) { showingHistory = false }
+                                .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                                .fixedSize()
+                                .keyboardShortcut(.cancelAction)
+                        }
+                    }
             }
             .alertOverlay(for: viewModel)
             .pageSized()
@@ -1014,7 +1048,7 @@ struct LiveCaptionView: View {
                     // ended under the bar, which sits above the screen's
                     // bottom edge.
                     Color.clear
-                        .frame(height: max(0, reservedBottomSpace - transcriptLineSpacing))
+                        .frame(height: max(0, transcriptBottomSpace - transcriptLineSpacing))
                     Color.clear
                         .frame(height: Self.sentinelHeight)
                         .id("bottom-sentinel")
@@ -1100,7 +1134,7 @@ struct LiveCaptionView: View {
     private func captionLine(index: Int, segment: TranscriptSegment, slots: SpeakerColorSlots) -> some View {
         let name = viewModel.display.showSpeakerNames && segment.speakerClusterID != nil
             ? viewModel.displayName(for: segment) : nil
-        return CaptionRow(
+        let row = CaptionRow(
             segment: segment,
             speakerName: name,
             speakerSlots: slots,
@@ -1120,6 +1154,8 @@ struct LiveCaptionView: View {
             languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode),
             onAskToRepeat: viewModel.canSay(LiveCaptionViewModel.repeatRequest) ? { viewModel.askToRepeat() } : nil
         )
+        return row
+        .padding(.top, index == firstDrawnIndex ? row.headingInset : 0)
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
         // No plain-tap action on the words: a finger brushing the text while reading, or
@@ -1130,45 +1166,51 @@ struct LiveCaptionView: View {
             Button {
                 viewModel.toggleStar(segment)
             } label: {
-                Label(starred ? tr("ביטול הסימון", "Remove mark") : tr("סימון כחשובה", "Mark as important"), systemImage: starred ? "star.slash" : "star")
+                Text(starred ? tr("ביטול הסימון", "Remove mark") : tr("סימון כחשובה", "Mark as important"))
             }
             if viewModel.canSay(LiveCaptionViewModel.repeatRequest) {
                 Button {
                     viewModel.askToRepeat()
                 } label: {
-                    Label(tr("לבקש שיחזרו על זה", "Ask them to repeat that"), systemImage: "arrow.counterclockwise.circle")
+                    Text(tr("לבקש שיחזרו על זה", "Ask them to repeat that"))
                 }
             }
             Button {
                 namingSegment = segment
             } label: {
-                Label(tr("מי מדבר?", "Who is speaking?"), systemImage: "person.crop.circle.badge.questionmark")
+                Text(tr("מי מדבר?", "Who is speaking?"))
             }
             if segment.isCommitted {
                 Button {
-                    fixingWordFromSegment = segment
+                    // The system menu is still dismissing when its action runs.
+                    let request = outsideRequest
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard request == outsideRequest, !isCoveredBySheet else { return }
+                        fixingWordFromSegment = segment
+                    }
                 } label: {
-                    Label(tr("תיקון מילה", "Fix a word"), systemImage: "text.badge.checkmark")
+                    Text(tr("תיקון מילה", "Fix a word"))
                 }
             }
             Button {
                 PrivateClipboard.copy(CaptionLayout.copiedText(segment.text))
             } label: {
-                Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
+                Text(tr("העתקה", "Copy"))
             }
             if let saved = viewModel.savedConversationID(holdingLineAt: index) {
                 Button {
                     viewModel.persistHistory(ended: false)
                     openedConversation = OpenedConversation(id: saved, lineID: segment.id)
                 } label: {
-                    Label(tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search"), systemImage: "square.and.arrow.up")
+                    Text(tr("פתיחת השיחה כולה, לשיתוף או לחיפוש", "Open the whole conversation, to share or search"))
                 }
             }
             Button {
                 viewModel.markProblem(heldLine: segment)
                 showingProblemMarked = true
             } label: {
-                Label(tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem"), systemImage: "exclamationmark.bubble")
+                Text(tr("הכתוביות לא טובות? לסמן בעיה", "Captions not good? Mark a problem"))
             }
         }
         .accessibilityActions {
@@ -1274,7 +1316,7 @@ struct LiveCaptionView: View {
         .accessibilityLabel(tr("מכאן, מה שנאמר כשהאפליקציה לא הייתה על המסך: %1", "From here, what was said while the app wasn’t on the screen: %1", args: ["\(ConversationStats.linesText(lineCount))"]))
         // Seen only once it is inside the view: the list builds it
         // before it is, and the jump must stay until she reaches it.
-        .onShownInViewport(height: max(0, transcriptViewportHeight - reservedBottomSpace)) { viewModel.acknowledgeAwayLines() }
+        .onShownInViewport(height: max(0, transcriptViewportHeight - transcriptBottomSpace)) { viewModel.acknowledgeAwayLines() }
     }
 
     /// Back at the newest line after a while away, a way up to where the
@@ -1297,15 +1339,15 @@ struct LiveCaptionView: View {
                     }
                 }
             } label: {
-                Label(tr("מה שנאמר בינתיים · %1", "What was said meanwhile · %1", args: ["\(ConversationStats.linesText(mark.count))"]), systemImage: "arrow.up.to.line")
+                Text(tr("מה שנאמר בינתיים · %1", "What was said meanwhile · %1", args: ["\(ConversationStats.linesText(mark.count))"]))
                     .font(.headline)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     // A target a shaky finger finds at any text size.
                     .frame(minHeight: 48)
-                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
+                    .background(theme.background)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .foregroundStyle(theme.chrome)
             .transition(.banner(from: .top, reduceMotion: reduceMotion))
         }
@@ -1352,13 +1394,13 @@ struct LiveCaptionView: View {
                 viewModel.persistHistory(ended: false)
                 openedConversation = OpenedConversation(id: saved, lineID: lineID)
             } label: {
-                Label(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"), systemImage: "text.bubble")
+                Text(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"))
                     .font(.system(size: max(15, liveDisplay.fontSize * 0.5), weight: .semibold))
                     .foregroundStyle(theme.chrome)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
         } else {
             Text(tr("שורות מוקדמות יותר כבר לא מוצגות", "Earlier lines are no longer shown"))
                 .font(.system(size: max(15, liveDisplay.fontSize * 0.5)))
@@ -1389,7 +1431,7 @@ struct LiveCaptionView: View {
 
     private var emptyState: some View {
         let mode = welcomeMode
-        let room = max(0, transcriptViewportHeight - reservedBottomSpace - Self.sentinelHeight)
+        let room = max(0, transcriptViewportHeight - transcriptBottomSpace - Self.sentinelHeight)
         return VStack(alignment: .leading, spacing: 12) {
             // Model download progress stays on the status control.
             CaptionWelcomeHeader(mode: mode, statusSymbol: presentation.systemImage, theme: theme,
@@ -1460,8 +1502,6 @@ struct LiveCaptionView: View {
                 }
             } label: {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "sparkles")
-                        .font(.title2)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(betterModelTitle)
                             .font(.headline)
@@ -1473,20 +1513,17 @@ struct LiveCaptionView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             Button {
                 withAnimation(reduceMotion ? nil : .default) { viewModel.dismissBetterModelOffer() }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                Text(tr("לא עכשיו", "Not now"))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityLabel(tr("לא עכשיו", "Not now"))
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
-        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var modelLoadCrashOption: (running: WhisperModelOption, lighter: WhisperModelOption?)? {
@@ -1516,9 +1553,6 @@ struct LiveCaptionView: View {
     private func modelLoadCrashCard(running: WhisperModelOption, lighter: WhisperModelOption?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "memorychip")
-                    .font(.title2)
-                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(modelLoadCrashTitle)
                         .font(.headline)
@@ -1551,12 +1585,11 @@ struct LiveCaptionView: View {
                 }
                 .accessibilityIdentifier("modelLoadCrashRetry")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// After the model kept falling behind the speech on this phone: a
@@ -1564,8 +1597,6 @@ struct LiveCaptionView: View {
     private func modelFitOfferCard(_ option: WhisperModelOption) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "tortoise")
-                    .font(.title2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(modelFitTitle)
                         .font(.headline)
@@ -1593,12 +1624,11 @@ struct LiveCaptionView: View {
                 }
                 .accessibilityIdentifier("modelFitOfferNotNow")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// For a phone set up before the walkthrough asked for her name: the
@@ -1609,8 +1639,6 @@ struct LiveCaptionView: View {
                 showingNameAlertForm = true
             } label: {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "bell.and.waves.left.and.right")
-                        .font(.title2)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(tr("שהטלפון ירטוט כשקוראים לכם?", "Have the phone buzz when someone calls your name?"))
                             .font(.headline)
@@ -1622,20 +1650,17 @@ struct LiveCaptionView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             Button {
                 withAnimation(reduceMotion ? nil : .default) { viewModel.dismissNameAlertOffer() }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                Text(tr("לא עכשיו", "Not now"))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityLabel(tr("לא עכשיו", "Not now"))
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
-        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// After iOS closed the app in the middle of a conversation: what was
@@ -1647,8 +1672,6 @@ struct LiveCaptionView: View {
                 openedConversation = OpenedConversation(id: recent.id)
             } label: {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "text.bubble")
-                        .font(.title2)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(tr("השיחה מ%1 נשמרה", "The conversation from %1 was saved", args: ["\(Self.minutesAgoText(minutes))"]))
                             .font(.headline)
@@ -1664,20 +1687,17 @@ struct LiveCaptionView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             Button {
                 withAnimation(reduceMotion ? nil : .default) { viewModel.dismissRecentConversation() }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                Text(tr("סגירה", "Close"))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityLabel(tr("סגירה", "Close"))
         }
         .foregroundStyle(theme.chrome)
         .padding(14)
-        .background(theme.chrome.opacity(theme.cardFill), in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// Finished lines reach VoiceOver (speech or a braille display) by
@@ -1791,15 +1811,15 @@ struct LiveCaptionView: View {
             isPinnedToBottom = true
             scrollToLatest(animated: true)
         } label: {
-            Label(jumpToLatestTitle, systemImage: "arrow.down.to.line")
+            Text(jumpToLatestTitle)
                 .font(.headline)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 // A target a shaky finger finds at any text size.
                 .frame(minHeight: 48)
-                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
+                .background(theme.background)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .foregroundStyle(theme.chrome)
         .accessibilityHint(tr("מעבר לשורה האחרונה", "Jump to the last line"))
     }
@@ -1831,17 +1851,15 @@ struct LiveCaptionView: View {
             }
             #endif
         } label: {
-            Image(systemName: "chevron.up")
-                .font(.title3.weight(.semibold))
-                // The one control left once the bar hides: at least the
-                // 44-point target a shaky finger needs.
-                .frame(width: 64, height: 48)
-                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
+            Text(tr("הצגת הכפתורים", "Show the buttons"))
+                .font(.headline)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 60)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.chrome)
+        .buttonStyle(OzenButtonStyle(kind: .grey))
         .padding(.bottom, 8)
         .accessibilityLabel(tr("הצגת הכפתורים", "Show the buttons"))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { revealHeight = $0 }
         .accessibilityIdentifier("showControlsButton")
     }
 
@@ -1929,125 +1947,54 @@ struct LiveCaptionView: View {
 
     // MARK: - Control bar
 
-    /// One glass group: the bar and its buttons are drawn together, so the
-    /// buttons' glass takes its look from the bar under it.
     private var controlBar: some View {
-        OzenGlassGroup(spacing: 8) {
-            controlBarContent
-        }
-    }
-
-    private var controlBarContent: some View {
-        VStack(spacing: 6) {
-            // Never its icon alone: where the bar can't give the status
-            // button room for its words beside the others, it takes a row.
-            if statusOwnRow {
-                statusControl
-                    .dynamicTypeSize(...primaryStatusMaximumSize)
-                    .accessibilitySortPriority(1)
-            }
-            // At large text "Einstellungen", or "Microphone", is wider
-            // than a button's usual room. Where the four don't fit side by
-            // side with their words whole, they take two rows.
-            Group {
-                if statusOwnRow && showsWholeBarWords {
-                    ViewThatFits(in: .horizontal) {
-                        barButtonRow
-                        barButtonGrid
-                    }
+        let sideways = wideLandscape || verticalSizeClass == .compact
+        let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
+        return VStack(spacing: sideways ? 3 : 5) {
+            if sideways {
+                if presentation.needsLandscapeMessage {
+                    LandscapeStatusMessage(choices: presentation.landscapeAlternatives(
+                        detail: statusDetail(presentation) ?? presentation.detail, input: externalInput
+                    ))
+                        .foregroundStyle(presentation.warningInk)
+                        .accessibilityHidden(true)
                 } else {
-                    barButtonRow
+                    statusNotes(presentation, sideways: true)
+                        .dynamicTypeSize(...DynamicTypeSize.large)
                 }
+            } else {
+                Divider()
             }
-            // Keep the fixed-width controls within the viewport at large sizes.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            layout {
+                statusControl(sideways: sideways)
+                    .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : primaryStatusMaximumSize))
+                    .frame(width: sideways ? 156 : nil)
+                    .accessibilitySortPriority(1)
+                CaptionBarLayout(sideways: sideways) {
+                    settingsButton
+                    typeToSpeakButton
+                    historyButton
+                    clearButton
+                }
+                .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
+                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
+            }
         }
-        // VoiceOver reaches the pause button first, then the others in
-        // their order on screen.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlBar")
-        .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width in barWidth = width }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 12)
         .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
-        // Captions scroll on under the bar: glass alone let their words
-        // show through, blurred, behind the buttons' names. The theme's own
-        // colour over it, as on the jump-to-latest pill, keeps them back.
-        .ozenGlassBar(tint: theme.background, solid: solidControls, sheen: theme.controlSheen)
-        .foregroundStyle(theme.chrome)
+        .background(theme.background)
     }
 
-    private var showsWholeBarWords: Bool {
-        dynamicTypeSize >= .xLarge
+    private var settingsButton: some View {
+        Button(tr("הגדרות", "Settings")) { showingSettings = true }
+            .accessibilityLabel(tr("הגדרות", "Settings"))
+            .accessibilityShowsLargeContentViewer()
+            .accessibilityIdentifier("settingsButton")
     }
 
-    private var barButtonRow: some View {
-        // Share the space left by the primary button across all four controls.
-        // At large sizes use the whole words to decide between a row and the grid.
-        let width: CGFloat? = showsWholeBarWords ? nil : (statusOwnRow ? .infinity : Self.barButtonMaximumWidth)
-        return HStack(alignment: .center, spacing: 8) {
-            micButton(maxWidth: width)
-            if !statusOwnRow {
-                statusControl
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(-1)
-                    .accessibilitySortPriority(1)
-            }
-            typeToSpeakButton(maxWidth: width)
-            clearButton(maxWidth: width)
-            settingsButton(maxWidth: width)
-        }
-    }
-
-    private var barButtonGrid: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                micButton(maxWidth: .infinity)
-                typeToSpeakButton(maxWidth: .infinity)
-            }
-            HStack(spacing: 8) {
-                clearButton(maxWidth: .infinity)
-                settingsButton(maxWidth: .infinity)
-            }
-        }
-    }
-
-    private func barSymbol(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.title2)
-            .frame(minHeight: 24)
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: name)
-            .accessibilityHidden(true)
-    }
-
-    private func micButton(maxWidth: CGFloat?) -> some View {
-        Button {
-            showingMicPicker = true
-        } label: {
-            VStack(spacing: 4) {
-                barSymbol(MicPickerView.icon(for: viewModel.selectedInput?.portType ?? .other))
-                Text(viewModel.selectedInput.map(MicPickerView.shortName) ?? tr("מיקרופון", "Microphone"))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
-            }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
-        }
-        .ozenGlassButton()
-        .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
-        .accessibilityValue(viewModel.selectedInput?.portName ?? "")
-        .accessibilityShowsLargeContentViewer()
-        .accessibilityIdentifier("micPickerButton")
-    }
-
-    /// While the phone is speaking a typed reply, this same button stops it
-    /// at once instead of opening the sheet: captions stay paused for as
-    /// long as it talks (see `TypeToSpeakView`), so cutting it off here,
-    /// without first reopening the sheet and finding its own Stop button,
-    /// gets real conversation moving again as soon as possible.
-    private func typeToSpeakButton(maxWidth: CGFloat?) -> some View {
+    private var typeToSpeakButton: some View {
         let say = tr("להגיד", "Say")
         let stop = tr("עצירה", "Stop")
         return Button {
@@ -2057,86 +2004,33 @@ struct LiveCaptionView: View {
                 showingTypeToSpeak = true
             }
         } label: {
-            VStack(spacing: 4) {
-                // Reserve both icon and label sizes. Clear must never move
-                // under a finger when the phone starts or finishes speaking.
-                ZStack {
-                    Image(systemName: viewModel.isSpeaking ? "keyboard" : "stop.fill")
-                        .hidden()
-                    barSymbol(viewModel.isSpeaking ? "stop.fill" : "keyboard")
-                }
-                .font(.title2)
-                .accessibilityHidden(true)
-                ZStack {
-                    Text(viewModel.isSpeaking ? say : stop)
-                        .hidden()
-                        .accessibilityHidden(true)
-                    Text(viewModel.isSpeaking ? stop : say)
-                }
-                .font(.caption)
-                .lineLimit(1)
-                .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
+            ZStack {
+                Text(viewModel.isSpeaking ? say : stop).hidden().accessibilityHidden(true)
+                Text(viewModel.isSpeaking ? stop : say)
             }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
         }
-        .ozenGlassButton()
-        .accessibilityLabel(viewModel.isSpeaking ? tr("עצירת הדיבור", "Stop speaking") : tr("להגיד משהו בקול", "Say something out loud"))
+        .accessibilityLabel(viewModel.isSpeaking ? spokenButton(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")) : spokenButton(say, tr("להגיד משהו בקול", "Say something out loud")))
         .accessibilityShowsLargeContentViewer()
         .accessibilityIdentifier("typeToSpeakButton")
     }
 
-    /// Wipes the captions off the screen and starts fresh, after asking;
-    /// what was said is kept in History first when saving is on, and the
-    /// question says where. It used to appear only once there were lines,
-    /// between Say and Settings, so the first words moved Say inward and
-    /// put the trash exactly where Say had been, and with History on one
-    /// tap there wiped the screen without a word. Now it stays put, greyed
-    /// while there is nothing to clear, and always asks, as on Android.
-    private func clearButton(maxWidth: CGFloat?) -> some View {
-        Button {
-            clearQuestion = viewModel.clearQuestion
-        } label: {
-            VStack(spacing: 4) {
-                barSymbol("trash")
-                Text(tr("ניקוי", "Clear"))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
-            }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
+    private var historyButton: some View {
+        Button(tr("היסטוריה", "History")) {
+            viewModel.persistHistory(ended: false)
+            showingHistory = true
         }
-        .ozenGlassButton()
-        .accessibilityLabel(tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen"))
         .accessibilityShowsLargeContentViewer()
-        .disabled(viewModel.segments.isEmpty)
-        .accessibilityIdentifier("clearButton")
+        .accessibilityIdentifier("historyButton")
     }
 
-    private func settingsButton(maxWidth: CGFloat?) -> some View {
-        Button {
-            showingSettings = true
-        } label: {
-            VStack(spacing: 4) {
-                barSymbol("gearshape")
-                Text(tr("הגדרות", "Settings"))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(showsWholeBarWords ? 1 : 0.6)
-            }
-            .frame(minWidth: Self.buttonMinimumWidth, maxWidth: maxWidth, minHeight: Self.buttonMinimumHeight)
-        }
-        .ozenGlassButton()
-        .accessibilityLabel(tr("הגדרות", "Settings"))
-        .accessibilityShowsLargeContentViewer()
-        .accessibilityIdentifier("settingsButton")
+    private var clearButton: some View {
+        Button(tr("ניקוי", "Clear")) { clearQuestion = viewModel.clearQuestion }
+            .accessibilityLabel(spokenButton(tr("ניקוי", "Clear"), tr("ניקוי הכתוביות מהמסך", "Clear the captions from the screen")))
+            .accessibilityShowsLargeContentViewer()
+            .disabled(viewModel.segments.isEmpty)
+            .accessibilityIdentifier("clearButton")
     }
 
-    /// The one filled button in the bar, saying what a tap does ("Pause
-    /// captions", "Continue captions", "Start captions"), with the state on
-    /// a small line under it beside a dot of its colour. It used to be
-    /// coloured words and an icon with no button shape between four glass
-    /// buttons, the state ("Listening") as its big words and the action
-    /// only in small type that dropped off at large text (#275).
     @State private var localAppleLanguage: String?
 
     private var activeAppleLanguage: String? {
@@ -2144,60 +2038,84 @@ struct LiveCaptionView: View {
         return viewModel.pipeline.activeSettings?.languageCode
     }
 
-    private var statusControl: some View {
-        let current = presentation
-        let colors = theme.controlColors(for: welcomeMode, solid: solidControls)
-        let detail = statusDetail(current)
-        return VStack(spacing: 4) {
-            if current.action == .none {
-                // Starting the microphone or loading the model: nothing to
-                // press, so no button shape, and none of a disabled
-                // button's faded grey on words she has to read.
-                statusButtonLabel(current, color: current.tint.readable(on: theme.colorScheme))
-                    .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(current.title)
-                    .accessibilityHint(current.stateDetail ?? "")
-            } else {
-                Button {
-                    perform(current.action)
-                } label: {
-                    statusButtonLabel(current, color: colors?.label ?? .white)
-                        .frame(maxWidth: .infinity, minHeight: Self.statusButtonHeight - 14)
+    private var externalInput: String? {
+        guard let input = viewModel.selectedInput, input.portType != .builtInMic else { return nil }
+        return input.portName
+    }
+
+    private func landscapeMessage(_ current: PhasePresentation) -> String {
+        current.landscapeMessage(detail: statusDetail(current) ?? current.detail, input: externalInput)
+    }
+
+    private func statusNotes(_ current: PhasePresentation, sideways: Bool) -> some View {
+        let showTitle = current.actionLabel != nil || current.action == .retry
+        let reason = failureReason(current)
+        let detail = reason.isEmpty ? statusDetail(current) : reason
+        let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))
+        return layout {
+            if showTitle || externalInput != nil {
+                HStack(spacing: 4) {
+                    if showTitle {
+                        Text(current.title).lineLimit(nil).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+                    }
+                    if let externalInput {
+                        Text(externalInput).lineLimit(1).truncationMode(.middle)
+                    }
                 }
-                .ozenGlassButton(prominent: true)
-                .tint(colors?.fill ?? statusButtonFill(current))
-                .ozenGlassFlows("status", in: barGlass)
-                .accessibilityLabel(current.actionLabel ?? current.title)
-                .accessibilityValue(current.actionLabel == nil ? failureReason(current) : current.title)
-                .accessibilityHint(failureReason(current).isEmpty ? detail ?? "" : "")
-                .accessibilityShowsLargeContentViewer()
-            }
-            statusStateLine(current, detail: detail, color: colors?.accent ?? current.tint.readable(on: theme.colorScheme))
                 .accessibilityHidden(true)
-            if let progress = current.progress {
-                ProgressView(value: progress)
-                    .tint(current.tint.readable(on: theme.colorScheme))
-                    .frame(maxWidth: 260)
+            }
+            if let detail {
+                Text(detail)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
         }
-        // Without its own container, the sort priority given where this
-        // view is placed merged the column into the button, and the button's
-        // frame (the tap point of a standard tap) took in the explanation.
+        .font(.subheadline)
+        .foregroundStyle(current.warningInk)
+        .multilineTextAlignment(.center)
+    }
+
+    private func statusControl(sideways: Bool) -> some View {
+        let current = presentation
+        let reason = failureReason(current)
+        return VStack(spacing: 3) {
+            if !sideways { statusNotes(current, sideways: false) }
+            if sideways && current.needsLandscapeMessage {
+                LandscapeStatusControl(current: current, message: landscapeMessage(current)) {
+                    perform(current.action)
+                }
+            } else if current.action == .none {
+                HStack {
+                    if current.isBusy && current.progress == nil && !reduceMotion { ProgressView() }
+                    Text(current.title).font(.headline).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(current.title)
+                .accessibilityHint(statusDetail(current) ?? "")
+            } else {
+                Button { perform(current.action) } label: {
+                    CaptionActionText(current: current, sideways: sideways)
+                }
+                    .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+                    .accessibilityLabel(current.spokenAction)
+                    .accessibilityValue([current.actionLabel == nil ? reason : current.title, externalInput].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+                    .accessibilityHint(reason.isEmpty ? statusDetail(current) ?? "" : "")
+                    .accessibilityShowsLargeContentViewer()
+            }
+            if !sideways, let progress = current.progress {
+                ProgressView(value: progress).tint(.primary).frame(maxWidth: 260).accessibilityHidden(true)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(current.warningInk)
+        .multilineTextAlignment(.center)
         .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
-        // Only when the button comes or goes. Its words change at once.
-        .animation(statusButtonMotion, value: current.action == .none)
         .onChange(of: activeAppleLanguage, initial: true) { _, code in
             localAppleLanguage = code.flatMap { AppleSpeechEngine.supportsLocalLanguage($0) ? $0 : nil }
         }
-    }
-
-    /// Moves only where the glass itself flows (see `ozenGlassFlows`).
-    private var statusButtonMotion: Animation? {
-        guard #available(iOS 26.0, *), !solidControls, !reduceMotion else { return nil }
-        return .snappy(duration: 0.3)
     }
 
     private func failureReason(_ current: PhasePresentation) -> String {
@@ -2215,81 +2133,6 @@ struct LiveCaptionView: View {
         return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
 
-    /// Room for two lines of the button's words at the bar's largest text
-    /// size; the glass style adds about 7 points above and below.
-    private static let statusButtonHeight: CGFloat = 58
-
-    /// The deep shades stay at least 5:1 under white words on every theme.
-    /// The grey of "Captions are off" gives way to blue, which reads as
-    /// something to press.
-    private func statusButtonFill(_ current: PhasePresentation) -> Color {
-        current.tint == .secondary ? Color.blue.deepShade : current.tint.deepShade
-    }
-
-    @ViewBuilder
-    private func statusButtonLabel(_ current: PhasePresentation, color: Color) -> some View {
-        HStack(spacing: 8) {
-            if current.isBusy && current.progress == nil && !reduceMotion {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(color)
-                    .accessibilityHidden(true)
-            } else if reduceMotion || current.isBusy {
-                Image(systemName: current.actionImage)
-                    .contentTransition(.identity)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: current.actionImage)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: current.actionImage)
-            }
-            Text(current.actionLabel ?? current.title)
-                .lineLimit(usesAccessibilityStatusText ? nil : 2)
-                .minimumScaleFactor(usesAccessibilityStatusText ? 1 : 0.8)
-                .multilineTextAlignment(.center)
-        }
-        .font(.headline)
-        .foregroundStyle(color)
-    }
-
-    /// "● Listening", and what else the state has to say, in the state's
-    /// colour; under a retry or a setting the title is on the button and
-    /// this holds only the detail.
-    @ViewBuilder
-    private func statusStateLine(_ current: PhasePresentation, detail: String?, color: Color) -> some View {
-        if current.actionLabel != nil || detail != nil {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if current.actionLabel != nil {
-                    Circle()
-                        .fill(color)
-                        .frame(width: 8, height: 8)
-                }
-                statusStateText(current, detail: detail, color: color)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    private func statusStateText(_ current: PhasePresentation, detail: String?, color: Color) -> Text {
-        let dim = Text(detail ?? "").foregroundStyle(theme.pendingText)
-        guard current.actionLabel != nil else { return dim }
-        let state = Text(current.title).fontWeight(.semibold).foregroundStyle(color)
-        return detail == nil ? state : state + Text(" · ").foregroundStyle(theme.pendingText) + dim
-    }
-
-    /// Wherever the bar is narrower than a wide iPhone held sideways, the
-    /// status button takes a row of its own above the others: between four
-    /// glass buttons on a 402-point iPhone it was left about 40 points, its
-    /// icon alone. Measured on the whole bar, which doesn't change with
-    /// where the button goes.
-    ///
-    /// The larger text sizes need more room beside the others, but not a
-    /// row everywhere: held sideways, a second row took half the height of
-    /// the screen from the captions while the bar was wide enough for the
-    /// button's words beside the other four.
     private var usesAccessibilityStatusText: Bool {
         dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact
     }
@@ -2299,28 +2142,6 @@ struct LiveCaptionView: View {
         // Preserve room for the newest caption beneath warnings on narrow phones.
         return horizontalSizeClass == .compact ? .accessibility1 : .accessibility5
     }
-
-    private var statusOwnRow: Bool {
-        usesAccessibilityStatusText ||
-            barWidth < (dynamicTypeSize >= .xxLarge ? Self.statusInlineMinimumBarWidthLargeText : Self.statusInlineMinimumBarWidth)
-    }
-
-    /// Room for the four other buttons and a status button wide enough for
-    /// "Continue captions" beside them.
-    private static let statusInlineMinimumBarWidth: CGFloat = 600
-    /// The same from the larger text sizes up, where the bar's own text
-    /// stops growing (`.xxxLarge`): an iPhone Pro held sideways (about
-    /// 720 points of bar) keeps one row, an iPad's 688 and a mini's take two.
-    private static let statusInlineMinimumBarWidthLargeText: CGFloat = 700
-
-    /// How narrow a bar button's icon and name may get, before the glass
-    /// style's padding: room for the widest icon, the keyboard, at the
-    /// default text size. Four of them and the gaps then fit a 375-point
-    /// phone with room to spare.
-    private static let buttonMinimumWidth: CGFloat = 32
-    private static let barButtonMaximumWidth: CGFloat = 56
-    /// With the glass style's own padding, a target of at least 52 points.
-    private static let buttonMinimumHeight: CGFloat = 44
 
     private var microphoneDropAnnouncement: String {
         (viewModel.microphoneDrop.title ?? "") + ". " + MicrophoneDropNotice.detail(listening: viewModel.captionsAreRunning)
@@ -2349,7 +2170,7 @@ struct LiveCaptionView: View {
         if showingBigText { open.insert(.bigLetters) }
         if showingNameAlertForm { open.insert(.nameAlert) }
         if showingProblemMarked { open.insert(.problemMarked) }
-        if openedConversation != nil { open.insert(.savedConversation) }
+        if showingHistory || openedConversation != nil { open.insert(.savedConversation) }
         if namingSegment != nil { open.insert(.namingSpeaker) }
         if fixingWordFromSegment != nil { open.insert(.fixingWord) }
         if viewModel.backupOfferedAfterPairing { open.insert(.backupQuestion) }
@@ -2371,7 +2192,10 @@ struct LiveCaptionView: View {
         if covers.contains(.bigLetters) { showingBigText = false }
         if covers.contains(.nameAlert) { showingNameAlertForm = false }
         if covers.contains(.problemMarked) { showingProblemMarked = false }
-        if covers.contains(.savedConversation) { openedConversation = nil }
+        if covers.contains(.savedConversation) {
+            openedConversation = nil
+            showingHistory = false
+        }
         if covers.contains(.namingSpeaker) { namingSegment = nil }
         if covers.contains(.fixingWord) { fixingWordFromSegment = nil }
         RecordingOnScreen.shared.close(in: covers)
@@ -2510,31 +2334,6 @@ struct LiveCaptionView: View {
     }
 }
 
-/// A caption or a highlighted number can pass directly under each of these
-/// controls. Keep the same contrast floor as the jump-to-latest button.
-struct CaptionToolSurface: ViewModifier {
-    static let backingOpacity = 0.75
-    let theme: CaptionTheme
-    let solid: Bool
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        if solid {
-            content
-                .background(theme.background, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(theme.chrome, lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-        } else {
-            content
-                .background(theme.background.opacity(Self.backingOpacity), in: Capsule())
-                .ozenGlass(in: Capsule(), interactive: interactive, fallback: .thinMaterial, sheen: theme.controlSheen)
-        }
-    }
-}
-
 private struct ClosesSettings: ViewModifier {
     let trigger: Int
     @Binding var isShowing: Bool
@@ -2606,5 +2405,143 @@ private struct OnReflow: ViewModifier {
             .onChange(of: horizontal) { _, _ in action() }
             .onChange(of: vertical) { _, _ in action() }
             .onChange(of: typeSize) { _, _ in action() }
+    }
+}
+
+struct CaptionBarLayout: Layout {
+    let sideways: Bool
+    private let gap: CGFloat = 8
+
+    func widths(_ ideal: [CGFloat], in width: CGFloat) -> [CGFloat] {
+        let cell = max(1, (width - 3 * gap) / 4)
+        let widest = ideal.max() ?? 0
+        // Small type uses wider tracking. Leave room for that change
+        // and for rounding to the nearest screen pixel.
+        let minimum = max(44, (widest - 24) * 13 / 17 + 24 + 6)
+        if sideways || cell >= minimum {
+            return Array(repeating: cell, count: 4)
+        }
+        return Array(repeating: (width - gap) / 2, count: 2)
+    }
+
+    private func frames(_ children: Subviews, width: CGFloat) -> [CGRect] {
+        let columns = widths(children.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }, in: width)
+        let height = children.indices.map { i in
+            children[i].sizeThatFits(.init(width: columns[i % columns.count], height: nil)).height
+        }.max() ?? 60
+        return children.indices.map { i in
+            let col = i % columns.count
+            let x = columns.prefix(col).reduce(0, +) + CGFloat(col) * gap
+            return CGRect(x: x, y: i < columns.count ? 0 : height + 6, width: columns[col], height: height)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? max(44, $0) : nil } ?? subviews.reduce(3 * gap) { $0 + $1.sizeThatFits(.unspecified).width.rounded(.up) }
+        return CGSize(width: width, height: frames(subviews, width: width).last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (child, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
+            child.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                        proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+struct LandscapeStatusMessage: View {
+    let choices: [String]
+
+    init(text: String) { choices = [text] }
+    init(choices: [String]) { self.choices = choices }
+
+    // Measure the whole text at each size. The last choice still wraps
+    // freely if a future message needs more room.
+    func lines(at size: CGFloat, choice: Int = 0) -> some View {
+        Text(choices[choice])
+            .font(.system(size: size))
+            .multilineTextAlignment(.leading)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            lines(at: 15)
+            lines(at: 14)
+            lines(at: 13)
+            lines(at: 12)
+            if choices.count > 1 { lines(at: 12, choice: 1) }
+            if choices.count > 2 { lines(at: 12, choice: 2) }
+        }
+        .frame(maxHeight: 54, alignment: .bottomLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct LandscapeStatusControl: View {
+    let current: PhasePresentation
+    let message: String
+    let perform: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if current.action == .none {
+            ZStack {
+                Color.clear
+                if let progress = current.progress {
+                    ProgressView(value: progress).tint(.primary)
+                } else if current.isBusy && !reduceMotion {
+                    ProgressView()
+                }
+            }
+            .frame(height: 60)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(message)
+        } else {
+            Button(action: perform) {
+                if current.action == .resume {
+                    CaptionActionText(current: current, sideways: true)
+                } else {
+                    Text(current.landscapeAction)
+                        .font(.system(size: 17))
+                        .lineLimit(2)
+                        .minimumScaleFactor(13 / 17)
+                }
+            }
+            .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+            .accessibilityLabel(spokenButton(current.landscapeAction, message))
+            .accessibilityShowsLargeContentViewer()
+        }
+    }
+}
+
+struct CaptionActionText: View {
+    let current: PhasePresentation
+    let sideways: Bool
+
+    var body: some View {
+        let words = Text(current.actionWord).font(sideways ? .body : .title3)
+        if current.action == .resume {
+            ViewThatFits(in: .horizontal) {
+                words.fixedSize()
+                Text(current.actionWord).font(.system(size: 17)).fixedSize()
+                Text(current.actionWord).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            words.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct CaptionReadback<Transcript: View, Jump: View>: View {
+    @ViewBuilder let transcript: () -> Transcript
+    @ViewBuilder let jump: () -> Jump
+
+    var body: some View {
+        VStack(spacing: 0) {
+            transcript().clipped()
+            jump().layoutPriority(1)
+        }
     }
 }

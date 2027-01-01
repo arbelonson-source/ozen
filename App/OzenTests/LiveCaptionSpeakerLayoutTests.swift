@@ -9,6 +9,20 @@ import UIKit
 struct LiveCaptionSpeakerLayoutTests {
     private let column: CGFloat = 280
 
+    @Test func markedHeightAtUsualSize() {
+        for language in ["he", "en"] {
+            Localization.$override.withValue(language == "he" ? .hebrew : .english) {
+                for name in ["A", nil] {
+                    for strong in [false, true] {
+                        let plain = measure(row("123", language: language, name: name), at: .large, strong: strong)
+                        let marked = measure(row("123", language: language, name: name, marked: true), at: .large, strong: strong)
+                        #expect(abs(marked.height - plain.height) <= 12)
+                    }
+                }
+            }
+        }
+    }
+
     private enum Phase { case pending, provisional, settled }
 
     private func row(_ text: String, language: String, name: String? = nil, size: Double = 30, marked: Bool = false, phase: Phase = .settled) -> CaptionRow {
@@ -23,8 +37,10 @@ struct LiveCaptionSpeakerLayoutTests {
         )
     }
 
-    private func measure(_ row: CaptionRow, at type: DynamicTypeSize) -> CGSize {
-        let host = UIHostingController(rootView: row.environment(\.dynamicTypeSize, type))
+    private func measure(_ row: CaptionRow, at type: DynamicTypeSize, strong: Bool = false) -> CGSize {
+        var display = row.display
+        display.highContrastButtons = strong
+        let host = UIHostingController(rootView: row.environment(\.dynamicTypeSize, type).environment(\.ozenDisplay, display))
         return host.sizeThatFits(in: CGSize(width: column, height: .infinity))
     }
 
@@ -36,7 +52,11 @@ struct LiveCaptionSpeakerLayoutTests {
             let marked = measure(row(text, language: language, name: "A", size: size, marked: true), at: .accessibility5)
             #expect(abs(marked.width - column) <= 0.5)
             #expect(plain.height > 3 * CGFloat(size))
-            #expect(abs(marked.height - plain.height) <= 12, "\(language) plain \(plain), marked \(marked)")
+            let short = measure(row("A", language: language, name: "A", size: size), at: .accessibility5)
+            let labeled = measure(row("A", language: language, name: "A", size: size, marked: true), at: .accessibility5)
+            let headingGrowth = labeled.height - short.height
+            #expect(headingGrowth >= 44)
+            #expect(abs(marked.height - plain.height - headingGrowth) <= 1, "\(language) plain \(plain), marked \(marked)")
         }
     }
 

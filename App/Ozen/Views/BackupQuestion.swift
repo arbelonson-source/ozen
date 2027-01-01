@@ -69,11 +69,11 @@ struct BackupQuestionSheet: View {
             Button { answer(true) } label: {
                 WholeWordText(tr("להוריד גיבוי", "Download the backup"), style: .body, alignment: .center)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(OzenButtonStyle(kind: .main))
             Button(role: .cancel) { answer(false) } label: {
                 WholeWordText(tr("לא עכשיו", "Not now"), style: .body, alignment: .center)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(OzenButtonStyle(kind: .grey))
             .keyboardShortcut(.cancelAction)
         }
         .buttonBorderShape(.roundedRectangle)

@@ -53,6 +53,7 @@ struct BannerTitle: View {
 
     var body: some View {
         Text(text)
+            .bold()
             .font(BannerIconLayout.titleFont(text, room: room, at: dynamicTypeSize, style: style))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,18 +73,18 @@ struct BannerFrame<Content: View, Close: View>: View {
 
     var body: some View {
         if BannerIconLayout.iconAbove(at: dynamicTypeSize) {
-            ZStack(alignment: .topTrailing) {
+            VStack(alignment: .trailing, spacing: 0) {
                 content
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                close
+                close.fixedSize(horizontal: true, vertical: true)
             }
         } else {
             HStack(alignment: .top, spacing: 0) {
                 content
                     .padding(.leading, 16)
                     .padding(.vertical, 12)
-                close
+                close.fixedSize(horizontal: true, vertical: true)
             }
         }
     }
