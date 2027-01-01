@@ -66,6 +66,9 @@ public enum CaptionLayout {
                 if text[index] == "-" { hyphens.insert(index) }
             }
         }
+        for range in codeRanges(text) {
+            joined.formUnion(text[range].indices.filter { text[$0] == " " })
+        }
         for range in NumberEmphasis.ranges(in: text, languageCode: languageCode) {
             let spaces = text[range].indices.filter { text[$0] == " " }
             if spaces.count == 1 { joined.formUnion(spaces) }
@@ -117,7 +120,7 @@ public enum CaptionLayout {
     static let rightToLeftMark = "\u{200F}"
 
     /// A line copied to paste into a chat: the words as recognized, with
-    /// only its phone numbers and star codes isolated, as in a shared
+    /// its phone numbers, grouped codes and star codes isolated, as in a shared
     /// conversation, so a Hebrew chat doesn't turn "050 123 4567" around.
     public static func copiedText(_ text: String) -> String {
         marked(isolatingNumbers(text))
@@ -136,12 +139,12 @@ public enum CaptionLayout {
     /// "*" and "+" in "050 123 4567", "*2700" or "+972-3-1234567" have no
     /// direction of their own, and a right-to-left line drew them "4567
     /// 123 050", "2700*" and "972-3-1234567+" (checked with fribidi).
-    /// Each phone number and star code is kept whole, left to right, in an
+    /// Each phone number, grouped code and star code is kept whole, left to right, in an
     /// isolate: invisible, and the digits and what they dial are the same.
     static func isolatingNumbers(_ text: String) -> String {
         let whole = NSRange(text.startIndex..., in: text)
         let stars = (starCode?.matches(in: text, range: whole) ?? []).compactMap { Range($0.range, in: text) }
-        let ranges = (PhoneNumbers.matches(in: text).map(\.range) + stars).sorted { $0.lowerBound < $1.lowerBound }
+        let ranges = (PhoneNumbers.matches(in: text).map(\.range) + stars + codeRanges(text)).sorted { $0.lowerBound < $1.lowerBound }
         guard !ranges.isEmpty else { return text }
         var result = ""
         var rest = text.startIndex
@@ -150,6 +153,15 @@ public enum CaptionLayout {
             rest = range.upperBound
         }
         return result + text[rest...]
+    }
+
+    private static let groupedCode = try? NSRegularExpression(
+        pattern: #"(?<![\p{L}\d])(?:\u05D4?\u05E7\u05D5\u05D3|(?:\u0627\u0644)?\u0631\u0645\u0632|(?i:code|pin)):?\p{Zs}+(\d{2}(?:\p{Zs}+\d{2}){1,3})(?![\p{L}\d]|[\p{Zs}.,/-]+\d)"#
+    )
+
+    private static func codeRanges(_ text: String) -> [Range<String.Index>] {
+        let whole = NSRange(text.startIndex..., in: text)
+        return (groupedCode?.matches(in: text, range: whole) ?? []).compactMap { Range($0.range(at: 1), in: text) }
     }
 
     private static let starCode = try? NSRegularExpression(pattern: #"(?<![\d*])\*\d{2,6}(?!\d)"#)
