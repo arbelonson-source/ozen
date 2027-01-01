@@ -1,6 +1,7 @@
 {
  "about": "Cases for TranscriptFormats, what a recording turned into text is shared as, read by both OzenKitTests (TranscriptFormatsSharedCasesTests, Swift) and core TranscriptFormatsSharedCasesTest (Kotlin). clock: TranscriptFormats.clock(input). text and srt: TranscriptFormats.text and .srt of lines ([start seconds, end seconds, text] each) for the recording's language code. Invisible direction marks are written as \\u escapes. The expected answers were written from the Swift side and checked by the Kotlin one.",
  "cases": [
+  {"kind": "srt", "language": "he", "lines": [[1, 2, "קוד 12 34 56 עבור Zoom"]], "expected": "1\n00:00:01,000 --> 00:00:02,000\n\u200fקוד \u206612 34 56\u2069 עבור Zoom\n"},
   {"kind": "clock", "input": 0, "expected": "0:00"},
   {"kind": "clock", "input": 0.4, "expected": "0:00"},
   {"kind": "clock", "input": 9.99, "expected": "0:09"},

@@ -2334,17 +2334,21 @@ public struct TranscriptHistoryStore: Sendable {
     public static func exportStarredText(_ lines: [StarredLine], utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool = false) -> String {
         var blocks: [String] = []
         var currentSession: UUID?
+        var currentDate: String?
         var block: [String] = []
         for line in lines {
-            if line.sessionID != currentSession {
+            let at = line.fromRecording ? line.sessionStartedAt : line.segment.startTimestamp
+            let zone = line.utcOffsetSeconds(at: at) ?? offset(at)
+            let date = formattedDate(at, utcOffsetSeconds: zone)
+            if line.sessionID != currentSession || date != currentDate {
                 if !block.isEmpty { blocks.append(block.joined(separator: "\n")) }
                 // Two conversations on one day read apart by their names.
-                let date = formattedDate(line.sessionStartedAt, utcOffsetSeconds: line.utcOffsetSeconds ?? offset(line.sessionStartedAt))
+                currentDate = date
                 block = [namedHeading(title: line.sessionTitle, date: date) ?? date]
                 currentSession = line.sessionID
             }
             let time = line.recordingPosition.map(TranscriptFormats.clock)
-                ?? formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
+                ?? formattedClockTime(at, utcOffsetSeconds: zone)
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
             let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }
