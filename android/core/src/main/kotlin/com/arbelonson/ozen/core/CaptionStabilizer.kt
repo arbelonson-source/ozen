@@ -305,6 +305,11 @@ class CaptionStabilizer(
         return duplicate
     }
 
+    // The first update can already commit the head of the split.
+    internal fun prepareFinalSplit(id: UUID) {
+        liveAgreements.remove(id)
+    }
+
     private fun lastIndexOf(id: UUID): Int = stored.indexOfLast { it.id == id }
 
     /**

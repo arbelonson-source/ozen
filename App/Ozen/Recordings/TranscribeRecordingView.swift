@@ -200,8 +200,8 @@ struct TranscribeRecordingView: View {
                     Text(done.history.message)
                         .foregroundStyle(.readable(.orange))
                 }
-                if done.endMissing {
-                    Text(FileTranscription.Done.endMissingMessage)
+                if let notice = done.endNotice {
+                    Text(notice)
                         .foregroundStyle(.readable(.orange))
                 }
                 if let problem = done.stoppedBy {

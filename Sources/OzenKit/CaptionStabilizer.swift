@@ -224,6 +224,12 @@ public struct CaptionStabilizer: Sendable {
         self.silenceCommitThreshold = silenceCommitThreshold
     }
 
+    // A final can arrive before the split. Let it fill the still-open
+    // line without carrying forward any words held between previews.
+    mutating func prepareFinalSplit(id: UUID) {
+        liveAgreements[id] = nil
+    }
+
     /// The text to show for `token`: a final pass as it is, a live one with
     /// the words earlier passes agreed on held in place.
     private mutating func settled(_ token: TranscriptToken) -> String {

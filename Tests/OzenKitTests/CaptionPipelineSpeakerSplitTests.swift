@@ -39,6 +39,63 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(saved.segments.map(\.speakerClusterID) == speakers)
     }
 
+    @Test("a final price wins even after two agreeing previews", arguments: [" dollars", ""])
+    func correctedPrice(_ unit: String) async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let (a, b) = await knownSecondPerson(pipeline, engine, audio)
+        let draft = "the price is 15" + unit
+        let price = "the price is 50" + unit
+        let id = await startLine(pipeline, engine, audio, text: draft, voice: voiceA)
+        pipeline.handle(token: token(id, draft))
+        audio.push(voiceB)
+        #expect(await voicesRead(pipeline, audio))
+        pipeline.handle(token: token(id, price + " yes", final: true))
+        try checkSaved(pipeline, texts: ["hello", "hi", price, "yes"], speakers: [a, b, a, b])
+    }
+
+    @Test("a corrected preview held steady at the split cannot override the final")
+    func heldPriceAtSplit() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let id = await startLine(pipeline, engine, audio, text: "the price is 15 dollars", voice: voiceA)
+        pipeline.handle(token: token(id, "the price is 15 dollars"))
+        pipeline.handle(token: token(id, "the price is 50 dollars yes"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        try #require(await eventually { pipeline.segments.count == 2 })
+        let speakers = pipeline.segments.map(\.speakerClusterID)
+        pipeline.handle(token: token(id, "the price is 50 dollars yes", final: true))
+        try checkSaved(pipeline, texts: ["the price is 50 dollars", "yes"], speakers: speakers)
+    }
+
+    @Test("a corrected last word is not a reply before any reply words arrive")
+    func correctionBeforeReply() async throws {
+        let (pipeline, engine, audio) = await start()
+        defer { pipeline.stop() }
+        let (a, b) = await knownSecondPerson(pipeline, engine, audio)
+        let id = await startLine(pipeline, engine, audio, text: "the price is 15", voice: voiceA)
+        pipeline.handle(token: token(id, "the price is 15"))
+        pipeline.handle(token: token(id, "the price is 50"))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        #expect(await voicesRead(pipeline, audio))
+        #expect(pipeline.segments.count == 3)
+        pipeline.handle(token: token(id, "the price is 50 yes", final: true))
+        try checkSaved(pipeline, texts: ["hello", "hi", "the price is 50", "yes"], speakers: [a, b, a, b])
+    }
+
+    @Test("a direction mark cannot duplicate the price")
+    func markedPrice() async throws {
+        let (pipeline, _, _) = await start()
+        defer { pipeline.stop() }
+        let price = "the ticket costs 50 dollars"
+        let result = WhisperSegmentSummary(text: price + " the ticket costs \u{200F}50 dollars",
+                                           noSpeechProb: 0, avgLogprob: -0.1, compressionRatio: 3)
+        pipeline.handle(token: token(UUID(), WhisperResultFilter().acceptedText(from: [result]), final: true))
+        #expect(pipeline.segments.map(\.text) == [price])
+    }
+
     @Test("a known voice answers in one window and the reply first appears in the final")
     func knownReplyFirstInFinal() async throws {
         let (pipeline, engine, audio) = await start()

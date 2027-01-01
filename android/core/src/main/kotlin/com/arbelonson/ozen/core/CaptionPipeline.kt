@@ -1017,7 +1017,7 @@ class CaptionPipeline(
     private var pendingReplayOwed: Int? = null
 
     // Once hiding ends, a timed final can join a guest's answer to a
-    // hidden draft. Show the whole line if speech resumes after a pause.
+    // hidden draft. Only consider new words after speech resumes.
     // A longer timestamp alone can just be silence added by the engine.
     private fun hasReplyAfterReader(span: AudioSpan): Boolean {
         if (span.start < 0 || span.end <= span.start) return false
@@ -3346,30 +3346,31 @@ class CaptionPipeline(
         return start >= replayedSamples
     }
 
-    // An unchanged reply pins the cut when the final substitutes one word.
-    // A shorter match can otherwise put the corrected word on the reply.
+    // The engine may have already corrected the words while the preview
+    // still held an older version. Compare the final with the displayed head.
     private fun correctedSplitReply(id: UUID, text: String, route: LineSplit): String? {
         if (route.parts.size != 1) return null
         val cut = route.spoken.size
         val words = comparableWords(text)
         if (words.size != cut + route.reply.size ||
-            !route.reply.indices.all { route.reply[it].equals(words[cut + it], ignoreCase = true) } ||
-            route.spoken.indices.count { !route.spoken[it].equals(words[it], ignoreCase = true) } != 1
+            !route.reply.indices.all { route.reply[it].equals(words[cut + it], ignoreCase = true) }
         ) return null
 
         val raw = splitWords(text)
+        val reply = raw.drop(cut).joinToString(" ")
         val head = stabilizer.line(id)
         if (head != null && id !in handFixes && !visibility.withheld(id) &&
             segments.lastOrNull { it.id == id }?.text == head.text
         ) {
             val fixed = WordFixes.apply(settingsInUse?.wordFixes.orEmpty(), raw.take(cut).joinToString(" "))
+            if (comparableWords(head.text.lowercase()) == comparableWords(fixed.lowercase())) return reply
             val updated = stabilizer.reviseSplitHead(id, fixed)
             if (updated != null) {
                 upsert(updated)
                 if (!visibility.enabled) scanForKeywords(updated)
             }
         }
-        return raw.drop(cut).joinToString(" ")
+        return reply
     }
 
     private fun handleTokenInner(arrived: TranscriptToken) {
@@ -3398,8 +3399,8 @@ class CaptionPipeline(
             val line = lineSplits[incoming.utteranceID]?.target ?: incoming.utteranceID
             val waiting = lineVoices[line]
             if (waiting != null && (waiting.confirmedCluster != null || waiting.knownReplyPending())) {
-                // Twice: a line shows new words once two updates agree on them.
-                repeat(2) { handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false)) }
+                stabilizer.prepareFinalSplit(line)
+                handleTokenInner(incoming.copy(text = cleaned, isFinal = false, startsNewSpeakerTurn = false))
             }
             splitOnEndOfLine(incoming.utteranceID)
         }
@@ -3556,9 +3557,21 @@ class CaptionPipeline(
             languageCode = settingsInUse?.languageCode,
         )
         val previously = stabilizer.line(token.utteranceID)
-        if (token.isFinal && !incoming.isCutOff && !visibility.enabled && visibility.withheld(token.utteranceID) &&
-            span != null && hasReplyAfterReader(span)
-        ) visibility.showReply(token.utteranceID)
+        if (!visibility.enabled && visibility.withheld(token.utteranceID) && previously != null) {
+            // Keep the hidden draft as the comparison point through later previews.
+            if (!token.isFinal) return
+            if (!previously.isSettled && !incoming.isCutOff && span != null && hasReplyAfterReader(span)) {
+                val draft = comparableWords(previously.text)
+                val words = comparableWords(token.text)
+                if (draft.isNotEmpty() && words.size > draft.size &&
+                    draft.indices.all { draft[it].equals(words[it], ignoreCase = true) }
+                ) {
+                    val reply = splitWords(token.text).drop(draft.size).joinToString(" ")
+                    enriched = enriched.copy(text = reply, uncertainWords = enriched.uncertainWords.filter { reply.contains(it) })
+                    visibility.showReply(token.utteranceID)
+                }
+            }
+        }
         if (previously == null) {
             cutBeforeKeywordLine = incoming.continuesAfterCut?.takeIf { it == keywordLine }
             keywordLine = token.utteranceID
@@ -4031,7 +4044,7 @@ class CaptionPipeline(
     private fun alignedPosition(count: Int, prefix: List<String>, engineWords: List<String>): Int? {
         if (prefix.isEmpty()) return count
         val current = engineWords.joinToString(" ")
-        val aligned = wordsAfterOrNull(current, prefix)
+        val aligned = wordsAfterOrNull(current, prefix, speakerBoundary = true)
         val rest = (if (aligned != null) aligned.first else wordsAfterUnmatched(current, prefix)) ?: return null
         val position = engineWords.size - wordList(rest).size
         return if (position <= 0) count else position
@@ -6865,7 +6878,7 @@ class CaptionPipeline(
         }
 
         /** [wordsAfter], or null when [text] does not start like [cleared] closely enough to tell. */
-        internal fun wordsAfterOrNull(text: String, cleared: List<String>): Pair<String?, Int>? {
+        internal fun wordsAfterOrNull(text: String, cleared: List<String>, speakerBoundary: Boolean = false): Pair<String?, Int>? {
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
             val comparable = words.map { trimmingPunctuation(it) }
@@ -6891,7 +6904,9 @@ class CaptionPipeline(
             fun consider(clearedWords: Int, cut: Int) {
                 val cost = edits[clearedWords][cut]
                 if (cost > clearedWords / 3) return
-                if (bestEdits >= 0 && (bestEdits < cost || (bestEdits == cost && bestCut <= cut))) return
+                // A tied deletion would hand the replacement to the next speaker.
+                val replaces = speakerBoundary && cut == cleared.size
+                if (bestEdits >= 0 && (bestEdits < cost || (bestEdits == cost && !replaces && bestCut <= cut))) return
                 bestEdits = cost
                 bestCut = cut
                 bestClearedWords = clearedWords
