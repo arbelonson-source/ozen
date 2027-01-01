@@ -67,12 +67,15 @@ use the `classes` field.
 | Enter | Tests selected |
 | --- | --- |
 | Leave blank | A short smoke test suite |
-| `all` | The nightly selection, which [excludes](scripts/device-tests/run-instrument.sh) the `whisper` and `tour` packages |
+| `all` | The nightly selection, which [excludes](scripts/device-tests/run-instrument.sh) the screen tour and runs selected `whisper` tests |
 | `com.arbelonson.ozen.DiagnosticsScreenDeviceTest` | One class. Separate multiple classes or `Class#method` entries with commas. Use fully qualified class names. |
 | `com.arbelonson.ozen.StartupWaitDeviceTest` | Startup timing. Enter this class alone so the runner can prepare the app before launch. |
 | `com.arbelonson.ozen.StrictModeSessionDeviceTest#tenMinutesOfUseBreaksNoNewStrictModeRule` | The ten-minute StrictMode check. Select the method explicitly. |
 
-The `all` selection skips the startup timing and ten-minute StrictMode checks.
+The `all` selection runs startup alone, then checks model cancellation, CPU
+loading and Hebrew recognition before the general suite. Use `required` to
+run just these four tests. A missing or skipped result fails either selection.
+The ten-minute StrictMode check still needs an explicit selection.
 Even on a green run, look for skipped tests in **Count the tests that ran**.
 The [result check](scripts/device-tests/count-tests.py) fails if any test
 fails or stays unfinished, or if all tests are skipped. Each named class
@@ -80,10 +83,9 @@ or method must also have at least one completed test that was not skipped.
 
 Nightly runs and manual runs with a nonempty selection prepare the Base,
 Small and Hebrew models and a [Hebrew reading](scripts/device-test-reading/).
-If the recording is unavailable, tests that need it can be skipped.
-Some `whisper` tests expect `files/device-test/model.bin` in the app.
-The [runner](scripts/device-tests/run-instrument.sh) copies the models into
-`files/` under their original names, so it leaves that file missing.
+The runner links `files/device-test/model.bin` to the Hebrew model in `files/`.
+The required recognition check needs the recording. Speed and accuracy
+benchmarks stay separate.
 The separate [Nightly guards](.github/workflows/android-wer-nightly.yml)
 workflow runs `whisper.WerBaselineDeviceTest#ozen` to measure Hebrew accuracy.
 

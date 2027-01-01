@@ -217,11 +217,12 @@ count_test() {
     exit 1
   fi
 }
-count_test all 0 pass:1 pass:0 skip:1 skip:-4
-count_test all 1 pass:1 pass:0 other:1
-count_test all 1 pass:1 pass:0 pass:1
-count_test all 1 skip:1 skip:-3
+count_test Test 0 pass:1 pass:0 skip:1 skip:-4
+count_test Test 1 pass:1 pass:0 other:1
+count_test Test 1 pass:1 pass:0 pass:1
+count_test Test 1 skip:1 skip:-3
 count_test 'Test#one' 1 one:1 one:-4 two:1 two:0
 count_test 'Test#one' 0 one:1 one:0 two:1 two:-4
 
+python3 "$here/device-tests/test-required.py"
 echo "run-on-emulator: ok"
