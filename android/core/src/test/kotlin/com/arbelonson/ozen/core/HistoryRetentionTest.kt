@@ -240,6 +240,29 @@ class HistoryRetentionTest {
     @Test
     fun `a damaged alternate record does not lose a failed cleanup`() = retryWithNever("alternate")
 
+    @Test
+    fun `a warning about caption lines left behind stays when their retry record can't be read`() {
+        for (retention in listOf(HistoryRetention.Forever, HistoryRetention.Month)) {
+            val root = Files.createTempDirectory("ozen-retry-lost").toFile()
+            try {
+                val directory = File(root, "history")
+                val store = TranscriptHistoryStore(directory)
+                val journal = SessionJournal(File(root, "journal.log"), 60_000) { _, _ -> throw java.io.IOException("disk full") }
+                val old = conversation(40.0, 40.0)
+                assertTrue(store.save(old))
+                journal.append("PROBLEM MARKED: engine whisperKit model - lang he microphone - conversation ${old.id}", old.startedAt)
+                journal.append("  line (1): old", old.startedAt)
+                assertEquals(1, store.deleteConversations(NOW - 30 * DAY, journal = journal))
+                for (name in listOf(".pending-caption-removals", ".pending-caption-removals.recovery")) File(directory, name).writeText("broken")
+                TranscriptHistoryWriter(store).deleteExpiredNow(retention, NOW, emptySet(), journal)
+                assertTrue(journal.entries().any { it.text == "  line (1): old" })
+                assertTrue(store.expiryFailed, retention.name)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
     private fun retryWithNever(record: String) {
         val root = Files.createTempDirectory("ozen-retry").toFile()
         try {

@@ -4,7 +4,6 @@ import android.util.Log
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.ChunkedList
 import com.arbelonson.ozen.core.ConversationBreak
-import com.arbelonson.ozen.core.HistoryRetention
 import com.arbelonson.ozen.core.HistorySave
 import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.SessionJournal
@@ -89,15 +88,21 @@ class ConversationSaver(
     private val saveDone: () -> Unit = {},
     /** The diagnostics journal: the caption lines marked problems kept of a deleted conversation leave it with the conversation. */
     private val journal: SessionJournal? = null,
-    /** Runs after the journal lost lines, so a copy of it read earlier is dropped. */
+    /** Runs after a deletion took lines from the journal or marked sound, so a copy read earlier is dropped. */
     private val journalChanged: () -> Unit = {},
     /** Cached exports, each in its own folder. */
     private val sharedCopies: java.io.File? = null,
     /** Told of an autosave that failed; the autosave goes on with the next one. */
     private val onAutosaveError: (Throwable) -> Unit = { Log.w("ConversationSaver", "an autosave failed (${it.javaClass.name}), the next one will try again") },
     private val pendingLineIDs: () -> Set<UUID> = { emptySet() },
+    /** Runs on the main thread as the next conversation begins: a problem marked in it must not keep sound of the one before. */
+    private val forgetSound: () -> Unit = {},
 ) {
     private var id = UUID.randomUUID()
+        set(value) {
+            field = value
+            forgetSound()
+        }
     private var startedAt: Double? = null
     private var end: Pair<UUID, Double>? = null
     private var offset = 0
@@ -397,9 +402,8 @@ class ConversationSaver(
         val retention = settings().historyRetention
         val onScreen = protectedHistoryIDs()
         return withContext(io) {
-            deleteOldClips(retention, now)
             val removalsBefore = journalRemovals()
-            writer.deleteExpiredNow(retention, now, onScreen, journal).also { afterExpiry(it, removalsBefore) }
+            writer.deleteExpiredNow(retention, now, onScreen, journal, problemAudio).also { afterExpiry(it, removalsBefore) }
         }
     }
 
@@ -441,8 +445,8 @@ class ConversationSaver(
             closedLines = null
             if (id == this.id) forgetCurrent()
         }
-        writer.deleteNow(id, journal, deletedAt)
-        if (journal != null) journalChanged()
+        writer.deleteNow(id, journal, deletedAt, problemAudio)
+        journalChanged()
     }
 
     /**
@@ -528,7 +532,8 @@ class ConversationSaver(
             closed.clear()
             closedLines = null
             forgetCurrent()
-            deleted = writer.deleteAllInTurn()
+            problemAudio?.startOver()
+            deleted = writer.deleteAllInTurn(problemAudio)
         }
         deleted()
     }
@@ -840,9 +845,8 @@ class ConversationSaver(
         val retention = settings().historyRetention
         val onScreen = protectedHistoryIDs()
         scope.launch(io) {
-            deleteOldClips(retention, at)
             val removalsBefore = journalRemovals()
-            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal), removalsBefore)
+            afterExpiry(writer.deleteExpiredNow(retention, at, onScreen, journal, problemAudio), removalsBefore)
         }
     }
 
@@ -853,11 +857,6 @@ class ConversationSaver(
         if (deleted > 0 || journalRemovals() != removalsBefore) journalChanged()
         if (deleted == 0) return
         sharedCopies?.let(SharedFile::pruneAfterExpiry)
-    }
-
-    /** A marked problem's sound is her voice: it keeps no longer than her conversations do. */
-    private fun deleteOldClips(retention: HistoryRetention, now: Double) {
-        retention.cutoff(now)?.let { problemAudio?.deleteClips(olderThan = it) }
     }
 
     private companion object {

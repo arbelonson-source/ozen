@@ -43,3 +43,62 @@ struct CaptionScreenWidthTests {
         }
     }
 }
+
+extension CaptionScreenWidthTests {
+    @Test("Landscape keeps the whole fault above a normal row and leaves a caption", arguments: UILanguage.allCases)
+    func landscapeFaults(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let kinds: [EngineUnavailability.Kind] = [
+                .permissionDenied, .speechRecognitionRestricted, .languageNotSupportedOnDevice,
+                .modelDownloadFailed, .modelLoadFailed, .waitingForWiFi, .notEnoughStorage,
+                .cloudKeyNeeded, .cloudOutOfCredit, .cloudLanguageNotCovered, .noInternet,
+                .homeServerUnreachable, .homeServerRejected, .temporarilyUnavailable, .other
+            ]
+            var statuses = kinds.map { kind in
+                let why = EngineUnavailability(kind: kind, detail: "", downloadMegabytes: 1300, missingMegabytes: 1300)
+                let fault = PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: why)
+                return PhasePresentation(phase: .failed(fault), engine: .whisperKit, interruptedBySystem: false)
+            }
+            for kind in [PipelineFailure.Kind.microphonePermissionDenied, .audioSessionFailed, .noAudioInputs, .transcriptionStopped] {
+                statuses.append(PhasePresentation(phase: .failed(PipelineFailure(kind: kind, detail: "")), engine: .whisperKit, interruptedBySystem: false))
+            }
+            let wrong = EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.answeredWronglyPrefix + "bad_request")
+            let failure = PipelineFailure(kind: .engineUnavailable, detail: "", engineUnavailability: wrong)
+            for backup in [false, true] {
+                statuses.append(PhasePresentation(phase: .failed(failure), engine: .homeServer, interruptedBySystem: false, offerBackup: backup))
+            }
+            statuses.append(PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false, pausedForRecording: true, soundAlertsPaused: true))
+            let width: CGFloat = 667 - 24
+            for type in [DynamicTypeSize.large, .accessibility5] {
+                for status in statuses {
+                    let message = status.landscapeMessage(detail: status.detail, input: nil)
+                    #expect(message.contains(status.title))
+                    if let detail = status.detail { #expect(message.contains(detail)) }
+                    let full = LandscapeStatusMessage(text: message)
+                    let direction: LayoutDirection = language.isRightToLeft ? .rightToLeft : .leftToRight
+                    let notes = full.environment(\.dynamicTypeSize, type).environment(\.layoutDirection, direction)
+                    let smallest = full.lines(at: 12).environment(\.dynamicTypeSize, type).environment(\.layoutDirection, direction)
+                    let probe = UIHostingController(rootView: smallest)
+                    let natural = probe.sizeThatFits(in: CGSize(width: width, height: .infinity))
+                    let single = probe.sizeThatFits(in: CGSize(width: 10000, height: CGFloat.infinity))
+                    #expect(natural.height <= 3 * single.height + 1, "\(language) \(natural) \(message)")
+                    let size = UIHostingController(rootView: notes).sizeThatFits(in: CGSize(width: width, height: .infinity))
+                    #expect(size.height + 1 >= natural.height)
+                    #expect(size.width <= width + pixelRounding)
+                    #expect(size.height <= 3 * 21, "\(language) \(size) \(message)")
+                    #expect(status.needsLandscapeMessage)
+                    for strong in [false, true] {
+                        var display = DisplayPreferences.default
+                        display.highContrastButtons = strong
+                        let action = LandscapeStatusControl(current: status, message: message) {}
+                            .environment(\.dynamicTypeSize, type)
+                            .environment(\.ozenDisplay, display)
+                        let button = UIHostingController(rootView: action).sizeThatFits(in: CGSize(width: 156, height: CGFloat.infinity))
+                        #expect(abs(button.height - 60) <= pixelRounding)
+                        #expect(375 - size.height - button.height - 3 - 16 >= DisplayPreferences.maximumFontSize * 1.5)
+                    }
+                }
+            }
+        }
+    }
+}

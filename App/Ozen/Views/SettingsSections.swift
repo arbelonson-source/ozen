@@ -62,6 +62,7 @@ struct SettingsSectionsMenu: View {
             } label: {
                 Text(section.title)
             }
+            .accessibilityIdentifier("settingsSection-\(section)")
         }
     }
 
@@ -77,10 +78,9 @@ struct SettingsSectionsMenu: View {
             Text(tr("תפריט", "Menu"))
                 .font(.subheadline)
                 .bold(strong)
-                .padding(.vertical, 6)
-                .frame(minHeight: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+        .fixedSize()
         .menuOrder(.fixed)
         .accessibilityLabel(spokenButton(tr("תפריט", "Menu"), tr("חלקי ההגדרות", "Settings sections")))
         .accessibilityIdentifier("settingsSections")

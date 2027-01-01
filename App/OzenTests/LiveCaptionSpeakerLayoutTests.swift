@@ -12,9 +12,11 @@ struct LiveCaptionSpeakerLayoutTests {
     @Test func markedHeightAtUsualSize() {
         for language in ["he", "en"] {
             Localization.$override.withValue(language == "he" ? .hebrew : .english) {
-                let plain = measure(row("123", language: language, name: "A"), at: .large)
-                let marked = measure(row("123", language: language, name: "A", marked: true), at: .large)
-                #expect(abs(marked.height - plain.height) <= 12)
+                for name in ["A", nil] {
+                    let plain = measure(row("123", language: language, name: name), at: .large)
+                    let marked = measure(row("123", language: language, name: name, marked: true), at: .large)
+                    #expect(abs(marked.height - plain.height) <= 12)
+                }
             }
         }
     }

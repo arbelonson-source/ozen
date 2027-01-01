@@ -654,7 +654,7 @@ struct ScreenWordingTests {
         #expect(on.hasPrefix("השיחות נשמרות"))
         #expect(off.hasPrefix("שיחות חדשות לא נשמרות"))
         #expect(on.contains("2 MB") && off.contains("2 MB"))
-        #expect(HistoryView.savingFooter(saving: false, size: "2 MB", retention: .month).hasSuffix("נשמרות תמיד."))
+        #expect(HistoryView.savingFooter(saving: false, size: "2 MB", retention: .month).hasSuffix("נשמרות תמיד. קטעי קול שנשמרו בסימון בעיה נמחקים אחרי הזמן הזה, גם בשיחות האלה."))
     }
 
     @Test("delete all warns that starred and named conversations and the current one go too, for good")

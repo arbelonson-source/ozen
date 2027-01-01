@@ -1228,7 +1228,7 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .accessibilityLabel(tr("בחירת מיקרופון", "Choose microphone"))
+            .accessibilityLabel(spokenButton(tr("מיקרופון", "Microphone"), tr("בחירת מיקרופון", "Choose microphone")))
             .accessibilityValue(input?.portName ?? value)
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("micPickerButton")
@@ -1592,7 +1592,6 @@ struct SettingsView: View {
                     Spacer()
                     Text(tr("עריכה", "Edit"))
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())

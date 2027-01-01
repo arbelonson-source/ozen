@@ -39,6 +39,7 @@ struct SpeakerEnrollmentView: View {
                         recording?.cancel()
                         dismiss()
                     }
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 }
             }
             .alert(tr("ההקלטה קצרה או שקטה מדי", "The recording is too short or too quiet"), isPresented: $failed) {

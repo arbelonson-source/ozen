@@ -20,6 +20,7 @@ struct LiveCaptionView: View {
     /// them for its download, so it waits for a yes.
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
+    @State private var firstPastSoundBottom: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
     @State private var bannerIndicatorFlash = false
     @State private var namingSegment: TranscriptSegment?
@@ -257,19 +258,18 @@ struct LiveCaptionView: View {
     /// still while the bar slides in and out.
     private func bannerStripHeight(screen: CGFloat) -> CGFloat {
         let bar = foldSplit != nil ? 16 : controlBarHeight + 16
-        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
-    }
-
-    private var dangerSoundShown: Bool {
-        visibleSoundAlert?.event.importance == .critical ||
-            viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical }
+        let usual = BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar, fontSize: liveDisplay.fontSize)
+        guard !viewModel.awaySoundsShown.isEmpty else { return usual }
+        // Leave the entire first past sound above the scroll fade, including
+        // its time and dismissal. The transcript gives up space first.
+        return max(usual, min(bannerHeight, screen, firstPastSoundBottom + 28))
     }
 
     private func bannerStripMask(cutOff: Bool) -> some View {
         VStack(spacing: 0) {
             Color.black
             LinearGradient(colors: [.black, .black.opacity(0.25)], startPoint: .top, endPoint: .bottom)
-                .frame(height: cutOff && !dangerSoundShown ? 28 : 0)
+                .frame(height: cutOff ? 28 : 0)
         }
     }
 
@@ -297,6 +297,7 @@ struct LiveCaptionView: View {
                     ScrollViewReader { reader in
                         ScrollView {
                             topBanners
+                                .coordinateSpace(name: "bannerStack")
                                 .id("bannerTop")
                                 .background {
                                     GeometryReader { banners in
@@ -313,6 +314,9 @@ struct LiveCaptionView: View {
                         .scrollIndicatorsFlash(trigger: bannerIndicatorFlash)
                         .onChange(of: cutOff) { _, clipped in
                             if clipped && !reduceMotion { bannerIndicatorFlash.toggle() }
+                        }
+                        .onChange(of: viewModel.awaySoundsShown.first?.alert.id) { _, id in
+                            if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
                         }
                         .onChange(of: visibleSoundAlert?.id) { _, id in
                             if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
@@ -340,7 +344,7 @@ struct LiveCaptionView: View {
                     .font(.headline.monospacedDigit())
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: false))
+                    .background(theme.background)
                     .foregroundStyle(theme.chrome)
                     .frame(maxHeight: .infinity, alignment: .center)
                     .padding(captionsPadding)
@@ -482,6 +486,13 @@ struct LiveCaptionView: View {
                             viewModel.dismissSoundAlert(id: away.alert.id)
                         }
                         viewModel.closeAwaySound(id: away.alert.id)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named("bannerStack")).maxY
+                } action: { bottom in
+                    if away.alert.id == viewModel.awaySoundsShown.first?.alert.id {
+                        firstPastSoundBottom = bottom
                     }
                 }
                 .padding(.horizontal, away.alert.event.importance == .critical ? -16 : 0)
@@ -1124,7 +1135,7 @@ struct LiveCaptionView: View {
     private func captionLine(index: Int, segment: TranscriptSegment, slots: SpeakerColorSlots) -> some View {
         let name = viewModel.display.showSpeakerNames && segment.speakerClusterID != nil
             ? viewModel.displayName(for: segment) : nil
-        return CaptionRow(
+        let row = CaptionRow(
             segment: segment,
             speakerName: name,
             speakerSlots: slots,
@@ -1144,6 +1155,8 @@ struct LiveCaptionView: View {
             languageCode: segment.languageCode(orCurrent: viewModel.settings.languageCode),
             onAskToRepeat: viewModel.canSay(LiveCaptionViewModel.repeatRequest) ? { viewModel.askToRepeat() } : nil
         )
+        return row
+        .padding(.top, index == firstDrawnIndex ? row.headingInset : 0)
         .id(segment.id)
         .accessibilityFocused($focusedLine, equals: segment.id)
         // No plain-tap action on the words: a finger brushing the text while reading, or
@@ -1333,7 +1346,7 @@ struct LiveCaptionView: View {
                     .padding(.vertical, 10)
                     // A target a shaky finger finds at any text size.
                     .frame(minHeight: 48)
-                    .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
+                    .background(theme.background)
             }
             .buttonStyle(OzenButtonStyle())
             .foregroundStyle(theme.chrome)
@@ -1803,7 +1816,7 @@ struct LiveCaptionView: View {
                 .padding(.vertical, 10)
                 // A target a shaky finger finds at any text size.
                 .frame(minHeight: 48)
-                .modifier(CaptionToolSurface(theme: theme, solid: solidControls, interactive: true))
+                .background(theme.background)
         }
         .buttonStyle(OzenButtonStyle())
         .foregroundStyle(theme.chrome)
@@ -1938,8 +1951,14 @@ struct LiveCaptionView: View {
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
         return VStack(spacing: sideways ? 3 : 5) {
             if sideways {
-                statusNotes(presentation, sideways: true)
-                    .dynamicTypeSize(...DynamicTypeSize.large)
+                if presentation.needsLandscapeMessage {
+                    LandscapeStatusMessage(text: landscapeMessage(presentation))
+                        .foregroundStyle(presentation.warningInk)
+                        .accessibilityHidden(true)
+                } else {
+                    statusNotes(presentation, sideways: true)
+                        .dynamicTypeSize(...DynamicTypeSize.large)
+                }
             } else {
                 Divider()
             }
@@ -2014,6 +2033,10 @@ struct LiveCaptionView: View {
         return input.portName
     }
 
+    private func landscapeMessage(_ current: PhasePresentation) -> String {
+        current.landscapeMessage(detail: statusDetail(current) ?? current.detail, input: externalInput)
+    }
+
     private func statusNotes(_ current: PhasePresentation, sideways: Bool) -> some View {
         let showTitle = current.actionLabel != nil || current.action == .retry
         let reason = failureReason(current)
@@ -2033,7 +2056,7 @@ struct LiveCaptionView: View {
             }
             if let detail {
                 Text(detail)
-                    .lineLimit(verticalSizeClass == .compact ? 2 : nil)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
@@ -2048,7 +2071,11 @@ struct LiveCaptionView: View {
         let reason = failureReason(current)
         return VStack(spacing: 3) {
             if !sideways { statusNotes(current, sideways: false) }
-            if current.action == .none {
+            if sideways && current.needsLandscapeMessage {
+                LandscapeStatusControl(current: current, message: landscapeMessage(current)) {
+                    perform(current.action)
+                }
+            } else if current.action == .none {
                 HStack {
                     if current.isBusy && current.progress == nil && !reduceMotion { ProgressView() }
                     Text(current.title).font(.headline).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
@@ -2067,7 +2094,7 @@ struct LiveCaptionView: View {
                     .accessibilityHint(reason.isEmpty ? current.stateDetail ?? "" : "")
                     .accessibilityShowsLargeContentViewer()
             }
-            if let progress = current.progress {
+            if !sideways, let progress = current.progress {
                 ProgressView(value: progress).tint(.primary).frame(maxWidth: 260).accessibilityHidden(true)
             }
         }
@@ -2288,19 +2315,6 @@ struct LiveCaptionView: View {
     }
 }
 
-/// A caption or a highlighted number can pass directly under each of these
-/// controls. Keep the same contrast floor as the jump-to-latest button.
-struct CaptionToolSurface: ViewModifier {
-    static let backingOpacity = 0.75
-    let theme: CaptionTheme
-    let solid: Bool
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        content.background(theme.background)
-    }
-}
-
 private struct ClosesSettings: ViewModifier {
     let trigger: Int
     @Binding var isShowing: Bool
@@ -2412,6 +2426,64 @@ struct CaptionBarLayout: Layout {
         for (child, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
             child.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                         proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+struct LandscapeStatusMessage: View {
+    let text: String
+
+    // Measure the whole text at each size. The last choice still wraps
+    // freely if a future message needs more room.
+    func lines(at size: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: size))
+            .multilineTextAlignment(.leading)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            lines(at: 15)
+            lines(at: 14)
+            lines(at: 13)
+            lines(at: 12)
+        }
+        .frame(maxHeight: 54, alignment: .bottomLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct LandscapeStatusControl: View {
+    let current: PhasePresentation
+    let message: String
+    let perform: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if current.action == .none {
+            ZStack {
+                Color.clear
+                if let progress = current.progress {
+                    ProgressView(value: progress).tint(.primary)
+                } else if current.isBusy && !reduceMotion {
+                    ProgressView()
+                }
+            }
+            .frame(height: 60)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(message)
+        } else {
+            Button(action: perform) {
+                Text(current.landscapeAction)
+                    .font(.system(size: 17))
+                    .lineLimit(2)
+                    .minimumScaleFactor(13 / 17)
+            }
+            .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+            .accessibilityLabel(spokenButton(current.landscapeAction, message))
+            .accessibilityShowsLargeContentViewer()
         }
     }
 }

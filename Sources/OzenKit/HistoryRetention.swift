@@ -57,8 +57,9 @@ extension TranscriptHistoryStore {
         inactiveBefore cutoff: TimeInterval,
         protecting protected: Set<UUID> = [],
         journal: SessionJournal? = nil,
+        clips: ProblemAudioStore? = nil,
         log: (String) -> Void = { _ in }
     ) -> Set<UUID> {
-        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, log: log).ids
+        deleteExpiredFiles(before: cutoff, protecting: protected, onlyDamaged: false, journal: journal, clips: clips, log: log).ids
     }
 }

@@ -129,6 +129,7 @@ struct StarredLinesView: View {
                     ) {
                         Text(tr("שיתוף", "Share"))
                     }
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 }
             }
         }

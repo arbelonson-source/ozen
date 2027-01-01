@@ -69,28 +69,62 @@ struct CaptionRow: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var uncertainty: some View {
+    private func uncertainty(at size: Double) -> some View {
         Button {
             onAskToRepeat?()
         } label: {
-            Text(tr("לא ברור", "Unclear")).font(.system(size: headingSize)).fixedSize(horizontal: false, vertical: true)
+            Text(tr("לא ברור", "Unclear")).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(OzenButtonStyle(kind: .uncertainty))
         .allowsHitTesting(onAskToRepeat != nil)
     }
 
+    private var unnamed: Bool { !showsSpeakerLabel || speakerName == nil }
+
+    // Use part of the gap between captions for the heading. The first
+    // visible row has no preceding gap, so its caller restores that inset.
+    var headingInset: CGFloat {
+        guard unnamed, isUncertain || !heading.isEmpty else { return 0 }
+        return min(max(12, display.fontSize * 0.6) - 5, headingSize * 1.25 - 9)
+    }
+
+    private func marks(at size: Double) -> some View {
+        HStack(spacing: 6) {
+            if !heading.isEmpty {
+                Text(heading)
+                    .font(.system(size: size, weight: isKeywordHit ? .bold : .semibold))
+                    .foregroundStyle(isKeywordHit ? theme.text : grey)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if isUncertain {
+                uncertainty(at: size)
+                    .padding(.vertical, display.usesHighContrastButtons(system: contrast == .increased) ? 0 : -max(0, (44 - size * 1.25) / 2))
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if isUncertain {
+            if unnamed && (isUncertain || !heading.isEmpty) {
+                ViewThatFits(in: .horizontal) {
+                    marks(at: headingSize)
+                    marks(at: max(15, headingSize * 0.8))
+                    marks(at: max(15, headingSize * 0.6))
+                    marks(at: 15)
+                }
+                .frame(minHeight: headingSize * 1.25)
+                .padding(.top, -headingInset)
+            } else if isUncertain {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
                         if !heading.isEmpty { speaker.fixedSize() }
                         Spacer(minLength: 8)
-                        uncertainty.fixedSize()
+                        uncertainty(at: headingSize).fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         if !heading.isEmpty { speaker }
-                        uncertainty.frame(maxWidth: .infinity, alignment: .trailing)
+                        uncertainty(at: headingSize).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
             } else if !heading.isEmpty {
@@ -363,7 +397,7 @@ struct SoundAlertBanner: View {
         Group {
             VStack(alignment: .leading, spacing: 4) {
                 BannerTitle(alert.event.name, style: .sound)
-                Text(heardWhileAway ?? (alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                Text((alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .opacity(BannerPalette.subtitleOpacity)
@@ -375,17 +409,35 @@ struct SoundAlertBanner: View {
 
     var body: some View {
         Button(action: onDismiss) {
-            BannerFrame {
-                soundAndTime
-            } close: {
-                Text(tr("סגירה", "Close")).font(.headline.bold()).padding(.horizontal, 12).padding(.vertical, 8)
+            let close = Text(tr("סגירה", "Close")).font(.headline.bold()).padding(.horizontal, 12).padding(.vertical, 8)
+            Group {
+                if let heardWhileAway {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 4) {
+                            Text(heardWhileAway)
+                                .font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            close.fixedSize()
+                        }
+                        Text(alert.event.name)
+                            .font(.title2.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                } else {
+                    BannerFrame { soundAndTime } close: { close }
+                }
             }
             .frame(maxWidth: .infinity)
             .alertBand(critical: alert.event.importance == .critical)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert))
+        .accessibilityLabel((heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert)) + ", " + tr("סגירה", "Close"))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
 }

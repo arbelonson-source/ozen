@@ -34,4 +34,21 @@ struct SoundAlertReadingLayoutTests {
             }
         }
     }
+
+    @Test("A past sound fits above the scroll fade even on the short side of a small phone", arguments: UILanguage.allCases)
+    func pastSounds(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            for event in SoundEventCatalog.events {
+                let alert = SoundAlert(event: event, confidence: 1, timestamp: 0)
+                let view = SoundAlertBanner(alert: alert, heardAt: "11:59 PM", onDismiss: {})
+                    .environment(\.dynamicTypeSize, .accessibility5)
+                let host = UIHostingController(rootView: view)
+                for (available, height) in [(width, CGFloat(568)), (CGFloat(536), CGFloat(320))] {
+                    let size = host.sizeThatFits(in: CGSize(width: available, height: .infinity))
+                    #expect(size.width <= available + 1)
+                    #expect(size.height + 8 + 28 + 44 <= height, "\(language) \(event.name) \(size)")
+                }
+            }
+        }
+    }
 }

@@ -212,7 +212,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "Your home computer’s Ozen is out of date. Download the setup again and run it. If someone else set it up, ask them. On Linux, get the newer files first.",
         updateTitle: "Your home computer’s Ozen is out of date. Download the setup again and run it.",
         updateHelp: "How to update the computer", micTitle: "disconnected",
-        alarm: "Attention! Smoke detector", alarmAnnounced: "Attention! Smoke detector", pill: "Speaker 1 said: שני כדורים",
+        alarm: "Attention! Smoke detector, Close", alarmAnnounced: "Attention! Smoke detector", pill: "Speaker 1 said: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "Dana", noam: "Dana Abrahami", summary: "Summary", numbers: "Numbers mentioned"
     )
 
@@ -221,7 +221,7 @@ final class VoiceOverWalkUITests: XCTestCase {
         updateSpoken: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו. אם מישהו עזר בהתקנה, כדאי לבקש עזרה שוב. ב־Linux מורידים קודם את הקבצים החדשים.",
         updateTitle: "התוכנה של אוזן במחשב בבית לא מעודכנת. צריך להוריד שוב את קובץ ההתקנה ולהריץ אותו.",
         updateHelp: "איך מעדכנים את המחשב", micTitle: "התנתק",
-        alarm: "שימו לב! גלאי עשן", alarmAnnounced: "שימו לב! גלאי עשן", pill: "דובר 1 — נאמר: שני כדורים",
+        alarm: "שימו לב! גלאי עשן, סגירה", alarmAnnounced: "שימו לב! גלאי עשן", pill: "דובר 1 — נאמר: שני כדורים",
         settingsRowHistory: "historyRow", search: "10:30", dana: "דנה", noam: "דנה אברהמי", summary: "סיכום", numbers: "מספרים שנאמרו"
     )
 
@@ -673,13 +673,14 @@ final class VoiceOverWalkUITests: XCTestCase {
     func testWalkLoadingConversationHebrew() { loadingConversation(Self.hebrew, name: "loading-he") }
 
     private func monoxideAlarm(_ words: Words, name: String) {
-        let label = words.rightToLeft ? "שימו לב! גלאי פחמן חד-חמצני" : "Attention! Carbon monoxide alarm"
+        let announcement = words.rightToLeft ? "שימו לב! גלאי פחמן חד-חמצני" : "Attention! Carbon monoxide alarm"
+        let label = announcement + ", " + words.close
         let app = launch(words.variant, walk: "monoxideAlarm", name: name)
         XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 20), "\(name): no alarm banner reads '\(label)'")
         let found = walk(app, name)
         XCTAssertEqual(found.filter { $0.label == label }.count, 1, "\(name): the alarm is not read once")
         XCTAssertTrue(found.first { $0.label == label }?.isButton == true, "\(name): the alarm banner is not a button")
-        expectAnnouncement(label, name, gated: true)
+        expectAnnouncement(announcement, name, gated: true)
     }
 
     func testWalkMonoxideAlarmEnglish() { monoxideAlarm(Self.english, name: "monoxide-en") }
@@ -928,5 +929,74 @@ final class VoiceOverWalkUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         take("showBigText", name)
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 10), "\(name): the pad does not open once nothing is in the way")
+    }
+}
+
+extension VoiceOverWalkUITests {
+    /// A button with a custom spoken name can still have visible text
+    /// children. Check the words themselves, including in right-to-left UI.
+    private func checkButtonWords(_ app: XCUIApplication, _ language: String) throws {
+        let root = try app.snapshot()
+        var buttons = 0
+        func visit(_ node: XCUIElementSnapshot, button: XCUIElementSnapshot? = nil) {
+            if node.elementType == .keyboard || node.elementType == .statusBar { return }
+            guard node.frame.intersects(root.frame) else { return }
+            var owner = button
+            // The toolbar can nest an unnamed system button inside the
+            // named control. Its text belongs to the enclosing button.
+            if node.elementType == .button, !node.label.isEmpty {
+                buttons += 1
+                owner = node
+            } else if node.elementType == .staticText, let button, !node.label.isEmpty {
+                let spoken = button.label + " " + (button.value as? String ?? "")
+                XCTAssertTrue(spoken.localizedCaseInsensitiveContains(node.label),
+                              "\(language) \(button.identifier) shows ‘\(node.label)’ but says ‘\(spoken)’")
+            }
+            for child in node.children { visit(child, button: owner) }
+        }
+        visit(root)
+        XCTAssertGreaterThan(buttons, 0, language)
+    }
+
+    // One walk, batched to stay inside the simulator's per-test timeout.
+    func testButtonWordsGroup1() throws { try checkLanguages(["german", "hebrew", "english"]) }
+    func testButtonWordsGroup2() throws { try checkLanguages(["arabic", "russian", "amharic"]) }
+    func testButtonWordsGroup3() throws { try checkLanguages(["french", "spanish", "ukrainian"]) }
+    func testButtonWordsGroup4() throws { try checkLanguages(["portuguese", "chineseSimplified", "hindi"]) }
+
+    private func checkLanguages(_ languages: [String]) throws {
+        executionTimeAllowance = 240
+        for language in languages {
+            let app = launch("english", walk: "searchControls,savedVoices", name: "words-\(language)", extra: [
+                "-uiTestUILanguage", language, "-uiTestAwaySound", "carbon_monoxide_alarm", "-uiTestDelayBarRehide", "-uiTestPaused"
+            ])
+            defer { app.terminate() }
+            let alarm = app.buttons["awaySoundBanner"].firstMatch
+            XCTAssertTrue(alarm.waitForExistence(timeout: 10))
+            try checkButtonWords(app, language)
+            openSettings(app)
+            let menu = app.buttons["settingsSections"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            try checkButtonWords(app, language)
+            menu.tap()
+            app.buttons["settingsSection-speakers"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["addSpeakerButton"].firstMatch.waitForExistence(timeout: 5))
+            try checkButtonWords(app, language)
+            menu.tap()
+            app.buttons["settingsSection-history"].firstMatch.tap()
+            app.descendants(matching: .any)["historyRow"].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["historyScreen"].firstMatch.waitForExistence(timeout: 5))
+            try checkButtonWords(app, language)
+            let search = app.searchFields.firstMatch
+            if !search.exists { app.swipeDown() }
+            search.tap()
+            search.typeText("714")
+            let row = app.descendants(matching: .any).matching(identifier: "conversationRow")
+                .matching(NSPredicate(format: "label CONTAINS '714'")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            XCTAssertTrue(app.buttons["previousMatchButton"].firstMatch.waitForExistence(timeout: 8))
+            try checkButtonWords(app, language)
+        }
     }
 }

@@ -45,27 +45,6 @@ struct CaptionTheme {
         preferredScheme = theme == .matchPhone ? nil : colorScheme
     }
 
-    struct ControlColors {
-        let accent: Color
-        let fill: Color
-        let label: Color
-        let badgeTop: Color
-        let badgeBottom: Color
-    }
-
-    func controlColors(for mode: CaptionWelcome, solid: Bool) -> ControlColors? {
-        guard !solid, mode == .idle || mode == .listening || mode == .paused else { return nil }
-        switch choice {
-        case .ocean:
-            return ControlColors(accent: numberText, fill: mode == .listening ? OzenPalette.oceanSky : numberText,
-                                 label: background, badgeTop: OzenPalette.tealFill, badgeBottom: background)
-        case .paper:
-            return ControlColors(accent: numberText, fill: mode == .listening ? chrome : numberText,
-                                 label: .white, badgeTop: numberText, badgeBottom: chrome)
-        default: return nil
-        }
-    }
-
     static func name(for theme: DisplayPreferences.Theme) -> String {
         switch theme {
         case .dark: return tr("לבן על שחור", "White on black")

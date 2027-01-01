@@ -76,6 +76,13 @@ enum VoiceOverWalkFixtures {
         if steps.contains("installExpiry") {
             InstallExpiryStatus.shared.seedForScreenshots(expiresAt: Date().addingTimeInterval(20 * 3_600))
         }
+        if steps.contains("searchControls") {
+            var record = longConversation()
+            for index in record.segments.indices where index.isMultiple(of: 10) {
+                record.segments[index].text = "714"
+            }
+            _ = try? viewModel.historyStore.save(record)
+        }
         if steps.contains("longHistory") {
             _ = try? viewModel.historyStore.save(longConversation())
         }

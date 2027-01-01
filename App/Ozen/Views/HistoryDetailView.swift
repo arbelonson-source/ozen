@@ -357,7 +357,8 @@ struct HistoryDetailView: View {
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(title)
+        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+        .accessibilityLabel(spokenButton(tr("הבא", "Next"), spokenButton(count, title)))
     }
 
     @ToolbarContentBuilder
@@ -369,10 +370,10 @@ struct HistoryDetailView: View {
                         step(backwards: true)
                     } label: {
                         Text(tr("הקודם", "Previous"))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(isSearch ? tr("התוצאה הקודמת", "Previous match") : tr("השורה המסומנת הקודמת", "Previous starred line"))
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                    .accessibilityIdentifier("previousMatchButton")
+                    .accessibilityLabel(spokenButton(tr("הקודם", "Previous"), isSearch ? tr("התוצאה הקודמת", "Previous match") : tr("השורה המסומנת הקודמת", "Previous starred line")))
                 }
                 nextMatchButton
             }

@@ -17,7 +17,6 @@ struct TypeToSpeakView: View {
     /// Keep the last spoken draft available even while typing the next one.
     @State private var lastTyped: String?
     @State private var replayShown = false
-    @State private var replayTurns = 0
     @State private var editingPhrases = false
     @State private var showingBigText = false
     /// Read once a second while the screen is open: phrases are said on
@@ -395,7 +394,6 @@ struct TypeToSpeakView: View {
         return layout {
             Button {
                 guard viewModel.speak(phrase) else { return }
-                if !reduceMotion { replayTurns += 1 }
             } label: {
                 Group {
                     Text(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
@@ -445,21 +443,6 @@ struct TypeToSpeakView: View {
         // right after speaking otherwise meant retyping the whole
         // sentence. Matches the full-screen big-text pad, which never
         // clears itself either (see `BigTextView`).
-    }
-}
-
-private struct ReplySpeechPulse: View {
-    @State private var expanded = false
-
-    var body: some View {
-        Circle()
-            .strokeBorder(lineWidth: 1.5)
-            .scaleEffect(expanded ? 1.55 : 0.8)
-            .opacity(expanded ? 0 : 0.85)
-            .allowsHitTesting(false)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.32)) { expanded = true }
-            }
     }
 }
 

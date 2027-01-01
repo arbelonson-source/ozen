@@ -580,7 +580,7 @@ fun HistoryScreen(
             onDismissRequest = { pendingRetentionValue = null },
             title = { Text(HistoryTexts.expiryWarning(choice.expiringCount(list.summaries, now, list.damagedDates) ?: 0)) },
             text = {
-                val kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+                val kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.") + " " + HistoryTexts.clipsExpireNote()
                 DialogText(if (cutoff != null && list.damagedDates.any { it < cutoff }) {
                     tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept
                 } else kept)

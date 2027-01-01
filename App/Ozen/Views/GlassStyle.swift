@@ -30,7 +30,6 @@ enum OzenPalette {
     static let sky = ink
     static let tealFill = Color.black
     static let skyFill = Color.black
-    static let oceanSky = Color.white
     static let barOpacity = 1.0
 }
 
@@ -85,7 +84,7 @@ struct OzenButtonStyle: ButtonStyle {
             .frame(minWidth: 44, maxWidth: wide || row ? .infinity : nil, minHeight: height, alignment: row ? .leading : .center)
             .background(filled ? ink : (strong ? .clear : normalBackground(in: scheme)), in: shape)
             .overlay {
-                if strong && !row && !filled && kind != .toolbar {
+                if strong && !row && !filled {
                     shape.strokeBorder(ink, lineWidth: 2).allowsHitTesting(false)
                 }
             }

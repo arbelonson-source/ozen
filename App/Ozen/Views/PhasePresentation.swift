@@ -74,6 +74,26 @@ struct PhasePresentation {
         spokenButton(actionWord, actionLabel ?? title)
     }
 
+    var needsLandscapeMessage: Bool {
+        actionLabel == nil || action == .retrySounds || stateDetail != nil
+    }
+
+    var landscapeAction: String {
+        switch action {
+        case .openSystemSettings: tr("פתיחת הגדרות הטלפון", "Open phone settings")
+        case .openBackupSettings: tr("הוספת גיבוי", "Add backup")
+        case .openEngineSettings: tr("הגדרות", "Settings")
+        case .confirmCellularDownload: tr("להוריד עכשיו", "Download now")
+        case .stopSpeaking: tr("עצירה", "Stop")
+        case .none: ""
+        default: actionWord
+        }
+    }
+
+    func landscapeMessage(detail: String?, input: String?) -> String {
+        [title, detail, input].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     var actionWord: String {
         switch action {
         case .start: tr("התחלה", "Start")

@@ -105,41 +105,6 @@ struct OzenGlassAppearanceTests {
         }
     }
 
-    @Test("Ordinary caption controls match Ocean and Paper while alerts and solid controls keep their own colors")
-    func themedControls() throws {
-        for choice in DisplayPreferences.Theme.allCases {
-            let theme = CaptionTheme(choice)
-            for mode in [CaptionWelcome.listening, .paused, .idle, .preparing, .other] {
-                #expect(theme.controlColors(for: mode, solid: true) == nil)
-                let palette = theme.controlColors(for: mode, solid: false)
-                guard choice == .ocean || choice == .paper, mode != .preparing, mode != .other else {
-                    #expect(palette == nil)
-                    continue
-                }
-                let colors = try #require(palette)
-                #expect(colors.accent == theme.numberText)
-                let pause = choice == .paper ? theme.chrome : OzenPalette.oceanSky
-                #expect(colors.fill == (mode == .listening ? pause : theme.numberText))
-                #expect(colors.label == (choice == .paper ? Color.white : theme.background))
-                let fill = rgb(colors.fill, in: theme.colorScheme)
-                #expect(ContrastRatio.between(rgb(colors.label, in: theme.colorScheme), fill) >= 7)
-                for color in [colors.badgeTop, colors.badgeBottom] {
-                    #expect(ContrastRatio.between(rgb(color, in: theme.colorScheme), BannerPalette.white) >= 5)
-                }
-                let background = CaptionColors.look(for: choice).background
-                let accent = rgb(colors.accent, in: theme.colorScheme)
-                for behind in [CaptionColors.black, CaptionColors.white] {
-                    let a = OzenPalette.barOpacity
-                    let bar = (background.red * a + behind.red * (1 - a),
-                               background.green * a + behind.green * (1 - a),
-                               background.blue * a + behind.blue * (1 - a))
-                    #expect(ContrastRatio.between(accent, bar) >= 4.5)
-                    #expect(ContrastRatio.between(fill, bar) >= 3)
-                }
-            }
-        }
-    }
-
     @Test func plainButtonsAcrossThemes() {
         for scheme in [ColorScheme.light, .dark] {
             let ink = rgb(OzenPalette.ink, in: scheme)

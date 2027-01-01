@@ -87,6 +87,7 @@ struct VocabularyView: View {
                     editing = false
                     withAnimation(reduceMotion ? nil : .default) { editMode = editMode.isEditing ? .inactive : .active }
                 }
+                .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 .disabled(!editMode.isEditing && viewModel.vocabulary.isEmpty && viewModel.wordFixes.isEmpty)
             }
         }

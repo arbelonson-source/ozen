@@ -56,7 +56,9 @@ struct LiveCaptionRowLayoutTests {
             let all = rowSize(word, language: language, size: size, keyword: true, moreMarks: true)(upper)
             let more = all.height - important.height
             #expect(important.height > one.height)
-            #expect(more >= 44)
+            #expect(marked.height <= plain.height + 12)
+            #expect(abs(marked.height - bell.height) <= 1)
+            #expect(abs(more) <= 1)
             #expect(abs(marked.height - plain.height - (all.height - one.height)) <= 1)
             #expect(markedSize(lower).height - marked.height >= CGFloat(size) / 2)
             #expect(abs(marked.height - bell.height - more) <= 1, "\(language) with all three marks: \(marked), with Important: \(bell)")
