@@ -5738,7 +5738,7 @@ struct LiveCaptionViewModelModelLoadCrashTests {
     @Test("a timing saved on another phone doesn't decide the lighter model offered on this one")
     func timingFromAnotherPhone() async throws {
         let mid = "large-v3-v20240930_626MB"
-        let slow = LivePassMeasurement(variant: mid, averageSeconds: InferenceCadence.baseSeconds * 3, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
+        let slow = LivePassMeasurement(variant: mid, averageSeconds: 5, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
         let elsewhere = DeviceModelCheck(deviceName: "another phone", supported: DeviceModelTable.check(measurement: nil).supported, measurement: slow, checkedAt: 1)
         let (viewModel, _) = try makeViewModel(check: elsewhere)
         let language = viewModel.settings.spokenLanguage

@@ -761,7 +761,7 @@ class WhisperResultFilter(
             }
             val numberLimit = if (maxRepeats > 1) maxOf(maxRepeats, maxNumberRepeats) else maxRepeats
             for (phraseLength in 1..maxPhraseWords) {
-                val keys = words.map { normalize(it) }
+                val keys = if (maxRepeats > 1) copyKeys(words) else words.map { normalize(it) }
                 val result = mutableListOf<String>()
                 val resultEmphasis = mutableListOf<Boolean>()
                 var index = 0
@@ -780,7 +780,7 @@ class WhisperResultFilter(
                     ) {
                         repeats += 1
                     }
-                    val limit = if (repeats > maxRepeats && phrase.all(::isSpokenNumber)) numberLimit else maxRepeats
+                    val limit = if (repeats > maxRepeats && phrase.all { isSpokenNumber(normalize(it)) }) numberLimit else maxRepeats
                     if (repeats > limit) {
                         result.addAll(words.subList(index, index + (limit - 1) * phraseLength))
                         val lastStart = index + (repeats - 1) * phraseLength
@@ -971,6 +971,19 @@ class WhisperResultFilter(
             return false
         }
 
+        // Only when removing copies from the caption. Keep the separate
+        // unit after a number case-sensitive too (mg and Mg differ).
+        private fun copyKeys(words: List<String>): List<String> {
+            val exact = mutableSetOf<String>()
+            for ((index, word) in words.withIndex()) {
+                if (!word.any(Char::isDigit)) continue
+                exact.add(word)
+                words.getOrNull(index - 1)?.takeIf { normalize(it).isEmpty() }?.let { exact.add(it) }
+                if (word.last().isDigit()) words.getOrNull(index + 1)?.let { exact.add(it) }
+            }
+            return words.map { if (it in exact) it.trimEnd('.', ',', '!', '?', ';', ':') else normalize(it) }
+        }
+
         /**
          * A sentence written two or three times over, each copy the same word
          * for word, is shown once. Copies that only look alike stay as they
@@ -981,8 +994,9 @@ class WhisperResultFilter(
          * words.
          */
         internal fun withoutExactCopies(text: String): String {
-            val tokens = splitOnWhisperWhitespace(text).filter { normalize(it).isNotEmpty() }
-            val said = TextRepetition.saidOver(tokens.map { normalize(it) }) ?: return text
+            val words = splitOnWhisperWhitespace(text)
+            val tokens = if (text.any(Char::isDigit)) words else words.filter { normalize(it).isNotEmpty() }
+            val said = TextRepetition.saidOver(copyKeys(tokens)) ?: return text
             if (said.size < 5) return text
             if (said.copies <= 3) return if (said.rest == 0) tokens.subList(0, said.size).joinToString(" ") else text
             return (tokens.subList(0, 2 * said.size) + tokens.subList((said.copies - 1) * said.size, tokens.size)).joinToString(" ")

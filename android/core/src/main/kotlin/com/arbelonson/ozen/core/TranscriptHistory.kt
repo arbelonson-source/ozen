@@ -2477,17 +2477,21 @@ class TranscriptHistoryStore(
         fun exportStarredText(lines: List<StarredLine>, utcOffsetAt: (Double) -> Int, marksUncertain: Boolean = false): String {
             val blocks = ArrayList<String>()
             var currentSession: UUID? = null
+            var currentDate: String? = null
             var block = ArrayList<String>()
             for (line in lines) {
-                if (line.sessionID != currentSession) {
+                val at = if (line.fromRecording) line.sessionStartedAt else line.segment.startTimestamp
+                val offset = line.utcOffsetSeconds(at) ?: utcOffsetAt(at)
+                val date = formattedDate(at, offset)
+                if (line.sessionID != currentSession || date != currentDate) {
                     if (block.isNotEmpty()) blocks.add(block.joinToString("\n"))
                     // Two conversations on one day read apart by their names.
-                    val date = formattedDate(line.sessionStartedAt, line.utcOffsetSeconds ?: utcOffsetAt(line.sessionStartedAt))
+                    currentDate = date
                     block = arrayListOf(namedHeading(line.sessionTitle, date) ?: date)
                     currentSession = line.sessionID
                 }
                 val time = line.recordingPosition?.let(TranscriptFormats::clock)
-                    ?: formattedClockTime(line.segment.startTimestamp, line.utcOffsetSeconds(line.segment.startTimestamp) ?: utcOffsetAt(line.segment.startTimestamp))
+                    ?: formattedClockTime(at, offset)
                 val said = CaptionLayout.isolatingNumbers(line.segment.text)
                 val warning = if (marksUncertain && line.isUncertain) tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") else ""
                 val name = line.segment.speakerName?.takeUnless { TranscriptSessionSummary.isGenericLabel(it) }
