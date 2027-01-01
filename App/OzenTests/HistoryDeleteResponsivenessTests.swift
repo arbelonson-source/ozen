@@ -131,4 +131,14 @@ extension HistoryDeleteResponsivenessTests {
         }
         #expect(words == ["Saved", "Unsaved"])
     }
+
+    @Test func secondDeleteReportsTheFirstFailure() async throws {
+        _ = try await duringRefusedDeletion { vm, id, release in
+            release.signal()
+            do {
+                try await vm.deleteConversation(id: id)
+                Issue.record("Second delete reported success before the first failed")
+            } catch {}
+        }
+    }
 }

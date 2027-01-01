@@ -347,7 +347,7 @@ public final class LiveCaptionViewModel {
     /// screen, so a star added to one of those lines goes to the right
     /// saved conversation.
     private var closedHistorySessions: [ClosedHistorySession] = []
-    @ObservationIgnored private var deletingConversations: Set<UUID> = []
+    @ObservationIgnored private var deletingConversations: [UUID: Task<Void, Error>] = [:]
 
     private struct ClosedHistorySession {
         let id: UUID
@@ -1752,7 +1752,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func saveClosed(_ session: ClosedHistorySession) {
-        guard settings.saveHistory, !deletingConversations.contains(session.id) else { return }
+        guard settings.saveHistory, deletingConversations[session.id] == nil else { return }
         let segments = pipeline.segments
         let lines = session.lines.clamped(to: segments.indices)
         let record = TranscriptSessionRecord.make(
@@ -3682,8 +3682,7 @@ public final class LiveCaptionViewModel {
     /// saved: the next words start a new conversation, so the autosave
     /// can't quietly bring the deleted one back.
     public func deleteConversation(id: UUID) async throws {
-        guard deletingConversations.insert(id).inserted else { return }
-        defer { deletingConversations.remove(id) }
+        if let deletion = deletingConversations[id] { return try await deletion.value }
         // Give new words their own record before yielding. Earlier saves
         // are already on the writer's queue ahead of the deletion.
         let live = id == historySessionID
@@ -3691,10 +3690,13 @@ public final class LiveCaptionViewModel {
         let unsaved = live ? historyRecord(ended: false) : nil
         if live { forgetCurrentConversation() }
         let next = historySessionID
+        let deletion = Task.detached(priority: .userInitiated) { [historyWriter, journal, problemAudio] in
+            try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
+        }
+        deletingConversations[id] = deletion
+        defer { deletingConversations[id] = nil }
         do {
-            try await Task.detached(priority: .userInitiated) { [historyWriter, journal, problemAudio] in
-                try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
-            }.value
+            try await deletion.value
         } catch {
             if live, historySessionID == next, historySegmentOffset == pipeline.segments.count {
                 historySessionID = id
