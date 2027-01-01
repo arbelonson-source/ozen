@@ -166,6 +166,10 @@ public enum CloudProvider: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    func modelListingDenied(_ response: CloudHTTPResponse) -> Bool {
+        response.status == 403 && (self == .openAI || self == .groq)
+    }
+
     public func acceptsKeyCheck(_ response: CloudHTTPResponse) -> Bool {
         self == .elevenLabs ? ElevenLabsSpeech.keyCheckPasses(response) : (200..<300).contains(response.status)
     }

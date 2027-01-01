@@ -122,7 +122,8 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         } catch {
             return .unavailable(CloudSpeechError.classifying(error).unavailability)
         }
-        guard provider.acceptsKeyCheck(response) else {
+        let listingDenied = provider.modelListingDenied(response)
+        guard listingDenied || provider.acceptsKeyCheck(response) else {
             return .unavailable(provider.failure(from: response).unavailability)
         }
         guard provider.hasCreditLeft(keyCheck: response) else {
@@ -131,6 +132,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         guard !Task.isCancelled, generation == approvalGeneration else {
             return .unavailable(CloudSpeechError.offline.unavailability)
         }
+        if listingDenied { return .available }
         approvedKey = key
         approvedAt = now()
         return .available
