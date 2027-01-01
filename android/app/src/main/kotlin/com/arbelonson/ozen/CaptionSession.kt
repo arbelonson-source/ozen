@@ -176,8 +176,9 @@ class CaptionSession(
         homeNetwork(host)?.let { network -> PrivatePath(network.socketFactory) { network.getAllByName(it).toList() } }
     }
     private val connector = WebSocketConnector(privateRoute = homeRoute)
+    private val homeChoices = PreferencesOpening.aside(context, "ozen-home-connection", "allowed")
     internal val homeAccess = HomeAccess(
-        { context.getSharedPreferences("ozen-home-connection", Context.MODE_PRIVATE) },
+        { homeChoices.preferences },
         settings, homeServerCode, connector, { discoverHomePin(it, homeRoute) },
         checkPlain = { checkHomePort(it, homeRoute) },
     )
