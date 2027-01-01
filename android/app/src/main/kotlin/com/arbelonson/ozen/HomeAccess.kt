@@ -20,6 +20,7 @@ internal class HomeAccess(
     private val base: HomeServerConnecting,
     private val discover: suspend (URI) -> String?,
     private val main: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val checkPlain: suspend (URI) -> Unit = {},
 ) {
     class Question(val target: AppSettings) {
         val answer = CompletableDeferred<Boolean>()
@@ -52,6 +53,7 @@ internal class HomeAccess(
         return HomeConnection(
             base,
             discover = discover,
+            checkPlain = checkPlain,
             approved = { choices.getString("allowed", null) == approvalKey(target) },
             savedPin = {
                 val active = current(target)
