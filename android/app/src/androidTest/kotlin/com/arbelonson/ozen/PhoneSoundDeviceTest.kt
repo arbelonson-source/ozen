@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -41,12 +43,18 @@ class PhoneSoundDeviceTest {
     private val app = instrumentation.targetContext.applicationContext as OzenApplication
 
     private val language = app.settings.current.value.appLanguage
+    private val preferred = app.settings.current.value.preferredInputUID
 
     @After
     fun stopCaptions() {
         compose.runOnUiThread {
             app.captions.pipeline.stop()
-            app.settings.change { it.appLanguage = language }
+            app.captions.endPhoneSound()
+            app.getSharedPreferences("ozen-caption-source", 0).edit().remove("playback").commit()
+            app.settings.change {
+                it.appLanguage = language
+                it.preferredInputUID = preferred
+            }
         }
     }
 
@@ -104,6 +112,7 @@ class PhoneSoundDeviceTest {
         choosePhoneSound()
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
 
+        assertTrue(AndroidAudioCapture(app).needsCaptionSource)
         var loudest = 0f
         Thread { toneForTwoSeconds() }.start()
         val until = System.currentTimeMillis() + 2_000
@@ -118,10 +127,12 @@ class PhoneSoundDeviceTest {
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
         compose.onNodeWithText("Close").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Stopped listening to the phone’s sound. Back to the microphone.").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(PhoneSound.chooseAgain).fetchSemanticsNodes().isNotEmpty()
         }
 
-        choosePhoneSound()
+        assertTrue(!app.captions.pipeline.phase.isListening && AndroidAudioCapture(app).needsCaptionSource)
+        compose.onNodeWithText(PhoneSound.chooseAgain).assertIsDisplayed().assertHasClickAction().performClick()
+        choosePhoneSound(openPicker = false)
         val audio = app.captions.audio
         assertTrue("playback never reached the recorder", within(10_000) { audio.capturingPlayback })
         toneForTwoSeconds()
@@ -131,11 +142,18 @@ class PhoneSoundDeviceTest {
                 audio.selectedInputUID == microphone && audio.inputInUse?.uid == microphone
         })
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
+        compose.runOnUiThread { app.captions.listen(afterRestart = true) }
+        compose.waitForIdle()
+        assertTrue(audio.needsCaptionSource && !app.captions.pipeline.phase.isListening)
+        compose.runOnUiThread { assertTrue(app.captions.selectInput(requireNotNull(microphone))) }
+        assertTrue(!audio.needsCaptionSource && !AndroidAudioCapture(app).needsCaptionSource)
     }
 
-    private fun choosePhoneSound() {
-        compose.onNodeWithContentDescription("Choose microphone").performClick()
-        compose.onNode(hasText("Sound playing on this phone") and isSelectable()).performScrollTo().performClick()
+    private fun choosePhoneSound(openPicker: Boolean = true) {
+        if (openPicker) compose.onNodeWithContentDescription("Choose microphone").performClick()
+        val playback = hasText("Sound playing on this phone") and isSelectable()
+        compose.waitUntil(5_000) { compose.onAllNodes(playback).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(playback).performScrollTo().performClick()
         if (app.settings.current.value.soundAlerts.isEnabled) {
             compose.onNodeWithText(PhoneSound.roomWarning).assertExists()
             compose.onNodeWithText("Share").performClick()

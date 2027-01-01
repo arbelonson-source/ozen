@@ -19,6 +19,12 @@ object PhoneSound {
             "While sharing phone sound, Ozen can’t hear sounds in the room, including smoke alarms.",
         )
 
+    val chooseAgain: String
+        get() = tr(
+            "הכתוביות נעצרו. הקישו כאן כדי לשתף שוב את הקול מהטלפון או לבחור מיקרופון.",
+            "Captions paused. Tap to share phone sound again or choose a microphone.",
+        )
+
     val stoppedNotice: String
         get() = tr("ההאזנה לקול מהטלפון הופסקה. חזרה למיקרופון.", "Stopped listening to the phone’s sound. Back to the microphone.")
 

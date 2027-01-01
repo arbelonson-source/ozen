@@ -70,6 +70,7 @@ class FakeAudioCapturer : AudioCapturing {
     override var onCaptureLost: (() -> Unit)? = null
 
     /** What is recording now, and what the chunks pushed from now on are recorded from: the phone's own sound, or a microphone. */
+    override var needsCaptionSource = false
     override var capturingPlayback = false
 
     /** What [silenceIsCall] answers, and how often it was asked. */
@@ -162,6 +163,7 @@ class FakeAudioCapturer : AudioCapturing {
 
     override fun endPhoneSound() {
         if (!capturingPlayback) return
+        needsCaptionSource = true
         capturingPlayback = false
         selectedInputUID = availableInputs.firstOrNull { it.portType == AudioPortType.BuiltInMic }?.uid
         onInputsChanged?.invoke()
@@ -171,6 +173,7 @@ class FakeAudioCapturer : AudioCapturing {
         calls.add("selectInput:$uid")
         if (availableInputs.none { it.uid == uid }) throw FakeAudioError("FakeAudio", 1)
         selectedInputUID = uid
+        needsCaptionSource = false
     }
 
     val isCapturing: Boolean get() = channel != null

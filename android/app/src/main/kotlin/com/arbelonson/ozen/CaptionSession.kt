@@ -906,7 +906,16 @@ class CaptionSession(
     internal var microphoneGranted: () -> Boolean = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
 
     init {
-        (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
+        (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = {
+            if (pipeline.phase.isListening || pipeline.phase.isTransitioning || pipeline.phase is PipelinePhase.Failed) {
+                if (chosenSettings().soundAlerts.isEnabled) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.listenForSoundsOnly(chosenSettings()) }
+                } else {
+                    pipeline.stop()
+                }
+            }
+            publishInputs()
+        }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
@@ -1119,6 +1128,14 @@ class CaptionSession(
         refusalCard.captionsStarted()
         CaptionState.startRefused(false)
         replies.userTookControl()
+        if (audio.needsCaptionSource) {
+            refreshInputs()
+            publish()
+            if (!pipeline.isListeningForSoundsOnly && chosenSettings().soundAlerts.isEnabled) {
+                postSoundsOnly(broughtBack = afterRestart && soundsOnlyChoice.chosen)
+            }
+            return
+        }
         if (ServiceRestart.soundsOnlyAfterRestart(afterRestart, soundsOnlyChoice.chosen)) {
             postSoundsOnly(broughtBack = true)
             return
@@ -1625,10 +1642,16 @@ class CaptionSession(
     val phoneSoundOn: Boolean get() = pipeline.selectedInputUID == PhoneSound.UID
 
     /** The system's sharing was agreed to: [projection] lets the captions hear the phone's own sound. */
-    fun usePhoneSound(projection: MediaProjection) {
-        val capture = audio as? AndroidAudioCapture ?: return projection.stop()
-        CaptionState.phoneSoundStopped(false)
-        capture.startPhoneSound(projection)
+    fun usePhoneSound(projection: MediaProjection): Boolean {
+        val capture = audio as? AndroidAudioCapture
+        if (capture == null) {
+            projection.stop()
+            return false
+        }
+        val accepted = capture.startPhoneSound(projection)
+        if (accepted) CaptionState.phoneSoundStopped(false)
+        publishInputs()
+        return accepted
     }
 
     /** Android would not hand the sharing over: the microphone stays, and the screen says so as a stop does. */
@@ -1740,7 +1763,10 @@ class CaptionSession(
         scope.launch { pipeline.captionWithBuiltInWhileWaiting(chosenSettings()) }
     }
 
-    private fun publishInputs() = CaptionState.inputs(pipeline.availableInputs, pipeline.selectedInputUID, pipeline.microphoneDrop.lost, pipeline.inputInUse, pipeline.routedElsewhere)
+    private fun publishInputs() = CaptionState.inputs(
+        pipeline.availableInputs, pipeline.selectedInputUID, pipeline.microphoneDrop.lost,
+        pipeline.inputInUse, pipeline.routedElsewhere, audio.needsCaptionSource,
+    )
 
     /** What the diagnostics screen shows and its report says, as things stand now. */
     // Free space is the figure downloads go by, cache other apps can give

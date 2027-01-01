@@ -698,13 +698,14 @@ private fun OzenApp(
                         Front.NameAlert -> NameAlertScreen(current, onAddName = app.captions::addNameAlert, onAddAlert = app.captions::addAlert, onClose = { namingAlert = false })
                         Front.Microphones -> MicPickerScreen(
                             inputs = state.inputs,
-                            selected = state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
+                            selected = if (state.needsCaptionSource) null else state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
                             listening = state.phase.isListening,
-                            phoneSoundStopped = state.phoneSoundStopped,
+                            phoneSoundStopped = state.phoneSoundStopped && !state.needsCaptionSource,
                             level = { app.captions.pipeline.inputLevel },
                             onChoose = {
                                 if (!PhoneSound.isPhoneSound(it.uid)) {
-                                    app.captions.selectInput(it.uid)
+                                    val resume = state.needsCaptionSource
+                                    app.captions.selectInput(it.uid).also { if (it && resume) onLaunch() }
                                 } else {
                                     if (state.selectedInput?.uid != it.uid) askToShare()
                                     true
@@ -1463,6 +1464,7 @@ private fun CaptionScreen(
                     // before what was heard while away (which stays until closed),
                     // so at the largest text it is never below the scrolled-off part.
                     ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
+                    ArrivingBanner(Unit.takeIf { state.needsCaptionSource }) { CaptionSourceBanner(onMicrophone) }
                     // Each different sound heard while away has its own
                     // banner, the most important first, so a baby crying
                     // isn't lost behind the doorbell that came after it.
@@ -1535,7 +1537,7 @@ private fun CaptionScreen(
                         )
                     }
                     ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
-                    ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
+                    ArrivingBanner(Unit.takeIf { state.phoneSoundStopped && !state.needsCaptionSource }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
                     ArrivingBanner(state.battery) { warning ->
                         val id = state.batteryAnnouncement
                         key(id) {

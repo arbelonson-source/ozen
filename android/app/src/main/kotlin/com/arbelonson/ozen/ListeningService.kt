@@ -94,9 +94,11 @@ class ListeningService : Service() {
         } catch (error: IllegalStateException) {
             return foregroundRefused(error)
         }
-        if (sharing) takePhoneSound(intent)
+        val ready = !sharing || takePhoneSound(intent)
         drawn(content, public)
-        if (soundsOnly) captions.listenForSoundsOnly() else captions.listen(afterRestart = restart)
+        if (!ready) captions.phoneSoundRefused()
+        else if (soundsOnly) captions.listenForSoundsOnly()
+        else captions.listen(afterRestart = restart)
         watcher.start()
         return START_STICKY
     }
@@ -124,15 +126,15 @@ class ListeningService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun takePhoneSound(intent: Intent?) {
+    private fun takePhoneSound(intent: Intent?): Boolean {
         val data = intent?.let { if (Build.VERSION.SDK_INT >= 33) it.getParcelableExtra(EXTRA_CONSENT, Intent::class.java) else @Suppress("DEPRECATION") it.getParcelableExtra(EXTRA_CONSENT) }
         val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-        if (data == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        try {
+        if (data == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
             val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
-            if (projection != null) captions.usePhoneSound(projection) else captions.phoneSoundRefused()
+            projection != null && captions.usePhoneSound(projection)
         } catch (error: SecurityException) {
-            captions.phoneSoundRefused()
+            false
         }
     }
 

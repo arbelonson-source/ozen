@@ -1214,6 +1214,7 @@ class CaptionPipeline(
     suspend fun start(settings: AppSettings) = startSession(settings, changingModel = false)
 
     private suspend fun startSession(settings: AppSettings, changingModel: Boolean) {
+        if (audio.needsCaptionSource) return
         cancelPausedReply()
         val restartedByCover = coverRestartPending
         coverRestartPending = false
@@ -1919,6 +1920,7 @@ class CaptionPipeline(
      * whatever was in effect before the pause.
      */
     suspend fun resume(settings: AppSettings? = null) {
+        if (audio.needsCaptionSource) return
         cancelPausedReply()
         if (phase != PipelinePhase.Paused || holdStartForVoiceSample(settings)) return
         soundsOnlyAskedDuringCall = false
@@ -2015,6 +2017,7 @@ class CaptionPipeline(
      * shouldn't wipe what was already read.
      */
     suspend fun restart(settings: AppSettings, latest: (() -> AppSettings)? = null) {
+        if (audio.needsCaptionSource) return
         restartCount += 1
         val mine = restartCount
         val current = if (isCoveringForCloud) coveredSettings else settingsInUse
@@ -2139,6 +2142,7 @@ class CaptionPipeline(
      * made while failed isn't silently dropped on retry.
      */
     suspend fun retry(settings: AppSettings? = null) {
+        if (audio.needsCaptionSource) return
         if (phase !is PipelinePhase.Failed) return
         val effective = (settings ?: settingsInUse)?.copy() ?: return
         val failedAs = phase
@@ -2443,8 +2447,7 @@ class CaptionPipeline(
      */
     fun selectInput(uid: String): Boolean {
         endFallback()
-        // Phone sound is never the saved choice: a consent dialog at every
-        // launch would be wrong, and the next start uses the microphone.
+        // A playback grant cannot be saved as a preferred microphone.
         if (!PhoneSound.isPhoneSound(uid)) {
             settingsInUse?.preferredInputUID = uid
             coveredSettings?.preferredInputUID = uid
@@ -2517,11 +2520,12 @@ class CaptionPipeline(
 
     private fun syncInputs() {
         availableInputs = audio.availableInputs
-        returnToPickIfBack()
+        if (PhoneSound.isPhoneSound(audio.selectedInputUID)) endFallback() else returnToPickIfBack()
         val previous = selectedInputUID
         selectedInputUID = audio.selectedInputUID
         val current = availableInputs.firstOrNull { it.uid == selectedInputUID }
         if (selectedInputUID != previous) {
+            if (PhoneSound.isPhoneSound(previous) != PhoneSound.isPhoneSound(selectedInputUID)) discardReplay()
             if (current != null) {
                 journalOnly(PipelineEvent.Kind.Input(current.portName, current.portType))
             }
@@ -4673,6 +4677,7 @@ class CaptionPipeline(
                 if (retryAfterRecording == null) retryAfterRecording = HeldRetry(null)
                 return
             }
+            if (audio.needsCaptionSource) return
             val source = if (settingsInUse?.engine == TranscriptionEngineKind.HomeServer) "home computer" else "cloud"
             val destination = if (onPhone.engine == TranscriptionEngineKind.HomeServer) "the home computer" else "the phone's own model"
             logEvent(PipelineEvent.Kind.Note("$source unavailable, trying $destination"))
@@ -5205,7 +5210,7 @@ class CaptionPipeline(
         if (chosen.engine != TranscriptionEngineKind.WhisperKit) return
         val builtIn = BuiltInWhileWaiting.captionSettings(chosen)
         val answer = probeEngine(builtIn).checkAvailability(builtIn.languageCode)
-        if (phase != PipelinePhase.Failed(waiting)) return
+        if (audio.needsCaptionSource || phase != PipelinePhase.Failed(waiting)) return
         answer.unavailability?.let { why ->
             logEvent(PipelineEvent.Kind.Note("the built-in recognition can't caption while the model waits: ${why.kind.rawValue}"))
             return
@@ -5803,6 +5808,12 @@ class CaptionPipeline(
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
         audio.endPhoneSound()
+        // Room audio is for the detector only until the person chooses
+        // a caption source again. Keep its own microphone retries alive.
+        if (audio.needsCaptionSource && scheduledRetry != null) {
+            cancelScheduledRetry()
+            onPhaseChange?.invoke(phase)
+        }
         val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
@@ -6062,6 +6073,7 @@ class CaptionPipeline(
      * unheard.
      */
     private fun comesBackWithoutTimer(failure: PipelineFailure): Boolean {
+        if (audio.needsCaptionSource) return true
         if (HomeServer.missingAddress(failure.engineUnavailability) || HomeServer.refusedPlainAddress(failure.engineUnavailability)) return true
         val kind = failure.engineUnavailability?.kind ?: return false
         return kind == EngineUnavailability.Kind.WaitingForWiFi || kind == EngineUnavailability.Kind.NotEnoughStorage ||

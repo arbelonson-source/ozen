@@ -17,6 +17,7 @@
         <exclude domain="sharedpref" path="ozen-listening.xml" />
         <exclude domain="sharedpref" path="ozen-away-sound.xml" />
         <exclude domain="sharedpref" path="ozen-sounds-only.xml" />
+        <exclude domain="sharedpref" path="ozen-caption-source.xml" />
         <exclude domain="sharedpref" path="ozen-hand-pause.xml" />
         <exclude domain="sharedpref" path="ozen-home-connection.xml" />
     </device-transfer>
