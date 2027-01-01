@@ -193,22 +193,28 @@ class CarbonMonoxideAlarmPatternTest {
         for (item in Json.parseToJsonElement(file.readText()).jsonArray.map { it.jsonObject }) {
             val starts = item.getValue("starts").jsonArray.map { it.jsonPrimitive.int }
             val expected = item.getValue("alerts").jsonArray.map { it.jsonPrimitive.int }
-            val offAt = item["offAt"]?.jsonPrimitive?.int
-            val pattern = CarbonMonoxideAlarmPattern()
-            val gate = SoundAlertGate()
+            val offAt = item["offAt"]?.jsonPrimitive?.int ?: -1
+            val resumeAt = item["resumeAt"]?.jsonPrimitive?.int ?: (offAt + 1)
+            val history = CarbonMonoxideAlarmPattern.History()
+            var pattern = CarbonMonoxideAlarmPattern(history)
+            var gate = SoundAlertGate()
             val policy = SoundEventPolicy()
             val alerts = mutableListOf<Int>()
             // Keep listening past the 18-second sound history so the first beep
             // falling out of the buffer cannot turn a rejected round into an alert.
             for (second in 0 until starts.last() + 20) {
+                if (second == resumeAt && item["restart"]?.jsonPrimitive?.content == "true") {
+                    pattern = CarbonMonoxideAlarmPattern(history)
+                    gate = SoundAlertGate()
+                }
                 val count = if (second == starts.last()) item["lastCount"]?.jsonPrimitive?.int ?: 4 else 4
                 val hz = if (second == starts.last()) item["lastHz"]?.jsonPrimitive?.int ?: 3100 else 3100
                 val beep = tone(hz.toDouble(), 0.1)
                 for (tick in 0 until 10) {
                     val on = second in starts && tick % 2 == 0 && tick < 2 * count
-                    for (chunk in gate.pass(if (on) beep else quiet(0.1), second != offAt)) {
-                        if (!pattern.add(chunk)) continue
+                    for (chunk in gate.pass(if (on) beep else quiet(0.1), second !in offAt until resumeAt)) {
                         val time = second + (tick + 1) / 10.0
+                        if (!pattern.add(chunk, time)) continue
                         val reading = SoundObservation("carbon_monoxide_alarm", 1.0, time)
                         if (policy.evaluate(reading) != null) alerts += time.toInt()
                     }
