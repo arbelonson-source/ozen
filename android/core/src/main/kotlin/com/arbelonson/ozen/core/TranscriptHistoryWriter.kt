@@ -597,9 +597,9 @@ class TranscriptHistoryWriter(
      */
     fun deleteNow(id: UUID) = deleteNow(id, null, 0.0)
 
-    fun deleteNow(id: UUID, journal: SessionJournal?, deletedAt: Double) {
+    fun deleteNow(id: UUID, journal: SessionJournal?, deletedAt: Double, clips: ProblemAudioStore? = null) {
         queue.sync {
-            store.delete(id, journal, deletedAt, log)
+            store.delete(id, journal, deletedAt, clips, log)
             lastWritten.record = null
             pendingSaves.records.remove(id)
             pendingRenames.texts.removeAll { it.sessionID == id }
@@ -618,12 +618,16 @@ class TranscriptHistoryWriter(
 
     /**
      * [deleteAllNow] handed in now, so every save asked after this call
-     * lands after the deletion; the function returned waits for it.
+     * lands after the deletion; the function returned waits for it. The
+     * sound in [clips] is set aside first: were the app ended in between, no
+     * clip could outlive the words. When that fails the words still go.
      */
-    fun deleteAllInTurn(): () -> Unit = queue.queued {
+    fun deleteAllInTurn(clips: ProblemAudioStore? = null): () -> Unit = queue.queued {
+        clips?.catchUp()
         lastWritten.record = null
         pendingSaves.records.clear()
         store.deleteAll()
+        if (clips != null) store.removeSound(clips)
         pendingRenames.list.clear()
         pendingRenames.texts.clear()
         pendingRenames.stars.clear()
@@ -633,18 +637,22 @@ class TranscriptHistoryWriter(
     /**
      * Deletes conversations that have outlived the retention setting,
      * after the saves already queued. Returns how many were deleted. One
-     * with a star still waiting for room is kept: its file had no star yet,
-     * and the conversation was deleted as old, star and all. The caption lines
-     * a marked problem kept of a deleted conversation leave [journal] too.
+     * with a star or a newer version still waiting for room is kept: judged
+     * by its old file, it was deleted star and all, or came back without its
+     * sound. The caption lines a marked problem kept of a deleted
+     * conversation leave [journal] too, and its sound leaves [clips], as does
+     * any clip that is itself too old.
      */
-    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
+    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null, clips: ProblemAudioStore? = null): Int {
         val cutoff = retention.cutoff(now) ?: run {
             if (journal != null) store.retryJournalCleanup(journal, log)
+            if (clips != null) store.removeSound(clips)
             return 0
         }
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
+            val waiting = pendingSaves.records.keys + pendingRenames.stars.filter { it.starring }.map { it.sessionID }
+            store.deleteConversations(cutoff, protecting + waiting, journal, clips, log)
         }
     }
 

@@ -298,6 +298,20 @@ struct HistoryRetentionTests {
         #expect(!store.lastAutomaticExpiryFailed)
     }
 
+    @Test("A warning about caption lines left behind stays when their retry record can't be read", arguments: [HistoryRetention.forever, .month])
+    func warningOutlivesItsRecord(retention: HistoryRetention) throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (journal, _, live, _) = try markedConversations(in: store, at: dir, rewriteRefused: true)
+        #expect(store.deleteConversations(inactiveBefore: now - 30 * day, protecting: [live.id], journal: journal) == 1)
+        for name in [".pending-caption-removals", ".pending-caption-removals.recovery"] {
+            try Data("broken".utf8).write(to: dir.appendingPathComponent(name))
+        }
+        TranscriptHistoryWriter(store: store).deleteExpiredNow(retention: retention, now: now, protecting: [live.id], journal: journal)
+        #expect(journal.entries().map(\.text).contains("  line (1): old"))
+        #expect(store.lastAutomaticExpiryFailed)
+    }
+
     @Test("When the retry record is unusable, expiry reserves an alternate one", arguments: [false, true], [false, true])
     func expiryWithoutRetry(directoryAtQueue: Bool, journalBlocked: Bool) throws {
         let (store, dir) = makeStore()

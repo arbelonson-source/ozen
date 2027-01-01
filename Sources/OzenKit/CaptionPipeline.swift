@@ -265,7 +265,11 @@ public final class CaptionPipeline {
     /// "mark a problem" can keep what was actually heard. Cleared when
     /// captions stop.
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
-    public var recentAudioSamples: [Float] { recentAudio.samples() }
+    public var recentAudioSamples: [Float] { recentAudio.tail(since: markedSoundStart, maxSamples: .max) }
+    @ObservationIgnored private var markedSoundStart = 0
+    /// The sound so far belongs to the conversation before: a problem marked
+    /// in the next one keeps none of it.
+    public func forgetRecentSound() { markedSoundStart = recentAudio.totalAppended }
     private var sessionAudioStart = 0
     private var replayFloor = 0
     @ObservationIgnored private var matchedReaderAudio = IndexSet()

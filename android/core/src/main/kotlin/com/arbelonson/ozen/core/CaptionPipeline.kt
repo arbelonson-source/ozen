@@ -430,7 +430,13 @@ class CaptionPipeline(
      * captions stop.
      */
     private val recentAudio = RecentAudio(seconds = 30.0, sampleRate = 16_000.0)
-    val recentAudioSamples: FloatArray get() = recentAudio.samples()
+    val recentAudioSamples: FloatArray get() = recentAudio.tail(markedSoundStart, Int.MAX_VALUE)
+    private var markedSoundStart = 0L
+
+    /** The sound so far belongs to the conversation before: a problem marked in the next one keeps none of it. */
+    fun forgetRecentSound() {
+        markedSoundStart = recentAudio.totalAppended
+    }
 
     /**
      * What a home computer that vanished took with it: see [prepareReplay].

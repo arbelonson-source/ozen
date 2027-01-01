@@ -8,11 +8,11 @@ struct PrivateFileWritesTests {
         return try String(contentsOf: root.appendingPathComponent("Sources/OzenKit/\(name)"), encoding: .utf8)
     }
 
-    @Test("conversations, settings and the session log are written with iPhone file protection, never a bare atomic write")
+    @Test("conversations, settings, marked sound and the session log are written with iPhone file protection, never a bare atomic write")
     func privateFilesAreProtected() throws {
         #expect(Data.WritingOptions.privateFile.contains(.atomic))
         #expect(Data.WritingOptions.privateFile.contains(.completeFileProtectionUntilFirstUserAuthentication))
-        for name in ["TranscriptHistory.swift", "AppSettings.swift", "SessionJournal.swift"] {
+        for name in ["TranscriptHistory.swift", "AppSettings.swift", "SessionJournal.swift", "RecentAudio.swift"] {
             let text = try source(name)
             #expect(!text.contains("options: .atomic)"), "\(name)")
             #expect(text.contains("options: .privateFile)"), "\(name)")
