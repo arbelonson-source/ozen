@@ -186,6 +186,9 @@ public final class LiveCaptionViewModel {
         return settings.engine == .whisperKit || modelStore.isBackupReady(lighter) ? lighter : nil
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
+    @ObservationIgnored var downloadSleep: @MainActor (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    @ObservationIgnored var downloadModel: @MainActor (String, Bool, Int, @escaping @Sendable (Double) -> Void) async throws -> Void
+    @ObservationIgnored var prepareBackup: @MainActor (String, Bool, Int, @escaping @Sendable (Double) -> Void) async throws -> Void
     @ObservationIgnored private let modelStore: WhisperModelStore
     /// The latest keyword hit that got her attention, for screens covering
     /// the captions to show its pill too.
@@ -360,7 +363,10 @@ public final class LiveCaptionViewModel {
     /// end was never announced; true when it worked.
     private let reclaimAudioSession: (@MainActor () async -> Bool)?
     private var historySessionID = UUID() {
-        didSet { pipeline.forgetRecentSound() }
+        didSet {
+            pipeline.cancelPausedReply()
+            pipeline.forgetRecentSound()
+        }
     }
     private var historySessionStartedAt: TimeInterval?
     /// When the last stop ended the saved conversation, for the saves that
@@ -374,6 +380,7 @@ public final class LiveCaptionViewModel {
     /// screen, so a star added to one of those lines goes to the right
     /// saved conversation.
     private var closedHistorySessions: [ClosedHistorySession] = []
+    @ObservationIgnored private var deletingConversations: [UUID: Task<Void, Error>] = [:]
 
     private struct ClosedHistorySession {
         let id: UUID
@@ -452,7 +459,7 @@ public final class LiveCaptionViewModel {
                 case .homeServer:
                     return HomeServerEngine(
                         address: settings.homeServerAddress,
-                        token: { HomeServerCodeStore.read() },
+                        token: { [settings] in HomeServerCodeStore.read(for: settings) },
                         connector: URLSessionHomeServerConnector(),
                         client: LiveCaptionViewModel.homeServerClient,
                         beam: settings.homeServerBeam,
@@ -539,6 +546,12 @@ public final class LiveCaptionViewModel {
             downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
         )
         self.modelStore = modelStore
+        downloadModel = { variant, cellular, mark, progress in
+            _ = try await modelStore.download(variant: variant, allowCellular: cellular, since: mark, progress: progress)
+        }
+        prepareBackup = { variant, cellular, mark, progress in
+            try await modelStore.prepareBackup(variant: variant, allowCellular: cellular, since: mark, progress: progress)
+        }
         self.modelLoadingMarker = modelLoadingMarker ?? modelStore.loadingMarker
         self.previewDemand = previewDemand
         self.settingsStore = settingsStore
@@ -677,6 +690,9 @@ public final class LiveCaptionViewModel {
                 self?.withdrawNotification?(LockScreenCaptions.endedNotice.identifier)
             }
         }
+        pipeline.onPauseFinished = { [weak self] in
+            self?.persistHistory(ended: true, inBackground: true)
+        }
         pipeline.onCaptionsChanged = { [weak self] in
             self?.refreshLockScreen()
         }
@@ -811,6 +827,7 @@ public final class LiveCaptionViewModel {
             note(isActive ? "app back on screen" : "app left the screen (phase \(pipeline.phase.isListening ? "listening" : "not listening"))")
             if !isActive { journal?.flush() }
         }
+        if !isActive { pipeline.cancelPausedReply() }
         isAppActive = isActive
         openingChoice?.saveAgain()
         pipeline.watched = isActive
@@ -1171,6 +1188,7 @@ public final class LiveCaptionViewModel {
 
     /// The app is being ended on purpose, not cut off.
     public func appWillTerminate() {
+        pipeline.cancelPausedReply()
         listeningKeepAliveTask?.cancel()
         listeningKeepAliveTask = nil
         autosaveTask?.cancel()
@@ -1714,7 +1732,19 @@ public final class LiveCaptionViewModel {
     }
 
     public func modelBeingDeleted(_ variant: String) {
+        if backupModelVariant == variant { cancelBackup() }
+        if deferredModel.wanted == variant {
+            languageModelDownload?.cancel()
+            _ = deferredModel.supersede()
+        }
         failedModelDownloads.appStopping(variant)
+    }
+
+    private func cancelBackup() {
+        backupDownload?.cancel()
+        backupModelVariant = nil
+        backupModelProgress = nil
+        backupWaitAllowsCellular = nil
     }
 
     public func modelsInstalled(_ installed: Set<String>) {
@@ -1729,10 +1759,16 @@ public final class LiveCaptionViewModel {
         failedModelDownloads.forget(variant)
     }
 
-    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int) async -> Bool {
+    private func fetchModel(_ variant: String, allowCellular: Bool, since mark: Int, forLanguage: Bool = false) async -> Bool {
         let run = failedModelDownloads.started(variant)
         do {
-            _ = try await modelStore.download(variant: variant, allowCellular: allowCellular, since: mark) { _ in }
+            if forLanguage {
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, sleep: downloadSleep) { cellular, progress in
+                    try await downloadModel(variant, cellular, mark, progress)
+                }
+            } else {
+                try await downloadModel(variant, allowCellular, mark) { _ in }
+            }
             failedModelDownloads.ended(variant, run: run, error: nil)
             return true
         } catch {
@@ -1798,9 +1834,9 @@ public final class LiveCaptionViewModel {
             if !forRecording { forgetHandPause() }
             await pipeline.resume(settings: settings)
         } else if pipeline.phase.isListening {
-            await saveFitMeasurementIfReady()
             pipeline.pause(releasingAudio: true)
             if !forRecording { pauseByHand() }
+            await saveFitMeasurementIfReady()
         } else if pipeline.phase == .idle {
             if !forRecording { forgetHandPause() }
             await pipeline.start(settings: settings)
@@ -1843,7 +1879,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func saveClosed(_ session: ClosedHistorySession) {
-        guard settings.saveHistory else { return }
+        guard settings.saveHistory, deletingConversations[session.id] == nil else { return }
         let segments = pipeline.segments
         let lines = session.lines.clamped(to: segments.indices)
         let record = TranscriptSessionRecord.make(
@@ -1999,6 +2035,7 @@ public final class LiveCaptionViewModel {
             }
         }
         settings.spokenLanguage = language
+        if backupWaiting, backupModelVariant != backupModelOption?.variant { cancelBackup() }
         persist()
         if let fetch { deferredModel.wait(for: fetch, keeping: current) }
         await stopDownload(of: dropped.wanted, besides: fetch)
@@ -2023,15 +2060,19 @@ public final class LiveCaptionViewModel {
         let allowCellular = settings.allowCellularModelDownload
         let mark = modelStore.cellularPolicy.mark
         languageModelDownload = Task { [weak self] in
-            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark)
+            guard !Task.isCancelled else { return }
+            let fetched = await self?.fetchModel(variant, allowCellular: allowCellular, since: mark, forLanguage: true)
             guard fetched == true, let self, !Task.isCancelled,
                   self.deferredModel.take(request, current: self.settings.whisperModelVariant)
             else { return }
+            self.languageModelDownload = nil
             await self.setWhisperModel(variant)
         }
     }
 
     public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
+        languageModelDownload?.cancel()
+        if backupWaiting, backupModelVariant != variant { cancelBackup() }
         let picked = deferredModel.pickByHand()
         await stopDownload(of: picked.wanted, besides: variant)
         guard deferredModel.isLatestPick(picked.pick) else { return }
@@ -2147,7 +2188,7 @@ public final class LiveCaptionViewModel {
         }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            stored.codeSaved = saveHomeServerCode(trimmed)
+            stored.codeSaved = (saveHomeServerCode ?? HomeServerCodeStore.save)(trimmed)
             stored.codeFailed = !stored.codeSaved
         }
         if stored.codeSaved {
@@ -2187,7 +2228,7 @@ public final class LiveCaptionViewModel {
     /// so, the "Connect" she tapped looked like it worked while captions
     /// stayed where they were.
     public var pairingSaveFailed = false
-    @ObservationIgnored var saveHomeServerCode: (String) -> Bool = HomeServerCodeStore.save
+    @ObservationIgnored var saveHomeServerCode: ((String) -> Bool)?
 
     /// A pairing link arrived damaged (a copy-paste cut it short, or the
     /// scan misread it): before, nothing at all happened.
@@ -2221,14 +2262,28 @@ public final class LiveCaptionViewModel {
     @discardableResult
     public func accept(_ pairing: HomeServerPairing) async -> Bool {
         pendingPairing = nil
-        guard saveHomeServerCode(pairing.code) else {
+        let before = settings
+        let finish: ((Bool) -> Void)?
+        if let saveHomeServerCode {
+            finish = saveHomeServerCode(pairing.code) ? { _ in } : nil
+        } else {
+            finish = HomeServerCodeStore.stage(pairing, replacing: before)
+        }
+        guard let finish else {
             pairingSaveFailed = true
             return false
         }
         settings.usePairing(pairing)
         settings.engine = .homeServer
         adoptFittingBackupSelection()
-        persist()
+        let written = persist()
+        finish(written)
+        guard written else {
+            settings = before
+            refreshPreviewDemand()
+            pairingSaveFailed = true
+            return false
+        }
         backupOfferedAfterPairing = BackupModel.shouldOfferAfterPairing(
             status: backupModelStatus,
             wantedVariant: settings.whisperModelVariant,
@@ -2250,7 +2305,7 @@ public final class LiveCaptionViewModel {
 
     /// Whether a report can go straight to the home computer: it is set up.
     public var canSendReportToHomeServer: Bool {
-        HomeServer.url(from: settings.homeServerAddress) != nil && HomeServerCodeStore.read() != nil
+        HomeServer.url(from: settings.homeServerAddress) != nil && HomeServerCodeStore.read(for: settings) != nil
     }
 
     /// Sends the diagnostics report to the home computer, which keeps it
@@ -2258,7 +2313,7 @@ public final class LiveCaptionViewModel {
     public func sendReportToHomeServer(_ text: String) async -> Bool {
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
-            token: { HomeServerCodeStore.read() },
+            token: { [settings] in HomeServerCodeStore.read(for: settings) },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin
@@ -2272,7 +2327,7 @@ public final class LiveCaptionViewModel {
         let (releases, answered) = AsyncStream.makeStream(of: (String, String?).self)
         let engine = HomeServerEngine(
             address: settings.homeServerAddress,
-            token: { HomeServerCodeStore.read() },
+            token: { [settings] in HomeServerCodeStore.read(for: settings) },
             connector: URLSessionHomeServerConnector(),
             client: Self.homeServerClient,
             certificatePin: settings.homeServerCertificatePin,
@@ -2299,6 +2354,9 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
+    private var backupWaitAllowsCellular: Bool?
+    var backupWaiting: Bool { backupWaitAllowsCellular != nil }
+    @ObservationIgnored private var backupDownload: Task<Void, Never>?
     /// Set when a new pairing leaves the phone without its own model and
     /// one could be downloaded now: the app asks once whether to fetch it.
     public var backupOfferedAfterPairing = false
@@ -2338,6 +2396,13 @@ public final class LiveCaptionViewModel {
         let variant = option.variant
         let needsOnlyTokenizer = modelStore.isInstalled(variant)
         if usesRemoteCaptions, variant == pipeline.heldBackupVariant, needsOnlyTokenizer { return .heldAfterCrash }
+        if usesRemoteCaptions, backupModelVariant == variant, let backupWaitAllowsCellular {
+            switch ModelDownloadGate.decide(network: pipeline.observedNetwork, allowCellular: backupWaitAllowsCellular) {
+            case .offline: return .offline
+            case .waitForWiFi: return .waitingForWiFi
+            case .proceed: return .retrying
+            }
+        }
         return BackupModel.status(
             engine: settings.engine,
             installed: modelStore.isBackupReady(variant),
@@ -2369,27 +2434,35 @@ public final class LiveCaptionViewModel {
         }
         let allowCellular = overCellular || settings.allowCellularModelDownload
         backupModelFailedVariant = nil
-        backupModelProgress = 0
+        if backupWaiting { backupDownload?.cancel() }
+        if backupModelVariant != variant { backupModelProgress = 0 }
+        backupWaitAllowsCellular = nil
         backupModelVariant = variant
-        let modelStore = modelStore
         let mark = modelStore.cellularPolicy.mark
-        Task {
+        backupDownload = Task {
             do {
-                try await modelStore.prepareBackup(variant: variant, allowCellular: allowCellular, since: mark) { fraction in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
-                        // Whole percents only, all any row shows: the caption
-                        // screen reads this too (to keep the phone awake), and
-                        // every chunk off the network redrew it, captions and
-                        // all, while the backup downloaded.
-                        guard Int((fraction * 100).rounded()) != Int((shown * 100).rounded()) else { return }
-                        self.backupModelProgress = fraction
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, sleep: downloadSleep, waiting: { waiting in
+                    guard backupModelVariant == variant else { throw CancellationError() }
+                    backupWaitAllowsCellular = waiting
+                }) { cellular, progress in
+                    try await prepareBackup(variant, cellular, mark) { fraction in
+                        progress(fraction)
+                        Task { @MainActor [weak self] in
+                            guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
+                            // Whole percents only, all any row shows: the caption
+                            // screen reads this too (to keep the phone awake), and
+                            // every chunk off the network redrew it, captions and
+                            // all, while the backup downloaded.
+                            guard Int((fraction * 100).rounded()) > Int((shown * 100).rounded()) else { return }
+                            self.backupModelProgress = fraction
+                        }
                     }
                 }
             } catch {
-                backupModelFailedVariant = variant
+                if !FailedModelDownloads.isStop(error), !Task.isCancelled { backupModelFailedVariant = variant }
             }
-            if backupModelVariant == variant {
+            if backupModelVariant == variant, !Task.isCancelled {
+                backupWaitAllowsCellular = nil
                 backupModelProgress = nil
                 backupModelVariant = nil
             }
@@ -3617,8 +3690,8 @@ public final class LiveCaptionViewModel {
         saveInBackground(making: { record })
     }
 
-    private func saveInBackground(making record: @escaping @Sendable () -> TranscriptSessionRecord) {
-        historyWriter.saveInBackground(making: record) { [weak self] in
+    private func saveInBackground(making record: @escaping @Sendable () -> TranscriptSessionRecord, onlyIfPresent: Bool = false) {
+        historyWriter.saveInBackground(making: record, onlyIfPresent: onlyIfPresent) { [weak self] in
             Task { @MainActor [weak self] in self?.refreshSavingTrouble() }
         }
     }
@@ -3735,18 +3808,36 @@ public final class LiveCaptionViewModel {
     /// captioned, the lines already on screen stay there but are no longer
     /// saved: the next words start a new conversation, so the autosave
     /// can't quietly bring the deleted one back.
-    public func deleteConversation(id: UUID) throws {
-        // Disk first: if the delete fails, the conversation on screen keeps
-        // saving to the record that is still there. Nothing can queue an
-        // autosave in between, since this runs on the main actor.
-        try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
+    public func deleteConversation(id: UUID) async throws {
+        if let deletion = deletingConversations[id] { return try await deletion.value }
+        // Give new words their own record before yielding. Earlier saves
+        // are already on the writer's queue ahead of the deletion.
+        let live = id == historySessionID
+        let previous = (historySegmentOffset, historySessionStartedAt)
+        let unsaved = live ? historyRecord(ended: false) : nil
+        if live { forgetCurrentConversation() }
+        let next = historySessionID
+        let deletion = Task.detached(priority: .userInitiated) { [historyWriter, journal, problemAudio] in
+            try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
+        }
+        deletingConversations[id] = deletion
+        defer { deletingConversations[id] = nil }
+        do {
+            try await deletion.value
+        } catch {
+            if live, historySessionID == next, historySegmentOffset == pipeline.segments.count {
+                historySessionID = id
+                (historySegmentOffset, historySessionStartedAt) = previous
+            }
+            if settings.saveHistory, let unsaved {
+                saveInBackground(making: unsaved, onlyIfPresent: true)
+            }
+            throw error
+        }
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
         if recentConversation?.id == id { recentConversation = nil }
-        if id == historySessionID {
-            forgetCurrentConversation()
-        }
         // Deleting the conversation that couldn't be written ends its
         // warning in the writer; the banner follows now, not at a save that
         // may never come.

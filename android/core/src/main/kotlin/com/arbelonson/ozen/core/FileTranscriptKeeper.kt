@@ -6,10 +6,9 @@ import java.util.UUID
 /**
  * Keeps the text of a recording that is being turned into text, so an hour of
  * work is not lost if Android ends the app while it is out of sight. The
- * lines are saved to History in small batches, as a conversation that has
- * not ended, and a marker file names it. The run that finishes replaces it
- * under the same id; a run found still marked at the next launch becomes a
- * conversation marked cut short. With saving off nothing is written.
+ * lines are saved to History in small batches, marked cut short in case
+ * recovery cannot write to disk. A marker file names the unfinished run.
+ * The final save replaces it under the same id. With saving off nothing is written.
  */
 class FileTranscriptKeeper(
     private val store: TranscriptHistoryStore,
@@ -59,7 +58,7 @@ class FileTranscriptKeeper(
         val whole = FileTranscriptRecord.make(fileName, lines, began + reach, recordingSeconds, modelVariant, id, languageCode)
         try {
             if (!marker.exists()) PrivateFileWrites.write(marker, id.toString().toByteArray(Charsets.UTF_8))
-            if (store.save(whole.copy(endedAt = null), updateSearchCaches = false, throttleCaches = true)) {
+            if (store.save(whole.copy(endedAt = null, cutShort = true), updateSearchCaches = false, throttleCaches = true)) {
                 keptLines = lines.size
                 lastKept = now()
             }

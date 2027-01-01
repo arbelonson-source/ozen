@@ -94,6 +94,22 @@ class HiddenVoiceSpansTest {
     }
 
     @Test
+    fun onlyTheTimedOldReplyCanClaimPendingSpeechAfterAPause() {
+        val pending = HiddenVoiceSpans(retainPending = true)
+        val old = AudioSpan(0, 100)
+        val end = 39L * RecognitionRequestPolicy.SAMPLE_RATE
+        pending.add(reader, old)
+        pending.add(guest, AudioSpan(end - 100, end))
+        assertTrue(pending.consume(old).isEmpty())
+        val matches = mutableListOf<FloatArray>()
+        pending.consume(AudioSpan(0, end), timed = true) { voice, _ -> matches.add(voice) }
+        assertContentEquals(guest, matches.single())
+        repeat(2) { pending.consume(old, timed = true) { voice, _ -> matches.add(voice) } }
+        assertEquals(2, matches.size)
+        assertContentEquals(reader, matches.last())
+    }
+
+    @Test
     fun reusingTheEmbeddingBufferDoesNotChangePendingSpeech() {
         val buffer = reader.copyOf()
         spans.add(buffer, AudioSpan(0, 100))

@@ -344,6 +344,7 @@ public final class CaptionPipeline {
     /// would otherwise load a second model beside it, as a voice sample
     /// holds them for the microphone.
     public func beginRecordingTranscription() {
+        cancelPausedReply()
         unplugTicket = nil
         recordingTranscriptions += 1
         if !phase.isListening, !phase.isTransitioning { engineCache.removeAll() }
@@ -428,6 +429,8 @@ public final class CaptionPipeline {
     private var currentEngineKey: String?
     private let embedder: any SpeakerEmbedding
     private let soundDetector: (any SoundEventDetecting)?
+    @ObservationIgnored private var keywordLine: UUID?
+    @ObservationIgnored private var cutBeforeKeywordLine: UUID?
     private var keywordMatcher = KeywordAlertMatcher(alerts: [])
     /// Reads the line being written for `keywordMatcher` at every word
     /// without working out again the words it already read.
@@ -450,6 +453,9 @@ public final class CaptionPipeline {
     private var fanOut: AudioFanOut?
     var audioChunksHandedOut: Int { fanOut?.delivered ?? 0 }
     private var streamTask: Task<Void, Never>?
+    private var pausedRun: UUID?
+    private var pauseDeadline: Task<Void, Never>?
+    public var onPauseFinished: (() -> Void)?
     private var embeddingTask: Task<Void, Never>?
     private var soundTask: Task<Void, Never>?
     /// Changes with every start of the sound detector, so a report queued by
@@ -926,6 +932,7 @@ public final class CaptionPipeline {
     }
 
     private func startSession(settings: AppSettings, changingModel: Bool, unplug: UUID? = nil) async {
+        cancelPausedReply()
         let revision = profileRevision
         let restartedByCover = coverRestartPending
         coverRestartPending = false
@@ -1375,7 +1382,7 @@ public final class CaptionPipeline {
             var stopReason: String? = nil
             do {
                 for try await var token in tokens {
-                    guard self.runID == run else { break }
+                    guard self.runID == run || self.pausedRun == run else { break }
                     self.confirmConnection(run: run)
                     // The home server estimates word timing for voice
                     // filtering only. Keep its usual untimed path otherwise.
@@ -1396,6 +1403,10 @@ public final class CaptionPipeline {
                 stopReason = error.detail
             } catch {
                 stopReason = String(describing: error)
+            }
+            if self.pausedRun == run {
+                self.finishPause(missing: stopReason != nil)
+                return
             }
             // Reaching here while still "listening" means the engine gave up
             // on its own (recognizer error, model crash) while audio is
@@ -1548,6 +1559,7 @@ public final class CaptionPipeline {
     /// the phone's while the cloud captions) goes without a pause in the
     /// captions (`MemoryRelief`).
     public func handleMemoryWarning(footprintBytes: Int64? = nil, pausedForSpeech: Bool = false) {
+        cancelPausedReply()
         logEvent(.memoryWarning(footprintMegabytes: footprintBytes.map { Int($0 / StorageSpaceGate.bytesPerMegabyte) }))
         let stopped: Bool
         switch phase {
@@ -1583,9 +1595,36 @@ public final class CaptionPipeline {
         guard phase.isListening else { return }
         pauseCount += 1
         listeningSince = nil
-        tearDownSession()
+        if let fanOut, fanOut.engineSamples.value > 0, streamTask != nil {
+            // Only the token reader may outlive capture. The old run no
+            // longer owns the microphone, sound alerts or recovery.
+            let run = runID
+            pausedRun = run
+            stopCapture()
+            if !releasingAudio { settleOpenLines() }
+            pauseDeadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, self?.pausedRun == run else { return }
+                self?.finishPause(missing: true)
+            }
+        } else {
+            tearDownSession()
+        }
         phase = .paused
         if releasingAudio { releaseAudioSession() }
+    }
+
+    public func cancelPausedReply() {
+        guard pausedRun != nil else { return }
+        finishRecognition()
+    }
+
+    private func finishPause(missing: Bool) {
+        if missing && !stabilizer.hasOpenLine {
+            handle(token: TranscriptToken(utteranceID: UUID(), text: CaptionStabilizer.cutOffMark, isFinal: true, timestamp: now()))
+        }
+        finishRecognition()
+        onPauseFinished?()
     }
 
     /// `settings` defaults to the snapshot from the last `start(settings:)`,
@@ -1595,6 +1634,7 @@ public final class CaptionPipeline {
     /// paused would otherwise vanish on resume, silently restarting with
     /// whatever was in effect before the pause.
     public func resume(settings: AppSettings? = nil) async {
+        cancelPausedReply()
         guard phase == .paused, var effective = settings ?? activeSettings else { return }
         // A voice sample holds the microphone: the resume waits for it to
         // end, instead of being dropped with nothing to bring captions back.
@@ -1673,6 +1713,7 @@ public final class CaptionPipeline {
     /// held for a voice sample's end predates the change and is let go too:
     /// kept, the recording's end started captions in the old language.
     public func settingsChangedWhilePaused() {
+        cancelPausedReply()
         guard phase == .paused else { return }
         approvedCellularVariant = nil
         restartCount += 1
@@ -1886,6 +1927,9 @@ public final class CaptionPipeline {
     }
 
     public func clearTranscript() {
+        cancelPausedReply()
+        keywordLine = nil
+        cutBeforeKeywordLine = nil
         let stillChanging = stabilizer.stillChangingIDs
         historyExcludedIDs.removeAll()
         discardReplay()
@@ -2133,9 +2177,27 @@ public final class CaptionPipeline {
 
     private func scanForKeywords(in segment: TranscriptSegment) {
         guard !withheldLines.contains(segment.id) else { return }
-        let matches = segment.isCommitted
+        var matches = segment.isCommitted
             ? keywordReader.matches(in: segment.text, with: keywordMatcher)
             : keywordReader.matches(inLiveText: segment.text, with: keywordMatcher)
+        if segment.id == keywordLine, let previous = cutBeforeKeywordLine,
+           !withheldLines.contains(previous), segments.count >= 2, let current = segments.last, current.id == segment.id {
+            let left = segments[segments.count - 2]
+            if left.id == previous, left.isSettled, left.languageCode == current.languageCode,
+               left.speakerClusterID == current.speakerClusterID {
+                let crossing = keywordMatcher.matchesAcrossCut(from: left.text, to: segment.text, live: !segment.isCommitted)
+                // A preview can have shown the whole phrase before the engine chose the cut.
+                let reported = crossing.filter { match in
+                    keywordHits.contains { $0.segmentID == previous && $0.match == match }
+                }
+                if !reported.isEmpty { keywordDeduplicator.newMatches(utteranceID: segment.id, matches: reported) }
+                matches = crossing.map { hit in
+                    var moved = hit
+                    moved.wordIndex = 0
+                    return moved
+                } + matches
+            }
+        }
         guard !matches.isEmpty else {
             // The finished text can take back a word a live guess had: the
             // line's bell and highlight follow what the line says now.
@@ -2783,6 +2845,9 @@ public final class CaptionPipeline {
     /// from 1 again (see `EmbeddingClusterer.startNewConversation`), and the
     /// record of which finished line belongs to whom is let go.
     public func startNewConversation() {
+        cancelPausedReply()
+        keywordLine = nil
+        cutBeforeKeywordLine = nil
         clusterer.startNewConversation()
         speakerClusters = clusterer.clusters
         recentSpeechCluster = nil
@@ -3707,6 +3772,11 @@ public final class CaptionPipeline {
            let span, hasReplyAfterReader(span) {
             withheldLines.remove(token.utteranceID)
         }
+        if previously == nil {
+            cutBeforeKeywordLine = incoming.continuesAfterCut == keywordLine ? keywordLine : nil
+            keywordLine = token.utteranceID
+        }
+        if keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || cutOff) { cutBeforeKeywordLine = nil }
         let segment = stabilizer.ingest(enriched)
         if voiceGate.checks(span?.start ?? nextVoiceStart) || !voiceChecks.isEmpty {
             checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix, cutOff: cutOff)
@@ -3722,6 +3792,10 @@ public final class CaptionPipeline {
             scanForKeywords(in: withHandFixes(rest))
         } else {
             scanForKeywords(in: withHandFixes(segment))
+            // A timed recognition request can finish after the next one has started.
+            if segment.isSettled, segment.id == cutBeforeKeywordLine, let next = segments.last, next.id == keywordLine {
+                scanForKeywords(in: next)
+            }
         }
     }
 
@@ -6480,34 +6554,16 @@ public final class CaptionPipeline {
     }
 
     private func tearDownSession() {
+        stopCapture()
+        finishRecognition()
+    }
+
+    private func stopCapture() {
         mutedInput = nil
         unplugTicket = nil
         pendingModelChange = nil
-        reconsiderReadbacks()
-        if !voiceChecks.isEmpty {
-            // commitAll settles unfinished lines too. Only those can be
-            // interrupted halfway through a readback of an earlier line.
-            let unfinished = stabilizer.stillChangingIDs
-            finishOpenLines()
-            releaseVoiceChecks(at: now(), ending: true, unfinished: unfinished)
-        }
-        resetVoiceChecks()
-        hiddenUntil.removeAll()
-        bufferedThrough = nil
-        discardedThrough = 0
-        homeSilentUntil = [:]
         runID = UUID()
         stats.soundDetectionRunning = false
-        currentEngine = nil
-        currentEngineKey = nil
-        recentSpeechCluster = nil
-        splitRoutes = [:]
-        splitSuccessors = [:]
-        splitRouteOwner = [:]
-        streamTask?.cancel()
-        streamTask = nil
-        replayTask?.cancel()
-        replayTask = nil
         embeddingTask?.cancel()
         embeddingTask = nil
         soundTask?.cancel()
@@ -6526,9 +6582,42 @@ public final class CaptionPipeline {
         staleCommitTask = nil
         staleCommitNap = nil
         fanOut?.cancel()
-        fanOut = nil
         audio.stopCapture()
+    }
+
+    private func settleOpenLines() {
+        reconsiderReadbacks()
+        if !voiceChecks.isEmpty {
+            // commitAll settles unfinished lines too. Only those can be
+            // interrupted halfway through a readback of an earlier line.
+            let unfinished = stabilizer.stillChangingIDs
+            finishOpenLines()
+            releaseVoiceChecks(at: now(), ending: true, unfinished: unfinished)
+        }
         finishOpenLines()
+    }
+
+    private func finishRecognition() {
+        pausedRun = nil
+        pauseDeadline?.cancel()
+        pauseDeadline = nil
+        settleOpenLines()
+        resetVoiceChecks()
+        hiddenUntil.removeAll()
+        bufferedThrough = nil
+        discardedThrough = 0
+        homeSilentUntil = [:]
+        currentEngine = nil
+        currentEngineKey = nil
+        recentSpeechCluster = nil
+        splitRoutes = [:]
+        splitSuccessors = [:]
+        splitRouteOwner = [:]
+        streamTask?.cancel()
+        streamTask = nil
+        replayTask?.cancel()
+        replayTask = nil
+        fanOut = nil
     }
 
     /// Gives the audio session back once capture has stopped, so music, a

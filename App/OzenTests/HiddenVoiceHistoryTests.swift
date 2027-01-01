@@ -109,7 +109,7 @@ struct HiddenVoiceHistoryTests {
         #expect(saved.segments.map(\.id) == [id])
         #expect(saved.segments.map(\.text) == [prefix])
         #expect(saved.segments.first?.isStarred == true)
-        try model.deleteConversation(id: owner)
+        try await model.deleteConversation(id: owner)
         #expect(model.savedConversationID(holdingLineAt: 0) == nil)
     }
 }

@@ -546,13 +546,15 @@ struct HistoryDetailView: View {
         }
         .confirmationDialog(tr("למחוק את השיחה הזו?", "Delete this conversation?"), isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(tr("מחיקה", "Delete"), role: .destructive) {
-                do {
-                    try viewModel.deleteConversation(id: sessionID)
-                    onHistoryChanged()
-                    dismiss()
-                } catch {
-                    viewModel.noteDeleteFailure(error)
-                    deleteFailed = true
+                Task {
+                    do {
+                        try await viewModel.deleteConversation(id: sessionID)
+                        onHistoryChanged()
+                        dismiss()
+                    } catch {
+                        viewModel.noteDeleteFailure(error)
+                        deleteFailed = true
+                    }
                 }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}

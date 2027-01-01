@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +14,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private fun token(id: UUID, text: String, final: Boolean = false, at: Double = 1_000.0) =
     TranscriptToken(utteranceID = id, text = text, isFinal = final, timestamp = at)
@@ -496,18 +501,31 @@ class CaptionPipelineLifecycleTest {
 
     @Test
     fun `progress from a superseded run cannot clobber the new run's phase`() = runTest {
-        val slow = FakeEngine(
-            progressUpdates = listOf(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.1)),
+        val file = File(System.getProperty("ozen.fixtures"), "logic/restarted-download.json")
+        val fractions = Json.parseToJsonElement(file.readText()).jsonObject
+        fun update(key: String) = EnginePreparationProgress(
+            EnginePreparationProgress.Stage.DownloadingModel, fraction = fractions.getValue(key).jsonPrimitive.double,
         )
-        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to slow))
-        val first = launch { pipeline.start(AppSettings.default) }
-        // Let the first run get as far as requesting permission, then
-        // restart underneath it.
-        yield()
-        pipeline.stop()
+        val old = FakeEngine()
+        val gate = PrepareGate()
+        val replacement = FakeEngine(TranscriptionEngineKind.AppleSpeech, progressUpdates = listOf(update("replacement")))
+        replacement.afterProgressGate = gate
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to old, replacement.kind to replacement))
         pipeline.start(AppSettings.default)
-        first.join()
-
+        pipeline.stop()
+        val settings = AppSettings.default
+        settings.engine = replacement.kind
+        val second = launch { pipeline.start(settings) }
+        val expected = PipelinePhase.PreparingEngine(update("replacement"))
+        try {
+            assertTrue(eventually { gate.entered && pipeline.phase == expected })
+            assertNotNull(old.reportLate).invoke(update("old"))
+            testScheduler.runCurrent()
+            assertEquals(expected, pipeline.phase)
+        } finally {
+            gate.open()
+        }
+        second.join()
         assertEquals(PipelinePhase.Listening, pipeline.phase)
     }
 

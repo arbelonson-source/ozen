@@ -70,13 +70,12 @@ public enum AssemblyAISpeech: CloudStreamService {
         return .serverTrouble(status: 500)
     }
 
-    /// 1008 covers a refused key and an empty balance alike, told apart
-    /// by the reason.
+    /// A busy service, a refused key and an empty balance can all close with 1008.
     public static func failure(closedWith code: Int, reason: String) -> CloudSpeechError? {
         switch code {
         case 4001: .keyRejected
         case 4002, 4003: .outOfCredit
-        case 1008: failure(saying: reason) == .outOfCredit ? .outOfCredit : .keyRejected
+        case 1008: failure(saying: reason)
         case 3009: .rateLimited
         case 3005: .serverTrouble(status: code)
         default: nil

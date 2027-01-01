@@ -1,0 +1,5 @@
+[
+  {"deleted": 4, "fresh": 0, "expected": []},
+  {"deleted": 2, "fresh": 2, "expected": ["line 3", "line 4"]},
+  {"deleted": 1, "fresh": 5, "expected": ["line 3", "line 4", "line 5", "line 6"]}
+]

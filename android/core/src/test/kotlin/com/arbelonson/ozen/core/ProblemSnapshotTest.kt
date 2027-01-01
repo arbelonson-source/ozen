@@ -1,13 +1,39 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class ProblemSnapshotTest {
     private fun segment(text: String, committed: Boolean, updated: Double = 0.0) =
         TranscriptSegment(id = UUID.randomUUID(), text = text, isCommitted = committed, startTimestamp = 0.0, lastUpdateTimestamp = updated)
+
+    @Test
+    fun `marking a problem skips deleted lines including a held line`() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/marked-caption-deletion.json")
+        for (case in Json.parseToJsonElement(file.readText()).jsonArray) {
+            val row = case.jsonObject
+            val count = row.getValue("deleted").jsonPrimitive.int
+            val current = UUID.randomUUID()
+            val segments = (1..(count + row.getValue("fresh").jsonPrimitive.int)).map { segment("line $it", true) }
+            val deleted = segments.take(count).map { it.id }.toSet()
+            val lines = ProblemSnapshot.lines(
+                AppSettings.default, null, null, PipelineStats(), segments, "-", 0, held = segments.first(),
+                conversationId = current, conversationOf = { if (it.id in deleted) null else current },
+            )
+            assertEquals(
+                row.getValue("expected").jsonArray.map { it.jsonPrimitive.content },
+                lines.filter(ProblemSnapshot::isCaptionLine).map { it.substringAfter("): ") },
+            )
+        }
+    }
 
     @Test
     fun `says which engine, model and microphone were running, and what the captions last said`() {

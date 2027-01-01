@@ -134,6 +134,10 @@ class ConversationSaver(
         return if (privateLineIDs.isEmpty()) shown else shown.filterNot { it.id in privateLineIDs }
     }
 
+    fun saveAfterPause() {
+        writeInTurn(ended = true, endedAt = null)?.let { whenWritten(it.second) }
+    }
+
     fun listeningChanged() {
         val listening = isListening()
         if (listening == sawListening) return
@@ -159,7 +163,7 @@ class ConversationSaver(
         } else {
             autosave?.cancel()
             autosave = null
-            writeInTurn(ended = true, endedAt = null)?.let { whenWritten(it.second) }
+            saveAfterPause()
         }
     }
 
@@ -195,6 +199,9 @@ class ConversationSaver(
         saving.second()
         return made.get()
     }
+
+    /** History reads on the same queue, so it sees the chosen line without the caption screen waiting. */
+    fun saveBeforeReading() = saveInBackground()
 
     /** [save] handed to the writer now, its record made there in turn with the other saves; the function returned waits for it. */
     private fun writeInTurn(ended: Boolean, endedAt: Double?, made: (TranscriptSessionRecord) -> Unit = {}): Pair<Recording, () -> Boolean>? {
@@ -747,9 +754,10 @@ class ConversationSaver(
         mark(segmentID, starring)
         if (segmentID in privateLineIDs) return starring
         if (currentLines.any { it.id == segmentID }) {
-            writeInTurn(ended = false, endedAt = null)
+            writeInTurn(ended = false, endedAt = null)?.let { whenWritten(it.second) }
         } else if (closed.isNotEmpty()) {
             writer.toggleStarInBackground(closed.keys.reversed(), segmentID, starring)
+            whenWritten()
         }
         return starring
     }

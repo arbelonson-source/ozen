@@ -888,6 +888,23 @@ public struct KeywordAlertMatcher: Sendable, Equatable {
         }
     }
 
+    func matchesAcrossCut(from previous: String, to text: String, live: Bool) -> [KeywordMatch] {
+        guard alerts.contains(where: { $0.isEnabled && HebrewText.phraseWords($0.phrase).count > 1 }) else { return [] }
+        let caption = Self.captionWords(previous)
+        let words = caption.suffix(64)
+        let left = words.joined(separator: " ")
+        let before = matches(in: left)
+        let joined = left + " " + text
+        let both = live ? matches(inLiveText: joined) : matches(in: joined)
+        // It must start on the left and need something from the right.
+        return both.compactMap { hit in
+            guard hit.wordIndex < words.count, !before.contains(hit), HebrewText.phraseWords(hit.phrase).count > 1 else { return nil }
+            var moved = hit
+            moved.wordIndex += caption.count - words.count
+            return moved
+        }
+    }
+
     /// A saved phrase as matching reads it, worked out once per phrase.
     final class Plan {
         let words: [String]

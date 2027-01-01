@@ -309,6 +309,7 @@ class HomeServerEngine(
 
     private suspend fun receive(socket: HomeServerSocket, run: UUID, tokens: SendChannel<TranscriptToken>, stopping: AtomicBoolean, speechFilter: WhisperResultFilter) {
         val ids = HashMap<Long, UUID>()
+        var previousCut: Pair<Long, UUID>? = null
         val shown = HashMap<Long, String>()
         val spans = HashMap<Long, Pair<Int, Int>>()
         var previousEnd = 0
@@ -424,6 +425,8 @@ class HomeServerEngine(
             } else {
                 shown[number] = words
             }
+            val previous = previousCut?.takeIf { it.first < Long.MAX_VALUE && it.first + 1 == number }?.second
+            if (message.isFinal) previousCut = if (message.forcedCut && words.isNotEmpty()) number to id else null
             if (words.isEmpty()) continue
             tokens.trySend(
                 TranscriptToken(
@@ -434,6 +437,7 @@ class HomeServerEngine(
                     confidence = message.confidence,
                     speechStartSample = span?.first,
                     speechEndSample = span?.second,
+                    continuesAfterCut = previous,
                 ),
             )
         }

@@ -79,12 +79,17 @@ struct FoldingSessionTests {
         window.isHidden = true
     }
 
-    @Test("on the 5.4 inch outer screen the caption screen and settings are no wider than the screen, at any text size")
+    @Test("on the 5.4 inch outer screen the caption screen and settings are no wider than the screen, at three text sizes")
     func outerScreenFits() {
         let viewModel = makeViewModel()
         for textSize in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
             let captions = UIHostingController(rootView: LiveCaptionView(viewModel: viewModel).environment(\.dynamicTypeSize, textSize))
             let settings = UIHostingController(rootView: NavigationStack { SettingsView(viewModel: viewModel) }.environment(\.dynamicTypeSize, textSize))
+            let control = CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
+                .environment(\.dynamicTypeSize, textSize)
+            let row = UIHostingController(rootView: control)
+            let room = CGSize(width: outer.width - 64, height: .infinity)
+            #expect(row.sizeThatFits(in: room).width <= room.width + 0.5, "\(textSize): the text size slider is too wide")
             #expect(captions.sizeThatFits(in: outer).width <= outer.width + 0.5, "\(textSize): the caption screen is too wide")
             #expect(settings.sizeThatFits(in: outer).width <= outer.width + 0.5, "\(textSize): settings are too wide")
         }

@@ -289,6 +289,20 @@ if ! python3 -c 'import venv, ensurepip' 2>/dev/null; then
     exit 1
 fi
 
+check_python_location() {
+    "$1" -c '
+import os, sys
+temporary = ["/tmp", "/var/tmp", "/dev/shm", "/run/user"]
+temporary.extend(os.environ[key] for key in ("TMPDIR", "TEMP", "TMP") if os.environ.get(key))
+roots = tuple(os.path.realpath(folder) + "/" for folder in temporary)
+for path in (getattr(sys, "_base_executable", sys.executable), sys.base_prefix):
+    if os.path.abspath(path).startswith(roots) or os.path.realpath(path).startswith(roots):
+        sys.exit("Python is in a temporary folder and could disappear after a restart. "
+                 "Use the Python supplied by your Linux distribution, then run setup again.")
+'
+}
+check_python_location python3
+
 mkdir -p "$home_dir"
 log="$home_dir/setup.log"
 (umask 077; touch "$log")
@@ -413,6 +427,7 @@ if [[ $dry == 1 ]]; then
     token_python="python3"
 else
     python3 -m venv "$home_dir/venv" || install_failed
+    check_python_location "$home_dir/venv/bin/python"
     {
         "$home_dir/venv/bin/pip" install --quiet --upgrade pip &&
         "$home_dir/venv/bin/pip" install --progress-bar off -r "$here/requirements.txt" &&
@@ -456,7 +471,13 @@ fi
 
 code_file="$home_dir/pairing-code"
 if [[ ! -f "$code_file" ]] || ! LC_ALL=C grep -q '[!-~]' "$code_file"; then
-    (umask 077; "$token_python" -c 'import secrets; print(secrets.token_urlsafe(12))' > "$code_file")
+    new_code=$("$token_python" -c 'import secrets; print(secrets.token_urlsafe(12))')
+    if (( ${#new_code} < 16 )); then
+        echo "A new pairing code needs at least 16 characters. Run setup again." >&2
+        exit 1
+    fi
+    (umask 077; printf '%s\n' "$new_code" > "$code_file")
+    unset new_code
 fi
 chmod 600 "$code_file"
 

@@ -144,7 +144,7 @@ struct LiveCaptionView: View {
         // The home computer's backup downloads outside the captions, often
         // while they are stopped or failed, and like any model download it
         // stalls once the phone locks (see `ScreenAwakePolicy`).
-        viewModel.backupModelProgress != nil || ScreenAwakePolicy.shouldKeepAwake(
+        (viewModel.backupModelProgress != nil && !viewModel.backupWaiting) || ScreenAwakePolicy.shouldKeepAwake(
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
@@ -1767,6 +1767,8 @@ struct LiveCaptionView: View {
         switch event {
         case .stopped?:
             announceAlert(CaptionsStopAnnouncer.stoppedText(title: presentation.title, detail: presentation.detail))
+        case .downloadStarted?:
+            announceAlert(tr("מורידים את מודל הדיבור", "Downloading the language model"))
         case .back?:
             announceAlert(tr("הכתוביות חזרו", "Captions are back"))
         case .ready?:

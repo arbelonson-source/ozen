@@ -38,7 +38,7 @@ public enum ProblemSnapshot {
         utcOffsetSeconds: Int,
         includeCaptions: Bool = true,
         conversationID: UUID? = nil,
-        conversationOf: (TranscriptSegment) -> UUID? = { _ in nil }
+        conversationOf: ((TranscriptSegment) -> UUID?)? = nil
     ) -> [String] {
         let engine = activeEngine ?? settings.engine
         var lines = [
@@ -50,12 +50,14 @@ public enum ProblemSnapshot {
             lines.append("  caption lines not kept (saving conversations is off)")
             return lines
         }
-        let newest = segments.suffix(lineCount)
-        for segment in newest {
-            lines.append(line(segment, held: segment.id == held?.id, utcOffsetSeconds: utcOffsetSeconds, owner: other(conversationOf(segment), than: conversationID)))
+        var candidates = Array(segments.suffix(lineCount))
+        if let held, !candidates.contains(where: { $0.id == held.id }) {
+            candidates.append(held)
         }
-        if let held, !newest.contains(where: { $0.id == held.id }) {
-            lines.append(line(held, held: true, utcOffsetSeconds: utcOffsetSeconds, owner: other(conversationOf(held), than: conversationID)))
+        for segment in candidates {
+            let owner = conversationOf?(segment)
+            guard conversationOf == nil || owner != nil else { continue }
+            lines.append(line(segment, held: segment.id == held?.id, utcOffsetSeconds: utcOffsetSeconds, owner: other(owner, than: conversationID)))
         }
         return lines
     }

@@ -4,6 +4,29 @@ import Testing
 
 @Suite("ProblemSnapshot")
 struct ProblemSnapshotTests {
+    @Test("marking a problem skips deleted lines, including a held line")
+    func deletedLines() throws {
+        struct Case: Decodable {
+            let deleted, fresh: Int
+            let expected: [String]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/marked-caption-deletion.json")
+        for row in try JSONDecoder().decode([Case].self, from: Data(contentsOf: file)) {
+            let current = UUID()
+            let segments = (1...(row.deleted + row.fresh)).map { index in
+                TranscriptSegment(id: UUID(), text: "line \(index)", isCommitted: true, speakerClusterID: nil, startTimestamp: 0, lastUpdateTimestamp: 0)
+            }
+            let deleted = Set(segments.prefix(row.deleted).map(\.id))
+            let lines = ProblemSnapshot.lines(
+                settings: .default, activeEngine: nil, input: nil, stats: PipelineStats(),
+                segments: segments, held: segments.first, device: "-", utcOffsetSeconds: 0,
+                conversationID: current, conversationOf: { deleted.contains($0.id) ? nil : current }
+            )
+            #expect(lines.filter(ProblemSnapshot.isCaptionLine).map { $0.components(separatedBy: "): ").last ?? "" } == row.expected)
+        }
+    }
+
     @Test("says which engine, model and microphone were running, and what the captions last said")
     func lines() throws {
         var settings = AppSettings.default

@@ -494,12 +494,12 @@ struct LiveCaptionViewModelTests {
         let second = try #require(viewModel.savedConversationID(holdingLineAt: 1))
         #expect(clips.clips().count == 3)
 
-        try viewModel.deleteConversation(id: first)
+        try await viewModel.deleteConversation(id: first)
         #expect(clips.clips().count == 2)
         #expect(clips.clips().last == older)
         #expect(try clips.clips().first.map { try Data(contentsOf: $0).count } == 44 + 2)
 
-        try viewModel.deleteConversation(id: second)
+        try await viewModel.deleteConversation(id: second)
         #expect(clips.clips() == [older])
         viewModel.markProblem()
         #expect(!viewModel.problemKeptSound)
@@ -548,7 +548,7 @@ struct LiveCaptionViewModelTests {
         if deletingAll {
             #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
         } else {
-            try viewModel.deleteConversation(id: id)
+            try await viewModel.deleteConversation(id: id)
         }
         #expect(viewModel.historyStore.listSummaries().isEmpty)
         #expect(!viewModel.isCurrentConversation(id))
@@ -2690,7 +2690,7 @@ struct LiveCaptionViewModelConversationBreakTests {
         #expect(!viewModel.isCurrentConversation(morning))
         #expect(viewModel.isCurrentConversation(evening))
 
-        try viewModel.deleteConversation(id: morning)
+        try await viewModel.deleteConversation(id: morning)
         #expect(viewModel.savedConversationID(holdingLineAt: 0) == nil)
         #expect(viewModel.savedConversationID(holdingLineAt: 1) == evening)
 
@@ -3776,7 +3776,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         await say("Deleted", at: now - 20, into: engine, until: viewModel, count: 1)
         viewModel.persistHistory(ended: false)
         let deleted = try #require(history.listSummaries().first)
-        try viewModel.deleteConversation(id: deleted.id)
+        try await viewModel.deleteConversation(id: deleted.id)
         viewModel.saveHistory = false
         await say("Private", at: now - 10, into: engine, until: viewModel, count: 2)
         viewModel.saveHistory = true
@@ -3811,7 +3811,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.persistHistory(ended: false)
         let saved = try #require(history.listSummaries().first)
 
-        try viewModel.deleteConversation(id: saved.id)
+        try await viewModel.deleteConversation(id: saved.id)
         viewModel.persistHistory(ended: false, inBackground: true)
         await viewModel.togglePause()
         #expect(history.listSummaries().isEmpty)
@@ -3838,7 +3838,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.persistHistory(ended: false)
         let earlier = try #require(history.listSummaries().first(where: { $0.preview == "הרופא אמר כדור אחד" }))
 
-        try viewModel.deleteConversation(id: earlier.id)
+        try await viewModel.deleteConversation(id: earlier.id)
         viewModel.toggleStar(viewModel.segments[0])
         viewModel.persistHistory(ended: false)
 
@@ -4283,7 +4283,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(try read(UUID()) == nil, "no file at all is a conversation that is gone")
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         #expect(try read(conversation.id)?.segments.first?.text == "I saw aval today")
-        try viewModel.deleteConversation(id: conversation.id)
+        try await viewModel.deleteConversation(id: conversation.id)
         #expect(try read(conversation.id) == nil)
     }
 
@@ -4318,7 +4318,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(unreadable == 2)
         #expect(waits == [.seconds(3), .seconds(3)])
 
-        try viewModel.deleteConversation(id: saved.id)
+        try await viewModel.deleteConversation(id: saved.id)
         let gone = try await HistoryReadRetry.untilRead(sleep: { waits.append($0) }, unreadable: { unreadable += 1 }) {
             try read(saved.id)
         }
@@ -4868,7 +4868,7 @@ struct LiveCaptionViewModelRecentConversationTests {
         // A deleted conversation isn't offered to pick up again.
         await viewModel.loadRecentConversation(now: now)
         #expect(viewModel.recentConversation != nil)
-        try viewModel.deleteConversation(id: cutOff.id)
+        try await viewModel.deleteConversation(id: cutOff.id)
         #expect(viewModel.recentConversation == nil)
         try history.save(cutOff)
         await viewModel.loadRecentConversation(now: now)

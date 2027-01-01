@@ -24,6 +24,8 @@ class YamnetSoundDetector(
     private val context: Context,
     private val readModel: (AssetManager, String) -> ByteBuffer = ModelAssets::read,
 ) : SoundEventDetecting {
+    private val alarmHistory = CarbonMonoxideAlarmPattern.History()
+
     override fun observations(audio: Flow<FloatArray>): Flow<SoundObservation> = observations(audio) {}
 
     override fun observations(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<SoundObservation> =
@@ -32,7 +34,7 @@ class YamnetSoundDetector(
     override fun readings(audio: Flow<FloatArray>, availability: (Boolean) -> Unit): Flow<List<SoundObservation>> = flow {
         val windows = SoundWindows()
         val smokeAlarmBeat = SmokeAlarmPattern()
-        val carbonMonoxideBeat = CarbonMonoxideAlarmPattern()
+        val carbonMonoxideBeat = CarbonMonoxideAlarmPattern(alarmHistory)
         val supervisor = SoundClassifierSupervisor(RestartBudget(MAXIMUM_RESTARTS, RESTART_WINDOW_SECONDS, RESTART_SPACING_SECONDS))
         var classifier: Classifier? = null
         try {
@@ -41,7 +43,7 @@ class YamnetSoundDetector(
                 if (smokeAlarmBeat.add(chunk)) {
                     emit(listOf(SoundObservation(SMOKE_DETECTOR, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0)))
                 }
-                if (carbonMonoxideBeat.add(chunk)) {
+                if (carbonMonoxideBeat.add(chunk, SystemClock.elapsedRealtime() / 1_000.0)) {
                     emit(listOf(SoundObservation(CARBON_MONOXIDE_ALARM, SMOKE_ALARM_BEAT_CONFIDENCE, System.currentTimeMillis() / 1_000.0)))
                 }
                 for (window in windows.add(chunk)) {
