@@ -96,7 +96,7 @@ class PhasePresentation private constructor(
     val isBusy: Boolean = false,
     val action: Action = Action.None,
 ) {
-    enum class MicrophoneReply { Trying, Busy }
+    enum class MicrophoneReply { Trying, Busy, Stuck }
 
     fun withSoundWarning(stopped: Boolean): PhasePresentation =
         if (!stopped) this else PhasePresentation(
@@ -232,6 +232,15 @@ class PhasePresentation private constructor(
             microphoneReply: MicrophoneReply? = null,
         ): PhasePresentation {
             if (interruptedBySystem && microphoneReply != null) {
+                if (microphoneReply == MicrophoneReply.Stuck) {
+                    return PhasePresentation(
+                        title = tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
+                        detail = tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."),
+                        systemImage = "phone.fill",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
+                    )
+                }
                 val trying = microphoneReply == MicrophoneReply.Trying
                 return PhasePresentation(
                     title = if (trying) tr("מפעילים את המיקרופון", "Starting the microphone") else tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),

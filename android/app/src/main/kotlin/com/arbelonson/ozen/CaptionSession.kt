@@ -354,7 +354,7 @@ class CaptionSession(
             override fun pause() = pipeline.pause()
 
             override fun resume() {
-                scope.launch { pipeline.resume(chosenSettings()) }
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.resume(chosenSettings()) }
             }
         },
     )
@@ -909,8 +909,7 @@ class CaptionSession(
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
-            microphoneReply = null
-            microphoneAttempt?.cancel()
+            cancelMicrophoneAttempt()
             if (active) {
                 interruptionBegan = SystemClock.elapsedRealtime()
                 interruptionEnded = null
@@ -1121,12 +1120,23 @@ class CaptionSession(
 
     private var microphoneReply: PhasePresentation.MicrophoneReply? = null
     private var microphoneAttempt: Job? = null
+    private var tapNumber = 0L
+
+    private fun cancelMicrophoneAttempt() {
+        tapNumber++
+        (audio as? AndroidAudioCapture)?.cancelManualCheck()
+        microphoneAttempt?.cancel()
+        microphoneAttempt = null
+        microphoneReply = null
+    }
 
     private fun retryInterruptedMicrophone() {
         val capture = audio as? AndroidAudioCapture ?: return
         lastAttempt = SystemClock.elapsedRealtime()
         attemptError = "pending"
         val choice = choices
+        val tap = ++tapNumber
+        capture.cancelManualCheck()
         microphoneAttempt?.cancel()
         microphoneReply = if (microphoneReply == PhasePresentation.MicrophoneReply.Trying) {
             PhasePresentation.MicrophoneReply.Busy
@@ -1134,27 +1144,37 @@ class CaptionSession(
             PhasePresentation.MicrophoneReply.Trying
         }
         publish()
+        fun current() = interruptedBySystem && choices == choice && tapNumber == tap
+        fun busy(reason: String) {
+            attemptError = reason
+            microphoneReply = if (capture.checksStuck) PhasePresentation.MicrophoneReply.Stuck else PhasePresentation.MicrophoneReply.Busy
+            publish()
+        }
         microphoneAttempt = scope.launch {
             delay(250)
-            if (!interruptedBySystem || choices != choice) return@launch
-            if (!capture.microphoneFree()) {
-                capture.requestFreshRecorder()
-                attemptError = "silenced"
-                microphoneReply = PhasePresentation.MicrophoneReply.Busy
-                publish()
-                return@launch
+            if (!current()) return@launch
+            capture.checkMicrophone { free, canReplace ->
+                if (!current()) return@checkMicrophone
+                microphoneAttempt?.cancel()
+                if (!free) {
+                    if (canReplace) capture.requestFreshRecorder()
+                    busy("silenced")
+                    return@checkMicrophone
+                }
+                val sounds = pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall
+                val speaking = replies.holdsCaptions
+                attemptError = "-"
+                capture.silencedChanged(false)
+                if (sounds || speaking || interruptedBySystem || choices != choice) return@checkMicrophone
+                if (pipeline.phase.isListening || pipeline.phase == PipelinePhase.StartingAudio) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.restart(chosenSettings()) }
+                } else {
+                    listen()
+                }
             }
-            val sounds = pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall
-            val speaking = replies.holdsCaptions
-            microphoneAttempt = null
-            attemptError = "-"
-            capture.silencedChanged(false)
-            if (sounds || speaking || interruptedBySystem || choices != choice) return@launch
-            if (pipeline.phase.isListening || pipeline.phase == PipelinePhase.StartingAudio) {
-                pipeline.restart(chosenSettings())
-            } else {
-                listen()
-            }
+            // A late answer still counts. Only the progress message expires.
+            delay(1_500)
+            if (current()) busy("timeout")
         }
     }
 
@@ -1203,8 +1223,7 @@ class CaptionSession(
         private set
 
     fun pause() {
-        microphoneAttempt?.cancel()
-        microphoneReply = null
+        cancelMicrophoneAttempt()
         choices += 1
         dropRecordingHandover()
         light.stop()
@@ -1213,13 +1232,13 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
-        microphoneAttempt?.cancel()
-        microphoneReply = null
+        cancelMicrophoneAttempt()
         choices += 1
         light.stop()
         replies.userTookControl()
         // Stopped first: letting go of the hand-over before would save the temporary sounds-only as her night choice.
         pipeline.stopFromNotification()
+        (audio as? AndroidAudioCapture)?.silencedChanged(false)
         dropRecordingHandover()
     }
 

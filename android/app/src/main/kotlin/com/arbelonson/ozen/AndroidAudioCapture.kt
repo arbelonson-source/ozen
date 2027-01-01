@@ -27,8 +27,12 @@ import com.arbelonson.ozen.core.CapturedChunk
 import com.arbelonson.ozen.core.EnergyVoiceDetector
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneSoundListening
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -108,44 +112,98 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     internal var audioMode: () -> Int = { manager.mode }
 
     /** True while the phone is in a call or a voice call from an app, as opposed to another app merely recording. */
-    val callInProgress: Boolean get() = audioMode() != AudioManager.MODE_NORMAL
+    val callInProgress: Boolean get() = if (silenced) observedCall else audioMode() != AudioManager.MODE_NORMAL
 
-    /** One read from the recording; a seam for tests to make it fail. */
+    /** Device tests can delay the start or a read independently. */
+    internal var startRecording: (AudioRecord) -> Unit = { it.startRecording() }
     internal var readChunk: (AudioRecord, ShortArray) -> Int = { record, buffer -> record.read(buffer, 0, buffer.size) }
 
-    // The mode can outlive an app call. With an open recorder, ask about
-    // this recording, not every app on the phone. A missed callback must
-    // also recover while the screen stays off.
+    // AudioManager may wait on a stalled audio service. Only the answer
+    // returns to the main thread. A newer observation beats a late one.
+    private var generation = 0L
+    private var requested = 0L
+    private var answered = 0L
+    private var outstanding = 0
+    private var manualCheck: ((Boolean, Boolean) -> Unit)? = null
+    private var rounds = 0
+    private var observedCall = false
+    internal val checksStuck get() = outstanding >= 3
+
     private val callEndCheck = object : Runnable {
         override fun run() {
             if (!silenced) return
-            if (microphoneFree()) {
-                silencedChanged(false)
-            } else {
-                main.postDelayed(this, CALL_CHECK_MS)
+            checkMicrophone()
+            main.postDelayed(this, if (++rounds < 60) CALL_CHECK_MS else 5_000L)
+        }
+    }
+
+    internal fun checkMicrophone(tap: ((Boolean, Boolean) -> Unit)? = null) {
+        if (!silenced) return
+        if (tap != null) {
+            // Let the first valid answer complete the tap, including an
+            // answer from a later check if the first one never returns.
+            generation++
+            manualCheck = tap
+        }
+        if (checksStuck) return
+        val manual = manualCheck
+        val interruption = generation
+        val current = active.get()
+        val source = current?.source
+        val ticket = ++requested
+        outstanding++
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            val result = runCatching {
+                val mode = audioMode()
+                mode to microphoneFree(mode, current, source, manual != null)
+            }.getOrNull()
+            main.post {
+                outstanding--
+                if (result == null || !silenced || generation != interruption || current !== active.get() ||
+                    source !== current?.source || ticket <= answered
+                ) return@post
+                answered = ticket
+                val (mode, free) = result
+                observedCall = mode != AudioManager.MODE_NORMAL
+                if (manual != null) {
+                    manualCheck = null
+                    generation++
+                    manual(free, source != null && !observedCall)
+                } else if (free) {
+                    silencedChanged(false)
+                }
             }
         }
     }
 
-    internal fun microphoneFree(): Boolean {
-        val mode = audioMode()
+    private fun microphoneFree(mode: Int, current: Recording?, source: Source?, tapped: Boolean): Boolean {
         if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) return false
-        val current = active.get()
-        if (current != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !silencedByMode) {
-            val config = runCatching { current.source.record.activeRecordingConfiguration }.getOrNull()
+        if (mode != AudioManager.MODE_NORMAL && mode != AudioManager.MODE_IN_COMMUNICATION) return false
+        if (source == null) {
+            // Sounds-only and speech can leave no recorder to report the end.
+            // Normal mode alone does not mean another recording finished.
+            return (tapped && mode == AudioManager.MODE_NORMAL) || manager.activeRecordingConfigurations.isEmpty()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !silencedByMode) {
+            val config = source.record.activeRecordingConfiguration
             if (config != null) return !config.isClientSilenced
         }
-        if (mode == AudioManager.MODE_NORMAL) return true
-        if (mode != AudioManager.MODE_IN_COMMUNICATION) return false
-        if (current != null) return current.heardAfterSilence
-        return runCatching { manager.activeRecordingConfigurations.isEmpty() }.getOrDefault(false)
+        return current?.heardAfterSilence == true ||
+            (mode == AudioManager.MODE_NORMAL && (tapped || silencedByMode))
+    }
+
+    internal fun cancelManualCheck() {
+        if (manualCheck != null) generation++
+        manualCheck = null
     }
 
     internal fun requestFreshRecorder() {
-        if (silenced && record != null && audioMode() == AudioManager.MODE_NORMAL) sourceVersion++
+        sourceVersion++
     }
 
     internal fun closeInterruptions() {
+        generation++
+        manualCheck = null
         onInterruption = null
         silenced = false
         main.removeCallbacks(callEndCheck)
@@ -201,10 +259,15 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
 
     internal fun silencedChanged(now: Boolean) {
         if (!phoneSound.heedsMicrophoneSilence) return
+        // Even a second begin with no intervening end invalidates a snapshot.
+        generation++
         if (now == silenced) return
+        manualCheck = null
         silenced = now
         main.removeCallbacks(callEndCheck)
         if (now) {
+            observedCall = silencedByMode
+            rounds = 0
             active.get()?.heardAfterSilence = false
             main.postDelayed(callEndCheck, CALL_CHECK_MS)
         } else {
@@ -251,9 +314,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         stopCapture()
         val captureLost = onCaptureLost
         val seen = sourceVersion
-        val first = openSource()
+        val first = openFirstSource()
         if (first == null) {
-            close(IllegalStateException("the microphone could not be opened"))
+            close()
             return@callbackFlow
         }
         val current = Recording(first) {
@@ -303,7 +366,10 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         awaitClose { stopCapture(current) }
     }
 
-    override fun stopCapture() = stopCapture(active.get())
+    override fun stopCapture() {
+        opening.getAndSet(null)?.close()
+        stopCapture(active.get())
+    }
 
     private fun stopCapture(current: Recording?) {
         if (!active.compareAndSet(current, null)) return
@@ -314,7 +380,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         if (current != null && current.worker !== Thread.currentThread()) {
             // Wake a blocking read. The recording thread owns release.
-            runCatching { current.source.record.stop() }
+            Dispatchers.IO.dispatch(EmptyCoroutineContext) { runCatching { current.source.record.stop() } }
             current.worker.join(1_000)
         }
     }
@@ -394,6 +460,51 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         runCatching { ended.stop() }
     }
 
+    // Opening a recorder can wait on the audio service. Stop closes only
+    // the pending handoff. A recorder delivered after that is retired by
+    // its own worker and can never replace the next recording.
+    private val opening = AtomicReference<Channel<Source?>?>()
+    private val openingCount = AtomicInteger()
+
+    private suspend fun openFirstSource(): Source? {
+        val handoff = Channel<Source?>(1, onUndeliveredElement = { source ->
+            if (source != null) Dispatchers.IO.dispatch(EmptyCoroutineContext) { retire(source.record) }
+        })
+        opening.getAndSet(handoff)?.close()
+        val deadline = Runnable { handoff.close(IllegalStateException("the microphone did not answer")) }
+        main.postDelayed(deadline, 5_000)
+        try {
+            if (openingCount.incrementAndGet() > 3) {
+                openingCount.decrementAndGet()
+                throw IllegalStateException("the microphone did not answer")
+            }
+            Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                try {
+                    if (opening.get() === handoff) {
+                        val source = openSource()
+                        if (!handoff.trySend(source).isSuccess && source != null) retire(source.record)
+                    }
+                } catch (error: Exception) {
+                    handoff.close(error)
+                } finally {
+                    openingCount.decrementAndGet()
+                }
+            }
+            val result = handoff.receiveCatching()
+            result.exceptionOrNull()?.let { throw it }
+            val source = result.getOrNull()
+            if (!opening.compareAndSet(handoff, null)) {
+                if (source != null) Dispatchers.IO.dispatch(EmptyCoroutineContext) { retire(source.record) }
+                return null
+            }
+            return source ?: throw IllegalStateException("the microphone could not be opened")
+        } finally {
+            main.removeCallbacks(deadline)
+            opening.compareAndSet(handoff, null)
+            handoff.cancel()
+        }
+    }
+
     private fun openSource(): Source? {
         val generation = sourceVersion
         val minimum = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -417,7 +528,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         }
         try {
             if (shared == null) selectedInputUID?.let { uid -> devices[uid]?.let { made.setPreferredDevice(it) } }
-            made.startRecording()
+            startRecording(made)
             made.addOnRoutingChangedListener(routingListener, main)
         } catch (error: RuntimeException) {
             retire(made)

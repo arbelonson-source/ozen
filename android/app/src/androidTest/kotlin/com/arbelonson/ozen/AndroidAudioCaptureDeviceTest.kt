@@ -8,6 +8,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AudioPermission
 import com.arbelonson.ozen.core.AudioPortType
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -34,6 +36,107 @@ class AndroidAudioCaptureDeviceTest {
     @Before
     fun allowTheMicrophone() {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+    }
+
+    @Test
+    fun aTapCanUseALateAnswerOrTheNextCheckWhileOneIsBlocked() {
+        for (releaseFirst in listOf(true, false)) {
+            val capture = AndroidAudioCapture(context)
+            val release = CountDownLatch(1)
+            val first = AtomicBoolean(true)
+            val answers = CopyOnWriteArrayList<Boolean>()
+            instrumentation.runOnMainSync {
+                capture.audioMode = {
+                    if (releaseFirst || first.getAndSet(false)) release.await(8, TimeUnit.SECONDS)
+                    AudioManager.MODE_NORMAL
+                }
+                capture.silencedChanged(true)
+                capture.checkMicrophone { free, _ ->
+                    answers += free
+                    capture.silencedChanged(false)
+                }
+            }
+            try {
+                if (releaseFirst) {
+                    Thread.sleep(2_000)
+                    release.countDown()
+                }
+                val until = System.currentTimeMillis() + 5_000
+                while (answers.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(50)
+                assertEquals(listOf(true), answers.toList())
+                release.countDown()
+                Thread.sleep(200)
+                assertEquals(listOf(true), answers.toList())
+            } finally {
+                release.countDown()
+                instrumentation.runOnMainSync { capture.closeInterruptions() }
+            }
+        }
+    }
+
+    @Test
+    fun aLateFreeAnswerCannotEndTheNextCallOrBlockTheScreen() {
+        val capture = AndroidAudioCapture(context)
+        val started = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val mainRead = AtomicBoolean(false)
+        val first = AtomicBoolean(true)
+        val mode = AtomicInteger(AudioManager.MODE_IN_CALL)
+        val told = CopyOnWriteArrayList<Boolean>()
+        instrumentation.runOnMainSync {
+            capture.audioMode = {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) mainRead.set(true)
+                if (first.getAndSet(false)) {
+                    started.countDown()
+                    answer.await(4, TimeUnit.SECONDS)
+                    AudioManager.MODE_NORMAL
+                } else mode.get()
+            }
+            capture.onInterruption = { told += it }
+            capture.silencedChanged(true)
+        }
+        try {
+            assertEquals(true, started.await(5, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                capture.silencedChanged(false)
+                capture.silencedChanged(true)
+            }
+            answer.countDown()
+            Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 2)
+            assertEquals(false, mainRead.get())
+            assertEquals(listOf(true, false, true), told.toList())
+            mode.set(AudioManager.MODE_NORMAL)
+            Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 3)
+            assertEquals(listOf(true, false, true, false), told.toList())
+        } finally {
+            answer.countDown()
+            instrumentation.runOnMainSync { capture.closeInterruptions() }
+        }
+    }
+
+    @Test
+    fun aStoppedRecorderWaitsForTheOtherRecordingEvenInNormalMode(): Unit = runBlocking {
+        val capture = AndroidAudioCapture(context)
+        val other = AndroidAudioCapture(context)
+        val told = CopyOnWriteArrayList<Boolean>()
+        withContext(Dispatchers.Main) { other.prepareSession(null) }
+        val recording = CompletableDeferred<Unit>()
+        val heard = async(Dispatchers.Default) { other.startCapture().onEach { recording.complete(Unit) }.toList() }
+        try {
+            withTimeout(10_000) { recording.await() }
+            instrumentation.runOnMainSync {
+                capture.audioMode = { AudioManager.MODE_NORMAL }
+                capture.onInterruption = { told += it }
+                capture.silencedChanged(true)
+            }
+            Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 3)
+            assertEquals(listOf(true), told.toList())
+        } finally {
+            other.stopCapture()
+            withTimeout(3_000) { heard.await() }
+        }
+        Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 3)
+        assertEquals(listOf(true, false), told.toList())
     }
 
     @Test
