@@ -357,7 +357,7 @@ struct TypeToSpeakView: View {
                 .fixedSize(horizontal: inline, vertical: true)
                 .frame(maxWidth: inline ? nil : .infinity)
         }
-        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 56))
+        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
         .accessibilityHint(tr("כדי שמישהו יוכל לכתוב לכם, או כדי להראות למי שמולכם מה כתבתם", "Let someone write to you, or show the person you’re talking with what you wrote"))
         .accessibilityIdentifier("bigTextButton")
     }
@@ -370,7 +370,7 @@ struct TypeToSpeakView: View {
                 .fixedSize(horizontal: !stacked, vertical: true)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(OzenButtonStyle(kind: .main, wide: true, height: 56))
+        .buttonStyle(OzenButtonStyle(kind: .main, wide: true, height: 52))
         .disabled(!canPlay)
         Button {
             viewModel.stopSpeaking()
@@ -379,7 +379,7 @@ struct TypeToSpeakView: View {
             .fixedSize(horizontal: !stacked, vertical: true)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 56))
+        .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
         .disabled(!speaking)
         .accessibilityLabel(spokenButton(tr("עצירה", "Stop"), tr("עצירת הדיבור", "Stop speaking")))
         .accessibilityIdentifier("stopSpeakingButton")
@@ -407,7 +407,7 @@ struct TypeToSpeakView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 56))
+            .buttonStyle(OzenButtonStyle(kind: .grey, wide: true, height: 52))
             .disabled(!viewModel.canSay(phrase))
             .accessibilityLabel(tr("השמעה חוזרת: %1", "Play again: %1", args: ["\(phrase)"]))
 
