@@ -222,6 +222,18 @@ class ScreenReaderCardsDeviceTest {
     }
 
     @Test
+    fun closingSettingsDoesNotReadTheSameNotificationProblemTwice() {
+        var shown by mutableStateOf(true)
+        show { if (shown) AwayAlertsBlockedBanner {} }
+        val note = compose.onNodeWithText(AwayAlertsNotice.title())
+        note.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.runOnIdle { shown = false }
+        note.assertDoesNotExist()
+        compose.runOnIdle { shown = true }
+        note.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
     fun theAwayAlertsBannerTellsATalkBackUserWhereATapGoes() {
         show { AwayAlertsBlockedBanner(onOpenSettings = {}) }
         assertEquals("Open the phone’s settings", tapLabelOf(AwayAlertsNotice.title()))

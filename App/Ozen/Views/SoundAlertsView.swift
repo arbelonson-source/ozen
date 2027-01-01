@@ -91,6 +91,11 @@ struct SoundAlertsView: View {
     private var notificationSection: some View {
         let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences)
         return Section {
+            if viewModel.notifyWhenInBackground, let reach = viewModel.notificationReach, reach != .full,
+               let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Link(AwayAlertsBlockedBanner.title(reach), destination: url)
+                    .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+            }
             if CameraTorch.exists {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)

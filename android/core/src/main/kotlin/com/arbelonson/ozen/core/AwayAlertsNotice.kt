@@ -6,6 +6,9 @@ package com.arbelonson.ozen.core
  * stopped) goes nowhere, so the caption screen has to say so.
  */
 object AwayAlertsNotice {
+    fun keepDismissed(closed: Boolean, awayAlertsOn: Boolean, notificationsAllowed: Boolean): Boolean =
+        closed && blocked(awayAlertsOn, notificationsAllowed)
+
     fun blocked(awayAlertsOn: Boolean, notificationsAllowed: Boolean): Boolean = awayAlertsOn && !notificationsAllowed
 
     fun title(): String = tr("ההתראות כבויות", "Notifications are off")

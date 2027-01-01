@@ -37,6 +37,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -2977,9 +2978,12 @@ class CaptionScreenDeviceTest {
             AlertNotifier.allowed = { false }
             comeBackToTheScreen()
             compose.onNodeWithText(title).assertExists()
-            compose.onNodeWithText("Alerts won’t reach you when Ozen isn’t on the screen. Tap to open the phone’s settings.").assertExists()
+            compose.onNodeWithText("Alerts won’t reach you when Ozen isn’t on the screen. Tap to open the phone’s settings.").assertDoesNotExist()
             compose.onNodeWithText(title).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-            compose.onNode(hasContentDescription("Close") and hasAnyAncestor(hasText(title))).assertDoesNotExist()
+            val close = hasContentDescription("Close") and hasAnySibling(hasText(title))
+            compose.onNode(close).performClick()
+            comeBackToTheScreen()
+            compose.onNodeWithText(title).assertDoesNotExist()
 
             compose.runOnUiThread { app.settings.change { it.notifyWhenInBackground = false } }
             compose.waitForIdle()
@@ -2989,9 +2993,13 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
             compose.onNodeWithText(title).assertExists()
 
+            compose.onNode(close).performClick()
             AlertNotifier.allowed = { true }
             comeBackToTheScreen()
             compose.onNodeWithText(title).assertDoesNotExist()
+            AlertNotifier.allowed = { false }
+            comeBackToTheScreen()
+            compose.onNodeWithText(title).assertExists()
         } finally {
             AlertNotifier.allowed = allowed
             compose.runOnUiThread {

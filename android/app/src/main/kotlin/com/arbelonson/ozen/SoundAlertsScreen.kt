@@ -90,6 +90,7 @@ internal fun SoundAlertsScreen(
     SettingsPageFrame(tr("צלילים בבית", "Sounds at home"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         SettingsGroup(dividerInset = 56.dp) {
             item {
+                ChannelSettings(preferences.isEnabled, includeAway = true)
                 SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) }, icon = Icons.Rounded.NotificationsActive)
             }
             if (preferences.isEnabled) {

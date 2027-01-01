@@ -1294,8 +1294,7 @@ struct SettingsView: View {
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(blockedText, systemImage: "bell.slash.fill")
-                        .foregroundStyle(.readable(.red))
-                        .announcingEachChange(of: blockedText, alsoWhenFirstShown: true)
+                        .foregroundStyle(.secondary)
                     openNotificationSettingsButton
                 }
             }
@@ -1372,7 +1371,7 @@ struct SettingsView: View {
         switch notificationReach {
         case .hidden?: NotificationReachText.hidden
         case .provisional?: NotificationReachText.provisional
-        default: NotificationReachText.off
+        default: AwayAlertsNotice.title
         }
     }
 

@@ -311,7 +311,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Back from the phone's Settings: an answer changed there is picked up.
         if (microphoneAnswer.value == false && hasMicrophone()) microphoneAnswer.value = true
-        if (notificationsAnswer.value == false && AlertNotifier.allowed(this)) notificationsAnswer.value = true
+        val allowed = AlertNotifier.allowed(this)
+        if (notificationsAnswer.value == false && allowed) notificationsAnswer.value = true
+        val notes = getSharedPreferences("closedNotificationNotes", 0)
+        if (allowed) clearChannelNote(this, "away")
+        if (notes.contains("important") && AlertNotifier.importantChannelImportance(this) != android.app.NotificationManager.IMPORTANCE_NONE) {
+            clearChannelNote(this, "important")
+        }
+        if (notes.contains("emergency") && AlertNotifier.emergencyWarning(this, true, false) == EmergencyChannelNotice.Warning.None) {
+            clearChannelNote(this, "emergency")
+        }
     }
 
     override fun onStart() {
@@ -1154,7 +1163,10 @@ private fun CaptionScreen(
     // Looked at again on coming back from the phone's settings.
     LifecycleResumeEffect(soundAlertsOn, awayAlertsOn) {
         notificationsAllowed = AlertNotifier.allowed(context)
+        val closed = context.getSharedPreferences("closedNotificationNotes", 0).getBoolean("away", false)
+        if (!awayAlertsOn || (closed && !AwayAlertsNotice.keepDismissed(closed, awayAlertsOn, notificationsAllowed))) clearChannelNote(context, "away")
         emergencyWarning = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
+        if (emergencyWarning == EmergencyChannelNotice.Warning.None && notificationsAllowed) clearChannelNote(context, "emergency")
         onPauseOrDispose { }
     }
     val list = rememberLazyListState()

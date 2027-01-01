@@ -241,36 +241,59 @@ internal fun StartRefusedBanner() {
     )
 }
 
-/** Sound alerts are on but the phone has Emergency alerts off, silent or without its buzz: a smoke alarm would be dropped or make no sound or buzz. A tap opens that channel's page in the phone's settings. */
 @Composable
 internal fun EmergencyChannelBanner(warning: EmergencyChannelNotice.Warning, onOpenSettings: () -> Unit) {
-    val title = EmergencyChannelNotice.title(warning)
-    val detail = EmergencyChannelNotice.detail(warning)
-    NoticeBanner(
-        Icons.Rounded.Warning,
-        NoticeTone.Emergency,
-        title,
-        detail,
-        Modifier
-            .clickable(onClickLabel = tr("פתחו את הגדרות החירום", "Open the Emergency settings"), role = Role.Button, onClick = onOpenSettings)
-            .politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
-    )
+    ChannelNote("emergency", EmergencyChannelNotice.title(warning), onOpenSettings,
+        tr("פתחו את הגדרות החירום", "Open the Emergency settings"))
 }
 
-/** Away alerts are on but the phone's notifications for Ozen are off: nothing reaches her while the phone is put away. It stays up for as long as that lasts; a tap opens the phone's notification settings, as the iPhone's does. */
 @Composable
 internal fun AwayAlertsBlockedBanner(onOpenSettings: () -> Unit) {
-    val title = AwayAlertsNotice.title()
-    val detail = AwayAlertsNotice.detail()
-    NoticeBanner(
-        Icons.Rounded.Warning,
-        NoticeTone.Emergency,
-        title,
-        detail,
-        Modifier
-            .clickable(onClickLabel = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"), role = Role.Button, onClick = onOpenSettings)
-            .politeAfterAlerts(noticeSpeech(title, detail), mergeDescendants = true),
-    )
+    ChannelNote("away", AwayAlertsNotice.title(), onOpenSettings)
+}
+
+internal fun clearChannelNote(context: android.content.Context, key: String) {
+    val notes = context.getSharedPreferences("closedNotificationNotes", 0)
+    ScreenReader.forgetSaid("channel-$key")
+    if (notes.contains(key)) notes.edit().remove(key).apply()
+}
+
+@Composable
+internal fun ChannelNote(
+    key: String,
+    title: String,
+    open: () -> Unit,
+    hint: String = tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"),
+    examples: String? = null,
+) {
+    val context = LocalContext.current
+    val notes = remember(context) { context.getSharedPreferences("closedNotificationNotes", 0) }
+    var closed by remember(key) { mutableStateOf(notes.getBoolean(key, false)) }
+    if (closed) return
+    val readerOn = ScreenReader.isOn(context)
+    val announce = remember(key, readerOn) { ScreenReader.claimLiveRegion("channel-$key", readerOn) }
+    androidx.compose.material3.Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f)
+                    .clickable(onClickLabel = hint, role = Role.Button, onClick = open)
+                    .politeAfterAlerts(title, mergeDescendants = true, announce = announce)
+                    .heightIn(min = OzenSpacing.MinTouch)
+                    .wrapContentHeight().padding(start = 12.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+                examples?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            BannerClose(tr("סגירה", "Close"), LocalContentColor.current) {
+                closed = true
+                notes.edit().putBoolean(key, true).apply()
+            }
+        }
+    }
 }
 
 internal fun homeUpdateSaidKey(address: String) = "home-computer-out-of-date:$address"

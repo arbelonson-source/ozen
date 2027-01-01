@@ -1580,8 +1580,7 @@ private fun AlertsSection(
         blocked = !AlertNotifier.allowed(context)
         toCheck = nightItemsToCheck(context, sounds.isEnabled)
     }
-    val blockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
-    AnnounceWhenShown(notifyInBackground && blocked, blockedText)
+    val blockedText = com.arbelonson.ozen.core.AwayAlertsNotice.title()
     // An equal start and end is the whole day, deliberately; two equal hours
     // on screen don't say that, so the note does, and it is read out only
     // when its words change while shown, never on appearing or scrolling in.
@@ -1614,6 +1613,9 @@ private fun AlertsSection(
                 tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"),
                 notifyInBackground,
                 { switching ->
+                    if (!switching) {
+                        for (key in listOf("away", "important", "emergency")) clearChannelNote(context, key)
+                    }
                     onNotifyInBackground(switching)
                     val granted = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                     if (switching && !granted) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1624,10 +1626,11 @@ private fun AlertsSection(
         if (notifyInBackground) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    ChannelSettings(sounds.isEnabled, includeAway = false)
                     if (blocked) {
                         Text(
                             blockedText,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                         TextButton(onClick = { openNotificationSettings(context) }) { Text(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) }

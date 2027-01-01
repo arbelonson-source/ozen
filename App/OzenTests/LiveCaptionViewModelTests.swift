@@ -2464,6 +2464,47 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(viewModel.claimAttentionForNewKeywordHits() != nil)
     }
 
+    @Test("Closing the note leaves settings accurate until permission or the switch changes")
+    func closeAwayNote() async {
+        @MainActor final class Permission { var reach = NotificationReach.off }
+        let permission = Permission()
+        let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID()).json"))
+        let model = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
+            readNotificationReach: { permission.reach }
+        )
+        model.notifyWhenInBackground = true
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        #expect(model.awayAlertsBlocked)
+        #expect(!model.showsAwayAlertsWarning)
+        permission.reach = .hidden
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .hidden })
+        #expect(!model.showsAwayAlertsWarning)
+        #expect(store.load().awayNoteDismissed)
+        permission.reach = .quiet
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .quiet })
+        #expect(!model.showsAwayAlertsWarning)
+        permission.reach = .off
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        permission.reach = .full
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .full })
+        permission.reach = .off
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        model.notifyWhenInBackground = false
+        model.notifyWhenInBackground = true
+        #expect(model.showsAwayAlertsWarning)
+    }
+
     @Test("Quiet alerts stay visible and warn once until notification sound returns")
     func quietAwayAlerts() async {
         var reach = NotificationReach.quiet
