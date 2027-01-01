@@ -248,7 +248,9 @@ extension CarbonMonoxideAlarmPatternTests {
             var policy = SoundEventPolicy()
             var alerts: [Int] = []
             let last = try #require(item.starts.last)
-            for second in 0..<(last + 5) {
+            // Keep listening past the 18-second sound history so the first beep
+            // falling out of the buffer cannot turn a rejected round into an alert.
+            for second in 0..<(last + 20) {
                 let count = second == last ? item.lastCount ?? 4 : 4
                 let hz = second == last ? item.lastHz ?? 3100 : 3100
                 let beep = tone(Double(hz), 0.1)

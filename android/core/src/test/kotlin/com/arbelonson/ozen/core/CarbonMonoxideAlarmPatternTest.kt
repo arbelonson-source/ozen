@@ -198,7 +198,9 @@ class CarbonMonoxideAlarmPatternTest {
             val gate = SoundAlertGate()
             val policy = SoundEventPolicy()
             val alerts = mutableListOf<Int>()
-            for (second in 0 until starts.last() + 5) {
+            // Keep listening past the 18-second sound history so the first beep
+            // falling out of the buffer cannot turn a rejected round into an alert.
+            for (second in 0 until starts.last() + 20) {
                 val count = if (second == starts.last()) item["lastCount"]?.jsonPrimitive?.int ?: 4 else 4
                 val hz = if (second == starts.last()) item["lastHz"]?.jsonPrimitive?.int ?: 3100 else 3100
                 val beep = tone(hz.toDouble(), 0.1)

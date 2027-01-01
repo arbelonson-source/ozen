@@ -241,11 +241,15 @@ class CarbonMonoxideAlarmPattern {
             // Don't count the last four beeps of a longer train. Keep the original
             // pitch evidence so successive minute rounds can't drift into another alarm.
             val active = confirmed
-            if (active != null && (k == 0 || round.first().start - sounds[k - 1].end >= PAUSE_SECONDS)) {
+            // Decide while the preceding sounds are still in the history.
+            if (active != null && now - round.first().start <= ROUND_COMPLETION_SECONDS &&
+                (k == 0 || round.first().start - sounds[k - 1].end >= PAUSE_SECONDS)
+            ) {
                 val interval = round.first().start - active.lastStart
-                if ((interval in CYCLE_SECONDS || interval in SLOW_CYCLE_SECONDS) && samePitch(active.beeps + round)) {
+                val slow = SLOW_INTERVALS.any { interval in it }
+                if ((interval in CYCLE_SECONDS || slow) && samePitch(active.beeps + round)) {
                     active.lastStart = round.first().start
-                    if (interval in SLOW_CYCLE_SECONDS) return true
+                    if (slow) return true
                 }
             }
             previousAt = k
@@ -329,8 +333,13 @@ class CarbonMonoxideAlarmPattern {
         private const val SAME_PITCH = 1.11
         private const val PAUSE_SECONDS = 2.5
         private val CYCLE_SECONDS = 4.4..7.0
-        private val SLOW_CYCLE_SECONDS = 55.0..65.0
-        private const val EXPIRY_SECONDS = 70.0 // Allow the last round and its closing pause to finish.
+        // Up to four missed rounds. Starts are measured one hop at a time,
+        // so allow one hop of rounding at either end of the whole interval.
+        private val SLOW_INTERVALS = (1..5).map { cycles ->
+            (53 * cycles - SECONDS_PER_HOP)..(67 * cycles + SECONDS_PER_HOP)
+        }
+        private const val ROUND_COMPLETION_SECONDS = 4.0 // Four beeps and the closing pause.
+        private val EXPIRY_SECONDS = SLOW_INTERVALS.last().endInclusive + ROUND_COMPLETION_SECONDS
         private const val KEPT_SECONDS = 18.0
         private val NO_PITCH = IntArray(0)
     }

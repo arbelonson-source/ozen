@@ -278,12 +278,15 @@ public final class CarbonMonoxideAlarmPattern {
             }
             // Don't count the last four beeps of a longer train. Keep the original
             // pitch evidence so successive minute rounds can't drift into another alarm.
-            if let active = confirmed, k == 0 || sounds[k].start - sounds[k - 1].end >= Self.pauseSeconds {
+            // Decide while the preceding sounds are still in the history.
+            if let active = confirmed, now - sounds[k].start <= Self.roundCompletionSeconds,
+               k == 0 || sounds[k].start - sounds[k - 1].end >= Self.pauseSeconds {
                 let interval = sounds[k].start - active.lastStart
-                if (Self.cycleSeconds.contains(interval) || Self.slowCycleSeconds.contains(interval)),
+                let slow = Self.slowIntervals.contains { $0.contains(interval) }
+                if (Self.cycleSeconds.contains(interval) || slow),
                    samePitch((active.beeps + round)[...]) {
                     confirmed?.lastStart = sounds[k].start
-                    if Self.slowCycleSeconds.contains(interval) { return true }
+                    if slow { return true }
                 }
             }
             previousAt = k
@@ -385,7 +388,13 @@ public final class CarbonMonoxideAlarmPattern {
     private static let samePitchRatio = 1.11
     private static let pauseSeconds = 2.5
     private static let cycleSeconds = 4.4...7.0
-    private static let slowCycleSeconds = 55.0...65.0
-    private static let expirySeconds = 70.0 // Allow the last round and its closing pause to finish.
+    // Up to four missed rounds. Starts are measured one hop at a time,
+    // so allow one hop of rounding at either end of the whole interval.
+    private static let slowIntervals: [ClosedRange<Double>] = (1...5).map { cycles in
+        let count = Double(cycles)
+        return (53 * count - secondsPerHop)...(67 * count + secondsPerHop)
+    }
+    private static let roundCompletionSeconds = 4.0 // Four beeps and the closing pause.
+    private static let expirySeconds = slowIntervals.last!.upperBound + roundCompletionSeconds
     private static let keptSeconds = 18.0
 }
