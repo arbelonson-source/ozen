@@ -37,6 +37,26 @@ struct PhasePresentationTests {
         }
     }
 
+    @Test("After a tap the next tap always does something, also while the phone speaks or records", arguments: [true, false])
+    func replyKeepsAWorkingTap(speaking: Bool) {
+        for reply in [LiveCaptionViewModel.MicrophoneReply.trying, .busy, .stuck] {
+            let held = PhasePresentation(
+                phase: .paused, engine: nil, interruptedBySystem: true, microphoneReply: reply,
+                pausedForSpeech: speaking, soundsOnlyRequested: true, pausedForRecording: !speaking
+            )
+            #expect(held.action == .resume)
+        }
+    }
+
+    @Test("A missing microphone permission is still named after a tap")
+    func replyKeepsThePermissionAdvice() {
+        let denied = PipelinePhase.failed(PipelineFailure(kind: .microphonePermissionDenied, detail: ""))
+        let plain = PhasePresentation(phase: denied, engine: nil, interruptedBySystem: true)
+        let tapped = PhasePresentation(phase: denied, engine: nil, interruptedBySystem: true, microphoneReply: .busy)
+        #expect(tapped.title == plain.title)
+        #expect(tapped.action == plain.action)
+    }
+
     @Test("Every interrupted screen offers a way back")
     func sharedCallCases() throws {
         struct Row: Decodable {
