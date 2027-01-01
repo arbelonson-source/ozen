@@ -3206,7 +3206,7 @@ class CaptionPipeline(
      * that: words that begin after the replayed audio are the live speech's.
      */
     private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
-        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        if (replayedSamples == 0L) return false
         val start = token.speechStartSample ?: return false
         return start >= replayedSamples
     }
@@ -6427,7 +6427,8 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) return cleaned
         // A disconnect can finish a hidden preview long after the next
         // speaker started. The guest can repeat its words verbatim.
-        if (replayDedupeHidden && !visibility.enabled) {
+        if (endsReplayOverlapAtLiveSpeech(token) || (replayDedupeHidden && !visibility.enabled)) {
+            replayUtterance = null
             replayDedupe = emptyList()
             replayVoiceStart = null
             return cleaned
@@ -6632,6 +6633,29 @@ class CaptionPipeline(
             if (matched != null) return matched
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
+            // A recognizer can join cleared words. Cut inside a word only for
+            // scripts that run words together, never "no" from "north".
+            var prefix = cleared.joinToString("")
+            for ((index, word) in words.withIndex()) {
+                if (prefix.isEmpty()) break
+                val part = trimmingPunctuation(word)
+                if (prefix.startsWith(part)) {
+                    prefix = prefix.drop(part.length)
+                    if (prefix.isNotEmpty()) continue
+                    if (index + 1 >= cleared.size) break
+                    return Pair(words.drop(index + 1).joinToString(" ").ifEmpty { null }, cleared.size)
+                }
+                if (!word.startsWith(prefix)) break
+                val last = prefix.codePointBefore(prefix.length)
+                val unspaced = Character.isIdeographic(last) || last in 0x3040..0x30FF ||
+                    last in 0x0E00..0x0EFF || last in 0x1000..0x109F || last in 0x1780..0x17FF
+                if (!unspaced) break
+                val boundary = java.text.BreakIterator.getCharacterInstance()
+                boundary.setText(word)
+                if (!boundary.isBoundary(prefix.length)) break
+                val rest = listOf(word.drop(prefix.length)) + words.drop(index + 1)
+                return Pair(rest.joinToString(" "), cleared.size)
+            }
             return Pair(words.joinToString(" "), cleared.size)
         }
 
