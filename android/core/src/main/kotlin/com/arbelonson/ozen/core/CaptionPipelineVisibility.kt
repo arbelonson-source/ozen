@@ -44,6 +44,7 @@ internal class CaptionPipelineVisibility {
     val enabled: Boolean get() = gate.enabled
     val hiddenProfileIDs: Set<UUID> get() = gate.hiddenProfileIDs
     fun withheld(id: UUID): Boolean = id in withheld
+    fun showReply(id: UUID) { withheld.remove(id) }
     fun pendingLineIDs(): Set<UUID> = held.keys.toSet()
     val pending: Boolean get() = held.isNotEmpty()
     val deadline: Double? get() = held.values.firstOrNull { it.updated }?.deadline
