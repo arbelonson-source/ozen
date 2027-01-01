@@ -79,16 +79,39 @@ struct AVAudioInputManagerResetTests {
         })
         manager.startLimit = .milliseconds(100)
         manager.stuckAfter = .milliseconds(200)
+        var reports: [Bool] = []
+        manager.onStuckChanged = { reports.append($0) }
         for _ in 1...4 {
             await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
         }
         #expect(activations.total == 3)
-        try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<50 where !manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
         #expect(manager.isStuck)
+        #expect(reports == [true])
         for _ in 1...3 { gate.signal() }
         for _ in 0..<50 where manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
         #expect(!manager.isStuck)
+        #expect(reports == [true, false])
         manager.startLimit = .seconds(8)
+        try await manager.prepareSession(preferredInputUID: nil)
+    }
+
+    @Test("A Stop the phone never answers is told too, and the next start works once it is", .timeLimit(.minutes(1)))
+    func stuckHandBack() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let manager = AVAudioInputManager(
+            retry: .standard, wait: { _ in }, activate: {}, deactivate: { _ = gate.wait(timeout: .now() + 20) }
+        )
+        manager.startLimit = .milliseconds(100)
+        manager.stuckAfter = .milliseconds(200)
+        try await manager.prepareSession(preferredInputUID: nil)
+        manager.endSession()
+        await #expect(throws: (any Error).self) { try await manager.prepareSession(preferredInputUID: nil) }
+        for _ in 0..<50 where !manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(manager.isStuck)
+        gate.signal()
+        for _ in 0..<50 where manager.isStuck { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!manager.isStuck)
         try await manager.prepareSession(preferredInputUID: nil)
     }
 
