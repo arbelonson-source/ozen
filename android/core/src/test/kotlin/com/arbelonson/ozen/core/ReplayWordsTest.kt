@@ -57,4 +57,30 @@ class ReplayWordsTest {
         }
         assertEquals(emptyList(), differences)
     }
+
+    @Test
+    fun clearJoined() = runTest {
+        val differences = mutableListOf<String>()
+        for (example in rows("clear-joined")) {
+            val (before, after, expected) = example.jsonArray.map { it.jsonPrimitive.content }
+            val engine = FakeEngine()
+            val pipeline = captionPipeline(audio = FakeAudioCapturer(), engineFactory = { engine })
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.emit(TranscriptToken(id, before, false, virtualNow()))
+            assertTrue(eventually { pipeline.segments.size == 1 })
+            pipeline.clearTranscript()
+            engine.emit(TranscriptToken(id, after, true, virtualNow()))
+            assertTrue(eventually { pipeline.segments.lastOrNull()?.isCommitted == true })
+            val actual = pipeline.segments.map { it.text }
+            val record = TranscriptSessionRecord.make(
+                pipeline.segments, { null }, UUID.randomUUID(), virtualNow(), null,
+                TranscriptionEngineKind.WhisperKit, null, null,
+            )
+            assertEquals(actual, record.segments.map { it.text })
+            if (actual != listOf(expected)) differences.add("$before expected $expected got $actual")
+            pipeline.stop()
+        }
+        assertEquals(emptyList(), differences)
+    }
 }

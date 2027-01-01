@@ -47,4 +47,26 @@ struct ReplayWordsTests {
             #expect(pipeline.segments.map(\.text) == (offset < 0 ? row.replay : row.live), "\(row.answer)")
         }
     }
+
+    @Test func clearJoined() async throws {
+        let data = try Data(contentsOf: Self.folder.appendingPathComponent("clear-joined.json"))
+        for row in try JSONDecoder().decode([[String]].self, from: data) {
+            let engine = FakeEngine()
+            let (pipeline, _, _) = makePipeline(engines: [.whisperKit: engine])
+            defer { pipeline.stop() }
+            await pipeline.start(settings: .default)
+            let id = UUID()
+            engine.emit(token(id, row[0]))
+            try #require(await eventually { pipeline.segments.count == 1 })
+            pipeline.clearTranscript()
+            engine.emit(token(id, row[1], final: true))
+            try #require(await eventually { pipeline.segments.last?.isCommitted == true })
+            #expect(pipeline.segments.map(\.text) == [row[2]])
+            let record = TranscriptSessionRecord.make(
+                from: pipeline.segments, speakerName: { _ in nil }, id: UUID(), startedAt: 1_000,
+                endedAt: nil, engine: .whisperKit, modelVariant: nil, inputName: nil
+            )
+            #expect(record.segments.map(\.text) == [row[2]])
+        }
+    }
 }
