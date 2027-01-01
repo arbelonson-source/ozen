@@ -182,6 +182,8 @@ public actor CloudSpeechEngine: TranscriptionEngine {
         let keepSamples = Int(Self.leadingKeepSeconds * rate)
         let maxSamples = Int(Self.maxUtteranceSeconds * rate)
         var utteranceID = UUID()
+        // Absolute start of the remaining audio, including silence dropped between uploads.
+        var origin = 0
         var samplesAtLastPass = 0
         var lastShownText = ""
         var lastShownEnd = 0
@@ -198,6 +200,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                 // where models invent words, and silence costs money too.
                 if total > keepSamples {
                     intake.drop(prefix: total - keepSamples)
+                    origin += total - keepSamples
                 }
                 if status.finished { break }
                 try await Task.sleep(for: .milliseconds(80))
@@ -209,6 +212,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             // invented words.
             if let start = status.firstSpeechStart, start > keepSamples {
                 intake.drop(prefix: start - keepSamples)
+                origin += start - keepSamples
                 continue
             }
 
@@ -340,18 +344,24 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                     try await Task.sleep(for: .seconds(failedSegmentPauseSeconds * Double(failuresInARow)))
                     continue
                 }
+                // A final-only upload has no preview to tie it to the speaker.
+                // Separate turns in one response have no individual bounds.
+                let timed = !provider.livePasses && finalTurns.count == 1
                 for (index, turn) in finalTurns.enumerated() {
                     continuation.yield(TranscriptToken(
                         utteranceID: index == 0 ? utteranceID : UUID(),
                         text: turn,
                         isFinal: true,
                         timestamp: timestamp,
-                        startsNewSpeakerTurn: index > 0
+                        startsNewSpeakerTurn: index > 0,
+                        speechStartSample: timed ? origin : nil,
+                        speechEndSample: timed ? origin + end : nil
                     ))
                 }
                 // A quiet cut can precede the preview that now stands as the final.
                 let consumed = line.cut && turns?.isEmpty == true ? max(end, lastShownEnd) : end
                 intake.drop(prefix: consumed)
+                origin += consumed
                 utteranceID = UUID()
                 samplesAtLastPass = 0
                 lastShownText = ""

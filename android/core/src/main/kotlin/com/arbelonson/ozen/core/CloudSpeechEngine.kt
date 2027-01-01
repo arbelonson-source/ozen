@@ -177,6 +177,8 @@ class CloudSpeechEngine(
             val keepSamples = (LEADING_KEEP_SECONDS * rate).toInt()
             val maxSamples = (MAX_UTTERANCE_SECONDS * rate).toInt()
             var utteranceID = UUID.randomUUID()
+            // Absolute start of the remaining audio, including silence dropped between uploads.
+            var origin = 0
             var samplesAtLastPass = 0
             var lastShownText = ""
             var lastShownEnd = 0
@@ -194,6 +196,7 @@ class CloudSpeechEngine(
                     // where models invent words, and silence costs money too.
                     if (total > keepSamples) {
                         intake.drop(total - keepSamples)
+                        origin += total - keepSamples
                     }
                     if (status.finished) break
                     delay(80)
@@ -206,6 +209,7 @@ class CloudSpeechEngine(
                 val start = status.firstSpeechStart
                 if (start != null && start > keepSamples) {
                     intake.drop(start - keepSamples)
+                    origin += start - keepSamples
                     continue
                 }
 
@@ -343,6 +347,9 @@ class CloudSpeechEngine(
                         delay((failedSegmentPauseSeconds * failuresInARow.toDouble() * 1_000).toLong())
                         continue
                     }
+                    // A final-only upload has no preview to tie it to the speaker.
+                    // Separate turns in one response have no individual bounds.
+                    val timed = !provider.livePasses && finalTurns.size == 1
                     for ((index, turn) in finalTurns.withIndex()) {
                         tokens.trySend(
                             TranscriptToken(
@@ -351,12 +358,15 @@ class CloudSpeechEngine(
                                 isFinal = true,
                                 timestamp = timestamp,
                                 startsNewSpeakerTurn = index > 0,
+                                speechStartSample = if (timed) origin else null,
+                                speechEndSample = if (timed) origin + end else null,
                             ),
                         )
                     }
                     // A quiet cut can precede the preview that now stands as the final.
                     val consumed = if (line.cut && turns.isEmpty()) maxOf(end, lastShownEnd) else end
                     intake.drop(consumed)
+                    origin += consumed
                     utteranceID = UUID.randomUUID()
                     samplesAtLastPass = 0
                     lastShownText = ""
