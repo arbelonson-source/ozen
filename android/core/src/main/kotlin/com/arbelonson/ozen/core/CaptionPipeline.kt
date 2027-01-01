@@ -5637,6 +5637,7 @@ class CaptionPipeline(
         stopListeningForSounds()
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
         val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
@@ -5728,6 +5729,7 @@ class CaptionPipeline(
         audio.onInputsChanged = { inputsChanged() }
         val permission = audio.requestPermission()
         if (runID != run || !soundsOnlyChosen || isListeningForSoundsOnly || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
         val opened = permission == AudioPermission.Granted && try {
             audio.prepareSession(settingsInUse?.preferredInputUID ?: audio.selectedInputUID)
             true

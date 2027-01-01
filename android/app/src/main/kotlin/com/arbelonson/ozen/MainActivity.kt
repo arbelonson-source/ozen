@@ -542,6 +542,7 @@ private fun OzenApp(
         val consent = answer.data
         if (answer.resultCode == Activity.RESULT_OK && consent != null) ListeningService.startPhoneSound(context, answer.resultCode, consent)
     }
+    val askToShare = phoneSoundChoice(current.soundAlerts.isEnabled) { sharingAnswer.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
     var namingAlert by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(captionsAsked.value) {
         if (!captionsAsked.value) return@LaunchedEffect
@@ -705,7 +706,7 @@ private fun OzenApp(
                                 if (!PhoneSound.isPhoneSound(it.uid)) {
                                     app.captions.selectInput(it.uid)
                                 } else {
-                                    if (state.selectedInput?.uid != it.uid) sharingAnswer.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                                    if (state.selectedInput?.uid != it.uid) askToShare()
                                     true
                                 }
                             },

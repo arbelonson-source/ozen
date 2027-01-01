@@ -160,6 +160,13 @@ class FakeAudioCapturer : AudioCapturing {
         inputsOnRefresh?.let { availableInputs = it }
     }
 
+    override fun endPhoneSound() {
+        if (!capturingPlayback) return
+        capturingPlayback = false
+        selectedInputUID = availableInputs.firstOrNull { it.portType == AudioPortType.BuiltInMic }?.uid
+        onInputsChanged?.invoke()
+    }
+
     override fun selectInput(uid: String) {
         calls.add("selectInput:$uid")
         if (availableInputs.none { it.uid == uid }) throw FakeAudioError("FakeAudio", 1)
