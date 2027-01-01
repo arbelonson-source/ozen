@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -211,6 +212,27 @@ class RecentAudioTest {
 
         store.deleteAll()
         assertTrue(store.directory.list().isNullOrEmpty(), "left behind: ${store.directory.list()?.toList()}")
+    }
+
+    @Test
+    fun `a clip past the keep-for time that the phone can't remove shows as a failed deletion until it goes`() {
+        val store = ProblemAudioStore(newClipDirectory())
+        val history = TranscriptHistoryStore(newClipDirectory())
+        val writer = TranscriptHistoryWriter(history)
+        val now = 1_790_000_000.0
+        assertNotNull(store.save(floats(0.1f), 16_000, at(now - 40 * 86_400)))
+        val recent = assertNotNull(store.save(floats(0.1f), 16_000, at(now), UUID.randomUUID()))
+        try {
+            assertTrue(store.directory.setWritable(false))
+            writer.deleteExpiredNow(HistoryRetention.Month, now, emptySet(), clips = store)
+            assertEquals(2, store.clips().size)
+            assertTrue(history.expiryFailed)
+        } finally {
+            store.directory.setWritable(true)
+        }
+        writer.deleteExpiredNow(HistoryRetention.Month, now, emptySet(), clips = store)
+        assertEquals(listOf(recent.name), store.clips().map { it.name })
+        assertFalse(history.expiryFailed)
     }
 
     @Test

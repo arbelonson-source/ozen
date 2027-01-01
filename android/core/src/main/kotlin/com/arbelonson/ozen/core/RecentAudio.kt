@@ -10,6 +10,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
+import java.util.UUID
 
 /**
  * The last stretch of sound, newest samples kept and oldest dropped, so a
@@ -76,21 +77,31 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
 class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     @Volatile private var deletions = 0L
 
+    /** The conversations deleted since the app opened: a clip still waiting to be written must not bring the sound of one back. */
+    private val deleted = HashSet<UUID>()
+
     // Mark on the UI thread, write on the worker. Delete all either removes
     // a completed write or prevents an older mark from recreating the clip.
-    fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant): () -> File? {
+    fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): () -> File? {
         if (samples.isEmpty()) return { null }
         val atMark = deletions
         return {
             synchronized(this) {
-                if (atMark == deletions) save(samples, sampleRate, at) else null
+                if (atMark == deletions) save(samples, sampleRate, at, conversation) else null
             }
         }
     }
 
-    fun save(samples: FloatArray, sampleRate: Int, at: Instant): File? {
-        if (samples.isEmpty()) return null
-        val file = File(directory, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}.wav")
+    /**
+     * [conversation] is the one the sound was heard in. The clip carries it
+     * in its name, so it goes when that conversation is deleted. Clips of
+     * older versions name none and keep only their own deletion.
+     */
+    @Synchronized
+    fun save(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): File? {
+        if (samples.isEmpty() || conversation in deleted) return null
+        val owner = conversation?.let { "-${it.toString().uppercase(Locale.ROOT)}" }.orEmpty()
+        val file = File(directory, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}$owner.wav")
         try {
             directory.mkdirs()
             PrivateFileWrites.write(file, WAVFile.pcm16(samples, sampleRate))
@@ -145,19 +156,36 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     fun deleteAll() {
         deletions++
         val files = deletionTargets() ?: throw IOException("Could not list problem clips")
-        var failed = false
-        for (file in files) {
-            try {
-                val path = file.toPath()
-                if (Files.isRegularFile(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
-                else if (!Files.notExists(path, NOFOLLOW_LINKS)) failed = true
-            } catch (_: IOException) {
-                failed = true
-            } catch (_: SecurityException) {
-                failed = true
-            }
+        if (files.count { !deleteFile(it) } > 0) throw IOException("Could not delete all problem clips")
+    }
+
+    private fun deleteFile(file: File): Boolean = try {
+        val path = file.toPath()
+        if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
+            Files.deleteIfExists(path)
+            true
+        } else {
+            Files.notExists(path, NOFOLLOW_LINKS)
         }
-        if (failed) throw IOException("Could not delete all problem clips")
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** The conversations that still have a clip here. */
+    internal fun conversations(): Set<UUID> = deletionTargets().orEmpty().mapNotNullTo(HashSet()) { conversation(it.name) }
+
+    private fun clips(of: Set<UUID>): List<File>? = deletionTargets()?.filter { file -> conversation(file.name)?.let { it in of } == true }
+
+    internal fun hasClips(of: Set<UUID>): Boolean = clips(of)?.isNotEmpty() ?: true
+
+    /** Takes the clips of deleted conversations, and refuses any still waiting to be written. False when one could not go. */
+    @Synchronized
+    internal fun deleteClips(of: Set<UUID>): Boolean {
+        if (of.isEmpty()) return true
+        deleted += of
+        return clips(of)?.count { !deleteFile(it) } == 0
     }
 
     /**
@@ -165,21 +193,36 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
      * her saved conversations instead of staying on the phone for good.
      * [olderThan] is a cutoff in seconds since 1970.
      */
-    fun deleteClips(olderThan: Double): Int {
+    fun deleteClips(olderThan: Double): Int = clips(olderThan).count { it.delete() }
+
+    internal fun clips(olderThan: Double): List<File> {
         val formatter = nameFormatter()
-        var deleted = 0
-        for (clip in clips()) {
-            val stamp = clip.name.removeSuffix(".wav").removePrefix("problem-")
-            val instant = try {
-                LocalDateTime.parse(stamp, formatter).atZone(ZoneId.systemDefault()).toInstant()
+        return clips().filter { clip ->
+            try {
+                LocalDateTime.parse(stamp(clip.name), formatter).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() / 1000.0 < olderThan
             } catch (_: DateTimeParseException) {
-                continue
+                false
             }
-            if (instant.toEpochMilli() / 1000.0 >= olderThan) continue
-            if (clip.delete()) deleted += 1
         }
-        return deleted
     }
 
     private fun nameFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.ROOT)
+
+    companion object {
+        /** The moment in a clip's name, without the conversation it belongs to. */
+        fun stamp(name: String): String {
+            val text = name.removeSuffix(".wav").removePrefix("problem-")
+            return if (conversation(name) == null) text else text.take(17)
+        }
+
+        private fun conversation(name: String): UUID? {
+            val text = name.removeSuffix(".wav").removePrefix("problem-")
+            if (text.length != 54 || text[17] != '-') return null
+            return try {
+                UUID.fromString(text.substring(18))
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+    }
 }

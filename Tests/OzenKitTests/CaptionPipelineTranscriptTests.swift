@@ -120,6 +120,21 @@ struct CaptionPipelineTokenTests {
         #expect(pipeline.recentAudioSamples.isEmpty)
     }
 
+    @Test("sound heard before the screen was cleared stays out of the next marked problem, which gets what is heard after")
+    func clearingStartsTheMarkedSoundAfresh() async {
+        let audio = FakeAudioCapturer()
+        let (pipeline, _, _) = makePipeline(audio: audio, engines: [.whisperKit: FakeEngine()])
+        defer { pipeline.stop() }
+        await pipeline.start(settings: .default)
+        #expect(await eventually { pipeline.phase == .listening })
+        audio.push([0.25, -0.5, 0.75])
+        #expect(await eventually { pipeline.recentAudioSamples == [0.25, -0.5, 0.75] })
+        pipeline.clearTranscript()
+        #expect(pipeline.recentAudioSamples.isEmpty)
+        audio.push([0.125, 0.5])
+        #expect(await eventually { pipeline.recentAudioSamples == [0.125, 0.5] })
+    }
+
     @Test("sound heard while the voice reader works on a voice is kept at once, for a marked problem and the home computer's replay")
     func recentAudioDoesNotWaitForTheVoiceReader() async {
         let audio = FakeAudioCapturer()

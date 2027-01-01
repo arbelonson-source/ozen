@@ -286,6 +286,21 @@ class CaptionPipelineTokenTest {
     }
 
     @Test
+    fun `sound heard before the screen was cleared stays out of the next marked problem, which gets what is heard after`() = runTest {
+        val audio = FakeAudioCapturer()
+        val (pipeline, _, _) = makePipeline(audio = audio, engines = mapOf(whisper to FakeEngine()))
+        pipeline.start(AppSettings.default)
+        assertTrue(eventually { pipeline.phase == PipelinePhase.Listening })
+        audio.push(floatArrayOf(0.25f, -0.5f, 0.75f))
+        assertTrue(eventually { pipeline.recentAudioSamples.contentEquals(floatArrayOf(0.25f, -0.5f, 0.75f)) })
+        pipeline.clearTranscript()
+        assertTrue(pipeline.recentAudioSamples.isEmpty())
+        audio.push(floatArrayOf(0.125f, 0.5f))
+        assertTrue(eventually { pipeline.recentAudioSamples.contentEquals(floatArrayOf(0.125f, 0.5f)) })
+        pipeline.stop()
+    }
+
+    @Test
     fun `sound heard while the voice reader works on a voice is kept at once, for a marked problem and the home computer's replay`() = runTest {
         val audio = FakeAudioCapturer()
         val embedder = GatedEmbedder()

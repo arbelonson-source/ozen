@@ -70,6 +70,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.CaptionLayout
 import com.arbelonson.ozen.core.HistoryRetention
+import com.arbelonson.ozen.core.ProblemAudioStore
 import com.arbelonson.ozen.core.SavedSegment
 import com.arbelonson.ozen.core.SessionJournal
 import com.arbelonson.ozen.core.StarredLine
@@ -1520,6 +1521,43 @@ class HistoryScreenDeviceTest {
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { store.load(read) == null }
         assertNotNull(store.load(kept))
+    }
+
+    @Test
+    fun aDeletedConversationTakesTheSoundMarkedInItAndHistorySaysWhenItCannot() {
+        val clips = ProblemAudioStore(File(app.filesDir, CaptionSession.PROBLEM_AUDIO_FOLDER))
+        fun clip(minutesAgo: Long, of: UUID?) = clips.save(FloatArray(160) { 0.1f }, 16_000, Instant.now().minusSeconds(60 * minutesAgo), of)!!
+        val marked = clip(1, seed("Marked sound test deleted" to null))
+        val refused = clip(2, seed("Marked sound test refused" to null))
+        val other = clip(3, seed("Marked sound test other" to null))
+        val older = clip(4, null)
+        fun delete(line: String) {
+            waitFor(line)
+            compose.onNodeWithText(line, substring = true).performTouchInput { longClick() }
+            compose.onNodeWithText("Delete").performClick()
+            compose.onNode(hasText("sound clips and caption lines from problems marked in this conversation", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(line, substring = true).fetchSemanticsNodes().isEmpty() }
+        }
+        try {
+            assertTrue(refused.delete() && File(refused, "inside").mkdirs())
+            compose.onNodeWithText("History").performClick()
+            delete("Marked sound test deleted")
+            compose.waitUntil(5_000) { !marked.exists() }
+            compose.onNodeWithText("Deletion failed").assertDoesNotExist()
+
+            delete("Marked sound test refused")
+            waitFor("Deletion failed")
+            assertEquals(listOf(other.name, older.name), clips.clips().map { it.name })
+
+            assertTrue(refused.deleteRecursively() && refused.createNewFile())
+            delete("Marked sound test other")
+            compose.waitUntil(5_000) { !refused.exists() && !other.exists() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Deletion failed").fetchSemanticsNodes().isEmpty() }
+            assertEquals(listOf(older.name), clips.clips().map { it.name })
+        } finally {
+            for (file in listOf(marked, refused, other, older)) file.deleteRecursively()
+        }
     }
 
     @Test

@@ -55,6 +55,7 @@ class ConversationSaverTest {
     private val settings = AppSettings.default
     private var clock = 1_800_000_000.0
     private var newConversations = 0
+    private var soundsForgotten = 0
     private val clips = ProblemAudioStore(File(folder, "problem-audio"))
     private val names = mutableMapOf<Int, String>()
     private val saver = ConversationSaver(
@@ -72,6 +73,7 @@ class ConversationSaverTest {
         now = { clock },
         io = EmptyCoroutineContext,
         problemAudio = clips,
+        forgetSound = { soundsForgotten += 1 },
     )
 
     @AfterTest
@@ -1491,6 +1493,59 @@ class ConversationSaverTest {
         val left = saved()
         assertFalse(left.any { it.id == old })
         assertEquals(listOf("Today"), left.map { it.preview })
+    }
+
+    private fun mark(at: Double = clock) =
+        clips.pendingSave(floatArrayOf(0.1f, 0.2f), 16_000, Instant.ofEpochMilli((at * 1_000).toLong()), saver.currentId)
+
+    private fun clipNames() = clips.clips().map { it.name }.toSet()
+
+    @Test
+    fun `a deleted conversation takes the sound its marks kept, one still being written too, and the others keep theirs`() {
+        val older = clipAt(clock - 3_600)
+        start()
+        say("First")
+        saver.save(ended = false)
+        val first = saver.currentId
+        mark()()
+        val held = mark(clock + 1)
+        clock += 30 * 60
+        assertTrue(saver.checkForConversationBreak())
+        say("Second")
+        saver.save(ended = false)
+        val second = mark()()!!.name
+        assertEquals(3, clipNames().size)
+
+        saver.delete(first)
+        assertNull(held())
+        assertEquals(setOf(older, second), clipNames())
+        assertEquals(0, soundsForgotten)
+
+        saver.delete(saver.currentId)
+        assertEquals(setOf(older), clipNames())
+        assertEquals(1, soundsForgotten)
+        assertTrue(saved().isEmpty())
+        saver.deleteAll()
+        assertEquals(2, soundsForgotten)
+    }
+
+    @Test
+    fun `a conversation deleted for its age takes a clip marked after its last caption`() {
+        val monthAgo = clock - 30 * 86_400
+        clock = monthAgo - 60
+        start()
+        say("A month ago")
+        clock = monthAgo + 60
+        mark()()
+        clock = monthAgo + 60 * 60
+        assertTrue(saver.checkForConversationBreak())
+        stop()
+        saver.clear {}
+        clock = monthAgo + 30 * 86_400
+        settings.historyRetention = HistoryRetention.Month
+        assertEquals(1, clipNames().size)
+        assertEquals(1, runBlocking { saver.deleteExpired(clock) })
+        assertEquals(emptySet(), clipNames())
     }
 
     private fun recording() = FileTranscriptRecord.make("Lecture.wav", listOf(TranscribedLine(0.0, 2.0, "Good morning")), clock, 60.0, "ozen-turbo")

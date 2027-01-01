@@ -356,6 +356,8 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   leaves any sound clips you saved when marking a problem. You can
   [delete those clips separately](privacy.md#how-to-delete-each-thing)
   in **Settings → Diagnostics → Sound from marked problems**.
+- **In development.** Deleting one conversation also deletes the sound
+  clips from problems marked in it. Clips saved by earlier versions stay.
 
 **Recordings and times**
 

@@ -387,9 +387,9 @@ public final class TranscriptHistoryWriter: Sendable {
 
     /// Deletes a conversation after any autosave of it already queued, so
     /// that autosave can't write it back a moment after it was deleted.
-    public func deleteNow(id: UUID, journal: SessionJournal? = nil) throws {
+    public func deleteNow(id: UUID, journal: SessionJournal? = nil, clips: ProblemAudioStore? = nil) throws {
         try queue.sync { [store, failure, lastWritten, pendingRenames, pendingSaves, log] in
-            try store.delete(id: id, journal: journal, log: log)
+            try store.delete(id: id, journal: journal, clips: clips, log: log)
             lastWritten.record = nil
             pendingSaves.records[id] = nil
             pendingRenames.texts.removeAll { $0.sessionID == id }
@@ -417,21 +417,30 @@ public final class TranscriptHistoryWriter: Sendable {
     /// Deletes conversations that have outlived the retention setting,
     /// after the saves already queued. Returns how many were deleted. The
     /// caption lines marked problems kept of a deleted conversation leave
-    /// `journal` too.
+    /// `journal` too, and their sound leaves `clips`, as does any clip that
+    /// is itself too old.
     @discardableResult
-    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Int {
-        deleteExpiredIDsNow(retention: retention, now: now, protecting: protected, journal: journal).count
+    public func deleteExpiredNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil, clips: ProblemAudioStore? = nil) -> Int {
+        deleteExpiredIDsNow(retention: retention, now: now, protecting: protected, journal: journal, clips: clips).count
     }
 
     /// The same as `deleteExpiredNow`, returning which conversations went.
-    public func deleteExpiredIDsNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil) -> Set<UUID> {
+    public func deleteExpiredIDsNow(retention: HistoryRetention, now: TimeInterval, protecting protected: Set<UUID>, journal: SessionJournal? = nil, clips: ProblemAudioStore? = nil) -> Set<UUID> {
         guard let cutoff = retention.cutoff(now: now) else {
-            if let journal { store.retryJournalCleanup(journal, log: log) }
+            if journal != nil || clips != nil { store.retryJournalCleanup(journal, clips: clips, log: log) }
             return []
         }
         return queue.sync { [store, lastWritten, log] in
             lastWritten.record = nil
-            return store.deleteConversationIDs(inactiveBefore: cutoff, protecting: protected, journal: journal, log: log)
+            return store.deleteConversationIDs(inactiveBefore: cutoff, protecting: protected, journal: journal, clips: clips, log: log)
+        }
+    }
+
+    /// After Delete all: a clip of a conversation that could not go is
+    /// retried like one of a conversation deleted alone.
+    public func retryLater(_ clips: ProblemAudioStore, journal: SessionJournal?) {
+        queue.sync { [store, log] in
+            store.deleteClips(in: clips, of: clips.conversations(), journal: journal, log: log)
         }
     }
 

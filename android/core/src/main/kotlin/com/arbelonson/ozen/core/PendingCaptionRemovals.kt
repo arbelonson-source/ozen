@@ -16,7 +16,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 internal class PendingCaptionRemovals(
     directory: File,
-    private val journal: SessionJournal,
+    private val journal: SessionJournal?,
+    private val clips: ProblemAudioStore?,
     adding: List<Target>,
     private val file: File = File(directory, ".pending-caption-removals"),
     boundOpenWindow: (Double) -> TranscriptSessionSummary.JournalWindow?,
@@ -84,18 +85,20 @@ internal class PendingCaptionRemovals(
     }
 
     companion object {
-        fun clean(targets: Collection<Target>, journal: SessionJournal, checkOnlyBefore: Double? = null): Boolean {
+        fun clean(targets: Collection<Target>, journal: SessionJournal?, clips: ProblemAudioStore?, checkOnlyBefore: Double? = null): Boolean {
             val ids = targets.mapTo(mutableSetOf()) { UUID.fromString(it.stem) }
             val windows = targets.mapNotNullTo(mutableListOf()) { it.window }
             if (checkOnlyBefore != null && windows.size < targets.size) {
                 windows += TranscriptSessionSummary.JournalWindow(Double.NEGATIVE_INFINITY, checkOnlyBefore)
             }
-            return journal.removeCaptionLines(ids, windows, checkOnly = checkOnlyBefore != null)
+            val linesGone = journal?.removeCaptionLines(ids, windows, checkOnly = checkOnlyBefore != null) ?: true
+            if (clips == null) return linesGone
+            return (if (checkOnlyBefore == null) clips.deleteClips(of = ids) else !clips.hasClips(of = ids)) && linesGone
         }
     }
 
     fun finish(deleted: List<Target>, log: (String) -> Unit): Boolean {
-        if (clean(pending + deleted, journal)) {
+        if (clean(pending + deleted, journal, clips)) {
             recovery.delete()
             file.delete()
             return true

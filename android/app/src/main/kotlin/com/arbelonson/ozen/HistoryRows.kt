@@ -276,8 +276,8 @@ object HistoryTexts {
     }
 
     fun separateClipsNote(): String = tr(
-        "אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.",
-        "You can delete sound clips from marked problems separately in Settings → Diagnostics.",
+        "גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה בשיחה הזו יימחקו. קטעי קול שנשמרו בגרסאות קודמות יישארו. אפשר למחוק אותם דרך הגדרות ← אבחון.",
+        "This also deletes sound clips and caption lines from problems marked in this conversation. Sound clips saved by earlier versions stay. You can delete them in Settings → Diagnostics.",
     )
 
     /** Said before Delete all: it takes the conversations the footer promises to keep, and can't be undone. */

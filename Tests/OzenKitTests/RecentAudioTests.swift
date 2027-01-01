@@ -165,6 +165,26 @@ struct RecentAudioTests {
     }
     #endif
 
+    @Test("a clip past the keep-for time that the phone can't remove shows as a failed deletion until it goes")
+    func clipThatCannotExpire() throws {
+        let folder = TemporaryFolder("ozen-clip-refused")
+        let store = ProblemAudioStore(directory: folder.url.appendingPathComponent("clips", isDirectory: true))
+        let history = TranscriptHistoryStore(directoryURL: folder.url.appendingPathComponent("history", isDirectory: true))
+        let writer = TranscriptHistoryWriter(store: history)
+        let now: TimeInterval = 1_790_000_000
+        try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: now - 40 * 86_400)) != nil)
+        let recent = try #require(store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: now), conversation: UUID()))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: store.directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: store.directory.path) }
+        writer.deleteExpiredNow(retention: .month, now: now, protecting: [], clips: store)
+        #expect(store.clips().count == 2)
+        #expect(history.lastAutomaticExpiryFailed)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: store.directory.path)
+        writer.deleteExpiredNow(retention: .month, now: now, protecting: [], clips: store)
+        #expect(store.clips().map(\.lastPathComponent) == [recent.lastPathComponent])
+        #expect(!history.lastAutomaticExpiryFailed)
+    }
+
     @Test("clips older than the chosen keep-for time are deleted; newer ones stay")
     func clipsExpire() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-problem-audio-\(UUID())")

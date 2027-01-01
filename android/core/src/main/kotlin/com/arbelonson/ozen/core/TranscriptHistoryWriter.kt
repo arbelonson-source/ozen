@@ -597,9 +597,9 @@ class TranscriptHistoryWriter(
      */
     fun deleteNow(id: UUID) = deleteNow(id, null, 0.0)
 
-    fun deleteNow(id: UUID, journal: SessionJournal?, deletedAt: Double) {
+    fun deleteNow(id: UUID, journal: SessionJournal?, deletedAt: Double, clips: ProblemAudioStore? = null) {
         queue.sync {
-            store.delete(id, journal, deletedAt, log)
+            store.delete(id, journal, deletedAt, clips, log)
             lastWritten.record = null
             pendingSaves.records.remove(id)
             pendingRenames.texts.removeAll { it.sessionID == id }
@@ -635,17 +635,23 @@ class TranscriptHistoryWriter(
      * after the saves already queued. Returns how many were deleted. One
      * with a star still waiting for room is kept: its file had no star yet,
      * and the conversation was deleted as old, star and all. The caption lines
-     * a marked problem kept of a deleted conversation leave [journal] too.
+     * a marked problem kept of a deleted conversation leave [journal] too, and
+     * its sound leaves [clips], as does any clip that is itself too old.
      */
-    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null): Int {
+    fun deleteExpiredNow(retention: HistoryRetention, now: Double, protecting: Set<UUID>, journal: SessionJournal? = null, clips: ProblemAudioStore? = null): Int {
         val cutoff = retention.cutoff(now) ?: run {
-            if (journal != null) store.retryJournalCleanup(journal, log)
+            if (journal != null || clips != null) store.retryJournalCleanup(journal, clips, log)
             return 0
         }
         return queue.sync {
             lastWritten.record = null
-            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, log)
+            store.deleteConversations(cutoff, protecting + pendingRenames.stars.filter { it.starring }.map { it.sessionID }, journal, clips, log)
         }
+    }
+
+    /** After Delete all: a clip of a conversation that could not go is retried like one of a conversation deleted alone. */
+    fun retryLater(clips: ProblemAudioStore, journal: SessionJournal?) = queue.sync {
+        store.deleteClips(clips, clips.conversations(), journal, log)
     }
 
     /** Returns once every queued save has been written. */

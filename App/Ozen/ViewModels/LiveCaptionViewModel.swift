@@ -737,7 +737,7 @@ public final class LiveCaptionViewModel {
         // With saving conversations off, the room's sound isn't kept either.
         problemKeptSound = false
         if settings.saveHistory,
-           let clip = problemAudio?.save(pipeline.recentAudioSamples, sampleRate: 16_000, at: Date(timeIntervalSince1970: now)) {
+           let clip = problemAudio?.save(pipeline.recentAudioSamples, sampleRate: 16_000, at: Date(timeIntervalSince1970: now), conversation: historySessionID) {
             journal?.append("  sound saved: \(clip.lastPathComponent)", at: now)
             problemKeptSound = true
         }
@@ -2543,10 +2543,7 @@ public final class LiveCaptionViewModel {
         let clips = problemAudio
         let journal = self.journal
         let deleted = await Task.detached(priority: .utility) {
-            if let cutoff = retention.cutoff(now: now) {
-                clips?.deleteClips(olderThan: cutoff)
-            }
-            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal)
+            writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal, clips: clips)
         }.value
         if !deleted.isEmpty {
             ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: protectedHistoryIDs)
@@ -3621,7 +3618,7 @@ public final class LiveCaptionViewModel {
         // Disk first: if the delete fails, the conversation on screen keeps
         // saving to the record that is still there. Nothing can queue an
         // autosave in between, since this runs on the main actor.
-        try historyWriter.deleteNow(id: id, journal: journal)
+        try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
@@ -3671,6 +3668,7 @@ public final class LiveCaptionViewModel {
         ExportScratchFolder.standard.clear()
         recentConversation = nil
         let audioDeletionFailed = problemAudio?.deleteAll() == false
+        if audioDeletionFailed, let problemAudio { historyWriter.retryLater(problemAudio, journal: journal) }
         closedHistorySessions = []
         forgetCurrentConversation()
         refreshSavingTrouble()
@@ -3691,6 +3689,7 @@ public final class LiveCaptionViewModel {
     }
 
     private func forgetCurrentConversation() {
+        pipeline.forgetRecentSound()
         historySessionID = UUID()
         historySegmentOffset = pipeline.segments.count
         historySessionStartedAt = nil

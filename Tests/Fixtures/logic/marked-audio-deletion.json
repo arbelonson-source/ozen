@@ -1,0 +1,119 @@
+{
+ "about": "Cases for the sound clips marked problems keep when saved conversations are deleted, read by OzenKitTests (MarkedAudioDeletionSharedCasesTests, Swift) and core MarkedAudioDeletionSharedCasesTest (Kotlin). Times are days before now. A conversation is startedDaysAgo and endedDaysAgo, and starred ones are kept by automatic deletion. A clip belongs to the conversation named in of; null is an older clip saved without one. held clips were marked before the deletion and are only written after it. Then one conversation is deleted by hand (delete), everything older than retentionDays expires (expire), or everything is deleted (all). blocked lists clips that cannot be removed at first. left is the clips still there, by their place in clips, each with the sound it was saved with, and warning is whether History says a deletion failed. In a blocked case the app then restarts with the clip removable and a sweep that deletes nothing by age: the blocked clips go too and the warning ends.",
+ "retentionDays": 30,
+ "cases": [
+  {
+   "note": "a conversation deleted by hand takes its clips and one still being written, and leaves another conversation's and an older clip",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 2.5}, {"of": "B", "daysAgo": 1.2}, {"of": null, "daysAgo": 2.4}],
+   "held": [{"of": "A", "daysAgo": 2.1}],
+   "action": "delete",
+   "delete": "A",
+   "left": [1, 2],
+   "warning": false
+  },
+  {
+   "note": "a clip still being written stays away even when its conversation had no other",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "B", "daysAgo": 1.2}],
+   "held": [{"of": "A", "daysAgo": 2.1}],
+   "action": "delete",
+   "delete": "A",
+   "left": [0],
+   "warning": false
+  },
+  {
+   "note": "marks made at the same second in two conversations are two clips",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 2}, {"of": "B", "daysAgo": 2}, {"of": null, "daysAgo": 2}],
+   "held": [],
+   "action": "delete",
+   "delete": "B",
+   "left": [0, 2],
+   "warning": false
+  },
+  {
+   "note": "a conversation deleted for its age takes a clip marked in the quiet after its last caption, and one still being written",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 31, "endedDaysAgo": 30.01, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 29.99}, {"of": "B", "daysAgo": 1.2}, {"of": null, "daysAgo": 29.98}],
+   "held": [{"of": "A", "daysAgo": 29.97}],
+   "action": "expire",
+   "left": [1, 2],
+   "warning": false
+  },
+  {
+   "note": "a conversation kept for its star keeps its clip until the clip itself is too old",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 50, "endedDaysAgo": 29, "starred": true}
+   ],
+   "clips": [{"of": "A", "daysAgo": 40}, {"of": "A", "daysAgo": 29.5}, {"of": null, "daysAgo": 41}],
+   "held": [],
+   "action": "expire",
+   "left": [1],
+   "warning": false
+  },
+  {
+   "note": "delete all takes every clip, also an older one without a conversation",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": true}
+   ],
+   "clips": [{"of": "A", "daysAgo": 2.5}, {"of": "B", "daysAgo": 1.2}, {"of": null, "daysAgo": 2.4}],
+   "held": [],
+   "action": "all",
+   "left": [],
+   "warning": false
+  },
+  {
+   "note": "a clip that can't go after a deletion by hand shows as failed and goes at the next sweep",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 2.5}, {"of": "A", "daysAgo": 2.4}, {"of": "B", "daysAgo": 1.2}, {"of": null, "daysAgo": 2.3}],
+   "held": [{"of": "A", "daysAgo": 2.1}],
+   "blocked": [0],
+   "action": "delete",
+   "delete": "A",
+   "left": [2, 3],
+   "warning": true
+  },
+  {
+   "note": "a clip that can't go after a deletion by age shows as failed and goes at the next sweep",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 31, "endedDaysAgo": 30.01, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 29.99}, {"of": "B", "daysAgo": 1.2}],
+   "held": [],
+   "blocked": [0],
+   "action": "expire",
+   "left": [1],
+   "warning": true
+  },
+  {
+   "note": "a clip that can't go after delete all shows as failed and goes at the next sweep",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 2.5}, {"of": null, "daysAgo": 2.4}],
+   "held": [],
+   "blocked": [0],
+   "action": "all",
+   "left": [],
+   "warning": true
+  }
+ ]
+}

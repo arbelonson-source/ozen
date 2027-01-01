@@ -460,6 +460,99 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.problemAudio?.clips().isEmpty == true)
     }
 
+    @Test("a deleted conversation takes the sound marked in it, another conversation and an older clip keep theirs, and the next mark has none of it")
+    func deletedConversationTakesItsSound() async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-vm-marked-sound-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clips = ProblemAudioStore(directory: directory.appendingPathComponent("clips"))
+        let older = try #require(clips.save([0.9], sampleRate: 16_000, at: Date(timeIntervalSinceNow: -3_600)))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(),
+            pipeline: CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder()),
+            historyStore: TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history")),
+            journal: SessionJournal(fileURL: directory.appendingPathComponent("journal.log")),
+            problemAudio: clips
+        )
+        await viewModel.finishLaunchHousekeeping()
+        await viewModel.start()
+        defer { viewModel.pipeline.stop() }
+        let now = Date().timeIntervalSince1970
+        audio.push([0.1, 0.2, 0.3])
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "First", isFinal: true, timestamp: now))
+        #expect(await eventually { viewModel.pipeline.recentAudioSamples.count == 3 && viewModel.segments.count == 1 })
+        viewModel.markProblem()
+        #expect(viewModel.problemKeptSound)
+        try #require(viewModel.checkForConversationBreak(now: now + 30 * 60))
+        audio.push([0.4])
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Second", isFinal: true, timestamp: now + 1))
+        #expect(await eventually { viewModel.pipeline.recentAudioSamples.count == 4 && viewModel.segments.count == 2 })
+        viewModel.markProblem()
+        viewModel.persistHistory(ended: false)
+        let first = try #require(viewModel.savedConversationID(holdingLineAt: 0))
+        let second = try #require(viewModel.savedConversationID(holdingLineAt: 1))
+        #expect(clips.clips().count == 3)
+
+        try viewModel.deleteConversation(id: first)
+        #expect(clips.clips().count == 2)
+        #expect(clips.clips().last == older)
+        #expect(try clips.clips().first.map { try Data(contentsOf: $0).count } == 44 + 4 * 2)
+
+        try viewModel.deleteConversation(id: second)
+        #expect(clips.clips() == [older])
+        viewModel.markProblem()
+        #expect(!viewModel.problemKeptSound)
+        #expect(clips.clips() == [older])
+        audio.push([0.5, 0.6])
+        #expect(await eventually { viewModel.pipeline.recentAudioSamples == [0.5, 0.6] })
+        viewModel.markProblem()
+        #expect(viewModel.problemKeptSound)
+    }
+
+    @Test("marked sound the phone can't remove shows as a failed deletion and goes at the next sweep", arguments: [false, true])
+    func blockedMarkedSoundIsRetried(deletingAll: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-vm-blocked-sound-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clips = ProblemAudioStore(directory: directory.appendingPathComponent("clips"))
+        let viewModel = LiveCaptionViewModel(
+            settingsStore: temporaryStore(),
+            pipeline: CaptionPipeline(audio: audio, engineFactory: { _ in engine }, embedder: FakeEmbedder()),
+            historyStore: TranscriptHistoryStore(directoryURL: directory.appendingPathComponent("history")),
+            journal: SessionJournal(fileURL: directory.appendingPathComponent("journal.log")),
+            problemAudio: clips
+        )
+        await viewModel.finishLaunchHousekeeping()
+        await viewModel.start()
+        defer { viewModel.pipeline.stop() }
+        audio.push([0.1, 0.2, 0.3])
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "First", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        #expect(await eventually { viewModel.pipeline.recentAudioSamples.count == 3 && viewModel.segments.count == 1 })
+        viewModel.markProblem()
+        viewModel.persistHistory(ended: false)
+        let id = try #require(viewModel.savedConversationID(holdingLineAt: 0))
+        let clip = try #require(clips.clips().first)
+        try FileManager.default.removeItem(at: clip)
+        try FileManager.default.createDirectory(at: clip.appendingPathComponent("inside"), withIntermediateDirectories: true)
+
+        if deletingAll {
+            #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
+        } else {
+            try viewModel.deleteConversation(id: id)
+        }
+        #expect(viewModel.historyStore.listSummaries().isEmpty)
+        #expect(!viewModel.isCurrentConversation(id))
+        #expect(viewModel.historyStore.lastAutomaticExpiryFailed)
+
+        try FileManager.default.removeItem(at: clip)
+        try Data([1]).write(to: clip)
+        await viewModel.deleteExpiredHistory()
+        #expect(!FileManager.default.fileExists(atPath: clip.path))
+        #expect(!viewModel.historyStore.lastAutomaticExpiryFailed)
+    }
+
     @Test("a failed journal rewrite keeps Delete All available and another try clears the marked lines")
     func failedJournalDeleteAll() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-journal-retry-\(UUID())")

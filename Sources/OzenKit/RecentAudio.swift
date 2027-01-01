@@ -118,21 +118,45 @@ public final class SharedRecentAudio: @unchecked Sendable {
     }
 }
 
+/// The conversations deleted since the app opened. Writing a clip and
+/// deleting a conversation's clips take turns here: a write still waiting
+/// when its conversation went must not bring the sound back.
+private final class DeletedConversations: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<UUID> = []
+
+    func withLock<T>(_ body: (inout Set<UUID>) -> T) -> T {
+        lock.withLock { body(&ids) }
+    }
+}
+
 public struct ProblemAudioStore: Sendable {
     public let directory: URL
     public let keep: Int
+    private let deleted = DeletedConversations()
 
     public init(directory: URL, keep: Int = 5) {
         self.directory = directory
         self.keep = keep
     }
 
+    /// `conversation` is the one the sound was heard in. The clip carries it
+    /// in its name, so it goes when that conversation is deleted. Clips of
+    /// older versions name none and keep only their own deletion.
     @discardableResult
-    public func save(_ samples: [Float], sampleRate: Int, at date: Date) -> URL? {
+    public func save(_ samples: [Float], sampleRate: Int, at date: Date, conversation: UUID? = nil) -> URL? {
         guard !samples.isEmpty else { return nil }
+        return deleted.withLock { gone in
+            if let conversation, gone.contains(conversation) { return nil }
+            return write(samples, sampleRate: sampleRate, at: date, conversation: conversation)
+        }
+    }
+
+    private func write(_ samples: [Float], sampleRate: Int, at date: Date, conversation: UUID?) -> URL? {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         excludeFromBackup()
-        let url = directory.appendingPathComponent("problem-\(Self.nameFormatter().string(from: date)).wav")
+        let owner = conversation.map { "-\($0.uuidString)" } ?? ""
+        let url = directory.appendingPathComponent("problem-\(Self.nameFormatter().string(from: date))\(owner).wav")
         do {
             try WAVFile.pcm16(samples, sampleRate: sampleRate).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
@@ -192,6 +216,38 @@ public struct ProblemAudioStore: Sendable {
         }
     }
 
+    private static func nameParts(_ clip: URL) -> (stamp: String, conversation: UUID?) {
+        let name = String(clip.deletingPathExtension().lastPathComponent.dropFirst("problem-".count))
+        guard name.count == 54, name.dropFirst(17).first == "-", let id = UUID(uuidString: String(name.suffix(36))) else { return (name, nil) }
+        return (String(name.prefix(17)), id)
+    }
+
+    /// The moment in a clip's name, without the conversation it belongs to.
+    public static func stamp(of clip: URL) -> String { nameParts(clip).stamp }
+
+    /// The conversations that still have a clip here.
+    func conversations() -> Set<UUID> {
+        Set((clipCandidates() ?? []).compactMap { Self.nameParts($0).conversation })
+    }
+
+    private func clips(of conversations: Set<UUID>) -> [URL]? {
+        clipCandidates()?.filter { Self.nameParts($0).conversation.map(conversations.contains) == true }
+    }
+
+    func hasClips(of conversations: Set<UUID>) -> Bool {
+        clips(of: conversations)?.isEmpty != true
+    }
+
+    /// Takes the clips of deleted conversations, and refuses any still
+    /// waiting to be written. False when one could not go.
+    func deleteClips(of conversations: Set<UUID>) -> Bool {
+        guard !conversations.isEmpty else { return true }
+        return deleted.withLock { gone in
+            gone.formUnion(conversations)
+            return clips(of: conversations)?.filter { !deleteClip($0) }.isEmpty == true
+        }
+    }
+
     public func hasPendingDeletion() -> Bool {
         clipCandidates()?.isEmpty != true
     }
@@ -227,14 +283,14 @@ public struct ProblemAudioStore: Sendable {
     /// her saved conversations instead of staying on the phone for good.
     @discardableResult
     public func deleteClips(olderThan cutoff: TimeInterval) -> Int {
+        clips(olderThan: cutoff).filter(deleteClip).count
+    }
+
+    func clips(olderThan cutoff: TimeInterval) -> [URL] {
         let formatter = Self.nameFormatter()
-        var deleted = 0
-        for clip in clips() {
-            let stamp = clip.deletingPathExtension().lastPathComponent.dropFirst("problem-".count)
-            guard let date = formatter.date(from: String(stamp)), date.timeIntervalSince1970 < cutoff else { continue }
-            if deleteClip(clip) { deleted += 1 }
+        return clips().filter { clip in
+            formatter.date(from: Self.stamp(of: clip)).map { $0.timeIntervalSince1970 < cutoff } ?? false
         }
-        return deleted
     }
 
     private static func nameFormatter() -> DateFormatter {

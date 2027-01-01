@@ -40,8 +40,9 @@ fun TranscriptHistoryStore.deleteConversations(
     inactiveBefore: Double,
     protecting: Set<UUID> = emptySet(),
     journal: SessionJournal? = null,
+    clips: ProblemAudioStore? = null,
     log: (String) -> Unit = {},
 ): Int {
     sweepStrayTemporaries()
-    return deleteExpiredFiles(inactiveBefore, protecting, onlyDamaged = false, journal, log)
+    return deleteExpiredFiles(inactiveBefore, protecting, onlyDamaged = false, journal, clips, log)
 }
