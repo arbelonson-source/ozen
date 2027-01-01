@@ -34,6 +34,8 @@ interface AudioCapturing {
 
     fun stopCapture()
 
+    fun endPhoneSound() {}
+
     fun selectInput(uid: String)
 
     fun refreshInputs()
