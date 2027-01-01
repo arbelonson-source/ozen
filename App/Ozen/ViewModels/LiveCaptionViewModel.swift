@@ -186,7 +186,8 @@ public final class LiveCaptionViewModel {
         return settings.engine == .whisperKit || modelStore.isBackupReady(lighter) ? lighter : nil
     }
     @ObservationIgnored private let modelLoadingMarker: ModelLoadingMarker
-    @ObservationIgnored var downloadModel: @MainActor (String, Bool, Int) async throws -> Void
+    @ObservationIgnored var downloadSleep: @MainActor (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    @ObservationIgnored var downloadModel: @MainActor (String, Bool, Int, @escaping @Sendable (Double) -> Void) async throws -> Void
     @ObservationIgnored var prepareBackup: @MainActor (String, Bool, Int, @escaping @Sendable (Double) -> Void) async throws -> Void
     @ObservationIgnored private let modelStore: WhisperModelStore
     /// The latest keyword hit that got her attention, for screens covering
@@ -512,8 +513,8 @@ public final class LiveCaptionViewModel {
             downloadBase: FileManager.default.temporaryDirectory.appendingPathComponent("ozen-models-\(UUID())", isDirectory: true)
         )
         self.modelStore = modelStore
-        downloadModel = { variant, cellular, mark in
-            _ = try await modelStore.download(variant: variant, allowCellular: cellular, since: mark) { _ in }
+        downloadModel = { variant, cellular, mark, progress in
+            _ = try await modelStore.download(variant: variant, allowCellular: cellular, since: mark, progress: progress)
         }
         prepareBackup = { variant, cellular, mark, progress in
             try await modelStore.prepareBackup(variant: variant, allowCellular: cellular, since: mark, progress: progress)
@@ -1606,17 +1607,19 @@ public final class LiveCaptionViewModel {
     }
 
     public func modelBeingDeleted(_ variant: String) {
-        if backupModelVariant == variant {
-            backupDownload?.cancel()
-            backupModelVariant = nil
-            backupModelProgress = nil
-            backupWaiting = false
-        }
+        if backupModelVariant == variant { cancelBackup() }
         if deferredModel.wanted == variant {
             languageModelDownload?.cancel()
             _ = deferredModel.supersede()
         }
         failedModelDownloads.appStopping(variant)
+    }
+
+    private func cancelBackup() {
+        backupDownload?.cancel()
+        backupModelVariant = nil
+        backupModelProgress = nil
+        backupWaitAllowsCellular = nil
     }
 
     public func modelsInstalled(_ installed: Set<String>) {
@@ -1635,11 +1638,11 @@ public final class LiveCaptionViewModel {
         let run = failedModelDownloads.started(variant)
         do {
             if forLanguage {
-                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular) { cellular in
-                    try await downloadModel(variant, cellular, mark)
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, sleep: downloadSleep) { cellular, progress in
+                    try await downloadModel(variant, cellular, mark, progress)
                 }
             } else {
-                try await downloadModel(variant, allowCellular, mark)
+                try await downloadModel(variant, allowCellular, mark) { _ in }
             }
             failedModelDownloads.ended(variant, run: run, error: nil)
             return true
@@ -1905,6 +1908,7 @@ public final class LiveCaptionViewModel {
             }
         }
         settings.spokenLanguage = language
+        if backupWaiting, backupModelVariant != backupModelOption?.variant { cancelBackup() }
         persist()
         if let fetch { deferredModel.wait(for: fetch, keeping: current) }
         await stopDownload(of: dropped.wanted, besides: fetch)
@@ -1941,6 +1945,7 @@ public final class LiveCaptionViewModel {
 
     public func setWhisperModel(_ variant: String, byHand: Bool = false) async {
         languageModelDownload?.cancel()
+        if backupWaiting, backupModelVariant != variant { cancelBackup() }
         let picked = deferredModel.pickByHand()
         await stopDownload(of: picked.wanted, besides: variant)
         guard deferredModel.isLatestPick(picked.pick) else { return }
@@ -2222,7 +2227,8 @@ public final class LiveCaptionViewModel {
     /// while that model still needs a download, so without it captions
     /// just stop.
     public private(set) var backupModelProgress: Double?
-    private(set) var backupWaiting = false
+    private var backupWaitAllowsCellular: Bool?
+    var backupWaiting: Bool { backupWaitAllowsCellular != nil }
     @ObservationIgnored private var backupDownload: Task<Void, Never>?
     /// Set when a new pairing leaves the phone without its own model and
     /// one could be downloaded now: the app asks once whether to fetch it.
@@ -2263,8 +2269,12 @@ public final class LiveCaptionViewModel {
         let variant = option.variant
         let needsOnlyTokenizer = modelStore.isInstalled(variant)
         if usesRemoteCaptions, variant == pipeline.heldBackupVariant, needsOnlyTokenizer { return .heldAfterCrash }
-        if usesRemoteCaptions, backupModelVariant == variant, backupWaiting {
-            return pipeline.observedNetwork?.isConnected == false ? .offline : .waitingForWiFi
+        if usesRemoteCaptions, backupModelVariant == variant, let backupWaitAllowsCellular {
+            switch ModelDownloadGate.decide(network: pipeline.observedNetwork, allowCellular: backupWaitAllowsCellular) {
+            case .offline: return .offline
+            case .waitForWiFi: return .waitingForWiFi
+            case .proceed: return .retrying
+            }
         }
         return BackupModel.status(
             engine: settings.engine,
@@ -2299,16 +2309,17 @@ public final class LiveCaptionViewModel {
         backupModelFailedVariant = nil
         if backupWaiting { backupDownload?.cancel() }
         if backupModelVariant != variant { backupModelProgress = 0 }
-        backupWaiting = false
+        backupWaitAllowsCellular = nil
         backupModelVariant = variant
         let mark = modelStore.cellularPolicy.mark
         backupDownload = Task {
             do {
-                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, waiting: { waiting in
+                try await ModelDownloadRecovery.run(on: pipeline, allowCellular: allowCellular, sleep: downloadSleep, waiting: { waiting in
                     guard backupModelVariant == variant else { throw CancellationError() }
-                    backupWaiting = waiting
-                }) { cellular in
+                    backupWaitAllowsCellular = waiting
+                }) { cellular, progress in
                     try await prepareBackup(variant, cellular, mark) { fraction in
+                        progress(fraction)
                         Task { @MainActor [weak self] in
                             guard let self, self.backupModelVariant == variant, let shown = self.backupModelProgress else { return }
                             // Whole percents only, all any row shows: the caption
@@ -2324,7 +2335,7 @@ public final class LiveCaptionViewModel {
                 if !FailedModelDownloads.isStop(error), !Task.isCancelled { backupModelFailedVariant = variant }
             }
             if backupModelVariant == variant, !Task.isCancelled {
-                backupWaiting = false
+                backupWaitAllowsCellular = nil
                 backupModelProgress = nil
                 backupModelVariant = nil
             }

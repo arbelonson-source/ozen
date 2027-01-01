@@ -33,7 +33,7 @@ struct ModelReturnTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let vm = try makeModel()
         var downloads = [String]()
-        vm.downloadModel = { variant, cellular, _ in
+        vm.downloadModel = { variant, cellular, _, _ in
             #expect(!cellular)
             guard network.current == .wifi else { throw CellularDownloadStopped() }
             downloads.append(variant)
@@ -57,7 +57,7 @@ struct ModelReturnTests {
         network.change(to: .wifi)
         let vm = try makeModel()
         var attempts = 0
-        vm.downloadModel = { _, _, _ in
+        vm.downloadModel = { _, _, _, _ in
             attempts += 1
             if attempts == 1 {
                 network.change(to: .offline)
@@ -110,5 +110,99 @@ struct ModelReturnTests {
         network.change(to: .wifi)
         #expect(vm.backupModelStatus != .failed)
         #expect(await eventually(within: .seconds(3)) { attempts == 2 && vm.backupModelProgress == nil })
+    }
+}
+
+@MainActor
+private final class RetryClock {
+    var delays: [Int] = []
+    var wake: AsyncStream<Void>.Continuation?
+
+    func sleep(_ seconds: Int) async throws {
+        let (ticks, signal) = AsyncStream.makeStream(of: Void.self)
+        wake = signal
+        delays.append(seconds)
+        defer { wake = nil }
+        for await _ in ticks {}
+        try Task.checkCancellation()
+    }
+}
+
+extension ModelReturnTests {
+    @Test(arguments: [
+        ([0.2, 0.2], [5, 15]),
+        ([0.2, 0.2, 0.2, 0.2, 0.2], [5, 15, 30, 60, 60]),
+        ([0.2, 0.2, 0.6, 0.2, 0.6], [5, 15, 5, 15, 30])
+    ])
+    func retriesOnUnchangedWiFi(progress: [Double], delays: [Int]) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        network.change(to: .wifi)
+        let vm = try makeModel()
+        let clock = RetryClock()
+        vm.downloadSleep = clock.sleep
+        var attempts = 0
+        vm.prepareBackup = { _, _, _, report in
+            attempts += 1
+            if attempts <= delays.count {
+                report(progress[attempts - 1])
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        try #require(vm.downloadBackupModel())
+        for index in delays.indices {
+            try #require(await eventually(within: .seconds(2)) { clock.delays.count == index + 1 })
+            #expect(clock.delays[index] == delays[index])
+            #expect(attempts == index + 1)
+            #expect(vm.backupModelStatus == .retrying)
+            clock.wake?.finish()
+        }
+        #expect(await eventually(within: .seconds(2)) { vm.backupModelProgress == nil })
+        #expect(attempts == delays.count + 1)
+    }
+
+    @Test func cancellingWhileWaitingStopsTheTimer() async throws {
+        let clock = RetryClock()
+        let pipeline = makePipeline().0
+        var attempts = 0
+        let download = Task {
+            try await ModelDownloadRecovery.run(on: pipeline, allowCellular: false, sleep: clock.sleep) { _, _ in
+                attempts += 1
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        defer { download.cancel() }
+        try #require(await eventually(within: .seconds(2)) { clock.wake != nil })
+        download.cancel()
+        try #require(await eventually(within: .seconds(2)) { clock.wake == nil })
+        do {
+            try await download.value
+            Issue.record("Cancelled download finished")
+        } catch is CancellationError {}
+        #expect(attempts == 1)
+    }
+
+    @Test(arguments: ["delete", "change", "network"])
+    func interruptRetry(action: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        network.change(to: .wifi)
+        let vm = try makeModel()
+        let clock = RetryClock()
+        vm.downloadSleep = clock.sleep
+        var attempts = 0
+        vm.prepareBackup = { _, _, _, _ in
+            attempts += 1
+            if attempts == 1 { throw URLError(.networkConnectionLost) }
+        }
+        try #require(vm.downloadBackupModel())
+        try #require(await eventually(within: .seconds(2)) { clock.wake != nil })
+        if action == "delete" { vm.modelBeingDeleted("base") }
+        if action == "change" { await vm.setWhisperModel("small", byHand: true) }
+        if action == "network" {
+            network.change(to: .offline)
+            #expect(vm.backupModelStatus == .offline)
+            network.change(to: .wifi)
+        }
+        #expect(await eventually(within: .seconds(2)) { clock.wake == nil && vm.backupModelProgress == nil })
+        #expect(attempts == (action == "network" ? 2 : 1))
     }
 }
