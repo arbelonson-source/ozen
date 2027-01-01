@@ -511,8 +511,9 @@ class ConversationSaver(
 
     /** The lines go, and the next words start a new conversation from the top of the screen. */
     private fun cleared(clearLines: () -> Unit) {
+        // A provisional line can still return under the same ID after another clear.
+        if (privateLineIDs.isNotEmpty()) for (line in lines()) if (line.isSettled) privateLineIDs.remove(line.id)
         clearLines()
-        privateLineIDs.clear()
         closed.clear()
         closedLines = null
         starred.clear()

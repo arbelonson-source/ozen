@@ -1523,6 +1523,8 @@ public final class CaptionPipeline {
         if starterCover, waitingModelTask == nil, let starting = preparing?.engine { Task { await starting.cancelDownload() } }
         starterCover = false
         recentAudio.clear()
+        historyAudioBoundary = 0
+        untimedReplayOpen = false
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = nil
@@ -1992,7 +1994,7 @@ public final class CaptionPipeline {
         keywordLine = nil
         cutBeforeKeywordLine = nil
         let stillChanging = stabilizer.stillChangingIDs
-        historyExcludedIDs.removeAll()
+        historyExcludedIDs.subtract(segments.lazy.filter(\.isSettled).map(\.id))
         discardReplay()
         if earlyCaptureRun == runID, let fanOut {
             hiddenUntil.removeAll()
@@ -5047,8 +5049,6 @@ public final class CaptionPipeline {
         activeReplayReader = nil
         replaySpeech.removeAll()
         replayDedupeID = nil
-        historyAudioBoundary = 0
-        untimedReplayOpen = false
         lastFinalHeard = nil
         cutOffHeard = nil
         utteranceFirstHeard.removeAll()

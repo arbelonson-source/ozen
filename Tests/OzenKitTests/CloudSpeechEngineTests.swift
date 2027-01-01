@@ -205,9 +205,9 @@ struct CloudSpeechEngineTests {
         #expect(CloudSpeechEngine.pauseSeconds == (try pause(in: "Sources/OzenPlatform/WhisperKitEngine.swift", after: "private let pauseSeconds = ")))
     }
 
-    @Test("Both speakers in a late upload stay live and private, and the next upload is saved")
+    @Test("Both speakers in a late upload stay live and private, and the next upload is saved", arguments: [false, true])
     @MainActor
-    func lateUpload() async throws {
+    func lateUpload(clear: Bool) async throws {
         let gate = PrepareGate()
         let http = FakeCloudHTTP(answers: [
             .delayed {
@@ -230,6 +230,7 @@ struct CloudSpeechEngineTests {
         for chunk in phrase { audio.push(chunk) }
         try #require(await eventually { http.transcriptionRequests.count == 1 })
         pipeline.excludePendingFromHistory()
+        if clear { pipeline.clearTranscript() }
         audio.push([Float](repeating: 0, count: 1_600))
         try #require(await eventually { pipeline.stats.audioChunksReceived == phrase.count + 1 })
         await gate.open()

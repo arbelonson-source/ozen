@@ -1684,6 +1684,8 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
+        historyResumedAt = 0L
+        untimedReplayOpen = false
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -6403,8 +6405,6 @@ class CaptionPipeline(
     // neither replay earlier speech nor trim a new line against old words.
     private fun discardReplay() {
         replayFloor = recentAudio.totalAppended
-        historyResumedAt = 0L
-        untimedReplayOpen = false
         visibility.discardReplay()
         lastFinalHeard = null
         cutOffHeard = null

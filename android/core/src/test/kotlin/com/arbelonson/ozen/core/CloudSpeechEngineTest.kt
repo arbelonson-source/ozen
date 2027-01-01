@@ -190,7 +190,12 @@ class CloudSpeechEngineTest {
     }
 
     @Test
-    fun lateUpload() = runTest {
+    fun lateUpload() = uploadAcrossSwitch(clear = false)
+
+    @Test
+    fun lateUploadAfterClear() = uploadAcrossSwitch(clear = true)
+
+    private fun uploadAcrossSwitch(clear: Boolean) = runTest {
         val gate = CompletableDeferred<Unit>()
         val http = http(listOf(
             FakeCloudHTTP.Answer.Delayed {
@@ -217,6 +222,7 @@ class CloudSpeechEngineTest {
             for (chunk in phrase) audio.push(chunk)
             assertTrue(eventually { http.transcriptionRequests.size == 1 })
             pipeline.historySavingResumed()
+            if (clear) pipeline.clearTranscript()
             audio.push(FloatArray(1_600))
             assertTrue(eventually { pipeline.stats.audioChunksReceived == phrase.size + 1 })
             gate.complete(Unit)
