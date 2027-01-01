@@ -311,7 +311,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                             text: CaptionStabilizer.markingCutOff(shown),
                             isFinal: true,
                             timestamp: Date().timeIntervalSince1970,
-                            isCutOff: true
+                            isCutOff: true, historyStartSample: origin
                         ))
                     }
                     throw lastFailure
@@ -327,7 +327,7 @@ public actor CloudSpeechEngine: TranscriptionEngine {
             let timestamp = Date().timeIntervalSince1970
             if !isFinal {
                 if let livePass, let turns, let shown = live.line(after: turns.joined(separator: " "), for: livePass) {
-                    continuation.yield(TranscriptToken(utteranceID: utteranceID, text: shown, isFinal: false, timestamp: timestamp, continuesAfterCut: previousCut))
+                    continuation.yield(TranscriptToken(utteranceID: utteranceID, text: shown, isFinal: false, timestamp: timestamp, continuesAfterCut: previousCut, historyStartSample: origin))
                     lastShownText = shown
                     lastShownEnd = livePass.end
                 }
@@ -362,7 +362,8 @@ public actor CloudSpeechEngine: TranscriptionEngine {
                         startsNewSpeakerTurn: index > 0,
                         speechStartSample: timed ? origin : nil,
                         speechEndSample: timed ? origin + end : nil,
-                        continuesAfterCut: index == 0 ? previousCut : nil
+                        continuesAfterCut: index == 0 ? previousCut : nil,
+                        historyStartSample: origin
                     ))
                 }
                 // A quiet cut can precede the preview that now stands as the final.

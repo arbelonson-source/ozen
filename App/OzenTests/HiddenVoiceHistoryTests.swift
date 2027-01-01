@@ -165,3 +165,67 @@ extension HomeHistoryStreamTests {
         #expect(saved.map(\.text) == ["Lunch is ready"])
     }
 }
+
+extension HiddenVoiceHistoryTests {
+    @Test("Only words recorded while saving was on survive in History, export and stars",
+          arguments: TranscriptionEngineKind.allCases)
+    func historySwitches(kind: TranscriptionEngineKind) async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/logic/history-switches.txt")
+        for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+            var settings = AppSettings.default
+            settings.engine = kind
+            settings.homeServerAddress = "10.0.0.5"
+            settings.saveHistory = false
+            try store.save(settings)
+            let timed = kind == .homeServer || kind == .whisperKit
+            let engine = FakeEngine(kind: kind)
+            engine.reportsSpeechPositions = timed
+            let (pipeline, audio, _) = makePipeline(engines: [kind: engine], now: { Date().timeIntervalSince1970 })
+            defer { pipeline.stop() }
+            let directory = root.appendingPathComponent("history", isDirectory: true)
+            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline,
+                                             historyStore: TranscriptHistoryStore(directoryURL: directory))
+            await model.start()
+            func speak(_ count: Int) async throws {
+                audio.push([Float](repeating: 0.3, count: 24_000))
+                try #require(await eventually { engine.samplesSeen.count == count * 24_000 && pipeline.stats.audioChunksReceived == count })
+            }
+            func words(_ text: String, _ start: Int) -> TranscriptToken {
+                TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: Date().timeIntervalSince1970,
+                                speechStartSample: timed ? start : nil, speechEndSample: timed ? start + 24_000 : nil)
+            }
+            try await speak(1)
+            let old = try #require(engine.request)
+            if row.hasPrefix("before ") { model.clearTranscript() }
+            model.saveHistory = true
+            if row.hasPrefix("between ") { model.clearTranscript() }
+            if row.hasSuffix("after") { try await speak(2) }
+            old.yield(words("Private appointment", 0))
+            if row.hasSuffix("before") {
+                try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+                try await speak(2)
+            }
+            engine.emit(words("Lunch is ready", 24_000))
+            try #require(await eventually { model.segments.last?.text == "Lunch is ready" })
+            for line in model.segments { model.toggleStar(line) }
+            if row.hasPrefix("after ") { model.clearTranscript() }
+            model.saveHistory = false
+            try await speak(3)
+            engine.emit(words("Private address", 48_000))
+            try #require(await eventually { model.segments.last?.text == "Private address" })
+            model.persistHistory(ended: true)
+            model.waitForHistorySaves()
+            let reopened = TranscriptHistoryStore(directoryURL: directory)
+            let records = reopened.listSummaries().compactMap { reopened.load(id: $0.id) }
+            let export = TranscriptHistoryStore.exportAllText(records, utcOffsetAt: { _ in 0 }, marksUncertain: false)
+            #expect(records.flatMap(\.segments).map(\.text) == ["Lunch is ready"], "\(row)")
+            #expect(export?.contains("Private") == false && export?.contains("Lunch is ready") == true, "\(row)")
+            #expect(reopened.starredLines().map(\.segment.text) == ["Lunch is ready"], "\(row)")
+        }
+    }
+}

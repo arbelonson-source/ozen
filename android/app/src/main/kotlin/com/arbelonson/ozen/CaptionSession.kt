@@ -730,7 +730,7 @@ class CaptionSession(
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
         saveHistoryInTurn = { on ->
-            if (on) pipeline.historySavingResumed()
+            pipeline.historySavingResumed()
             settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
         },
         scope = scope,
