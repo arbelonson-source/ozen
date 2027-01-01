@@ -1,5 +1,12 @@
 {
  "amharic": {
+  "Voice stays on this phone": "ድምፅ በዚህ ስልክ ብቻ ይቆያል",
+  "Voice goes to your computer": "ድምፅ ወደ ኮምፒውተርዎ ይላካል",
+  "Voice goes to %1": "ድምፅ ወደ %1 ይላካል",
+  "Apple servers on · Voice stays on this phone for this language": "የApple አገልጋዮች በርተዋል · ለዚህ ቋንቋ ድምፅ በስልኩ ይቆያል",
+  "Apple servers off · Voice stays on this phone": "የApple አገልጋዮች ጠፍተዋል · ድምፅ በዚህ ስልክ ብቻ ይቆያል",
+  "Apple servers on · Voice may go to Apple": "የApple አገልጋዮች በርተዋል · ድምፅ ወደ Apple ሊላክ ይችላል",
+  "Apple servers off · language unavailable on this phone": "የApple አገልጋዮች ጠፍተዋል · ቋንቋው በስልኩ ላይ አይገኝም",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "የጽሑፍ ትርጉሞች ለጊዜው ቆመዋል። የስልኩን ድምፅ እንደገና ለማጋራት ወይም ማይክሮፎን ለመምረጥ ይንኩ።",
   "Another app still has the microphone": "ሌላ መተግበሪያ አሁንም ማይክሮፎኑን እየተጠቀመ ነው",
   "End the call or close that app, then tap again.": "ጥሪውን ያቋርጡ ወይም መተግበሪያውን ይዝጉና እንደገና ይንኩ።",
@@ -1327,6 +1334,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "የንግግር መለያ በዚህ ስልክ ላይ ታግዷል። በ Screen Time ውስጥ ይፍቀዱት፣ ወይም ስልኩን የሚያስተዳድረውን ሰው ይጠይቁ።"
  },
  "arabic": {
+  "Voice stays on this phone": "يبقى الصوت على هذا الهاتف",
+  "Voice goes to your computer": "يُرسل الصوت إلى حاسوبك",
+  "Voice goes to %1": "يُرسل الصوت إلى %1",
+  "Apple servers on · Voice stays on this phone for this language": "خوادم Apple مفعّلة · يبقى الصوت على الهاتف لهذه اللغة",
+  "Apple servers off · Voice stays on this phone": "خوادم Apple معطّلة · يبقى الصوت على هذا الهاتف",
+  "Apple servers on · Voice may go to Apple": "خوادم Apple مفعّلة · قد يُرسل الصوت إلى Apple",
+  "Apple servers off · language unavailable on this phone": "خوادم Apple معطّلة · اللغة غير متاحة على الهاتف",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "توقّف عرض النص مؤقتًا. اضغطوا لمشاركة صوت الهاتف من جديد أو لاختيار ميكروفون.",
   "Another app still has the microphone": "لا يزال تطبيق آخر يستخدم الميكروفون",
   "End the call or close that app, then tap again.": "يمكن إنهاء المكالمة أو إغلاق ذلك التطبيق ثم النقر مجددًا.",
@@ -2654,6 +2668,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "التعرف على الكلام محظور على هذا الهاتف. اسمحوا به في ‏“مدة استخدام الجهاز”‏، أو اطلبوا ذلك ممن يدير الهاتف."
  },
  "chineseSimplified": {
+  "Voice stays on this phone": "语音仅保留在本机",
+  "Voice goes to your computer": "语音发送到你的电脑",
+  "Voice goes to %1": "语音发送到%1",
+  "Apple servers on · Voice stays on this phone for this language": "已启用 Apple 服务器 · 此语言的语音仅在本机处理",
+  "Apple servers off · Voice stays on this phone": "已停用 Apple 服务器 · 语音仅保留在本机",
+  "Apple servers on · Voice may go to Apple": "已启用 Apple 服务器 · 语音可能发送给 Apple",
+  "Apple servers off · language unavailable on this phone": "已停用 Apple 服务器 · 本机不支持此语言",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "字幕已暂停。轻点此处重新共享手机声音或选择麦克风。",
   "Another app still has the microphone": "其他应用仍在使用麦克风",
   "End the call or close that app, then tap again.": "请结束通话或关闭该应用，然后再次轻点。",
@@ -3981,6 +4002,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "这部手机已禁止语音识别。请在“屏幕使用时间”中允许，或请管理这部手机的人帮忙。"
  },
  "french": {
+  "Voice stays on this phone": "La voix reste sur ce téléphone",
+  "Voice goes to your computer": "Voix envoyée à votre ordinateur",
+  "Voice goes to %1": "Voix envoyée à %1",
+  "Apple servers on · Voice stays on this phone for this language": "Serveurs Apple activés · Voix sur ce téléphone pour cette langue",
+  "Apple servers off · Voice stays on this phone": "Serveurs Apple désactivés · La voix reste sur ce téléphone",
+  "Apple servers on · Voice may go to Apple": "Serveurs Apple activés · Voix susceptible d’être envoyée à Apple",
+  "Apple servers off · language unavailable on this phone": "Serveurs Apple désactivés · Langue indisponible sur ce téléphone",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Sous-titres en pause. Touchez ici pour partager à nouveau le son du téléphone ou choisir un micro.",
   "Another app still has the microphone": "Une autre appli utilise encore le micro",
   "End the call or close that app, then tap again.": "Terminez l’appel ou fermez cette appli, puis touchez à nouveau.",
@@ -5308,6 +5336,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "La reconnaissance vocale est bloquée sur ce téléphone. Autorisez-la dans Temps d’écran, ou demandez à la personne qui gère le téléphone."
  },
  "german": {
+  "Voice stays on this phone": "Stimme bleibt auf diesem Handy",
+  "Voice goes to your computer": "Stimme geht an deinen Computer",
+  "Voice goes to %1": "Stimme geht an %1",
+  "Apple servers on · Voice stays on this phone for this language": "Apple-Server an · Bei dieser Sprache bleibt die Stimme auf dem Handy",
+  "Apple servers off · Voice stays on this phone": "Apple-Server aus · Stimme bleibt auf diesem Handy",
+  "Apple servers on · Voice may go to Apple": "Apple-Server an · Stimme kann an Apple gehen",
+  "Apple servers off · language unavailable on this phone": "Apple-Server aus · Sprache auf diesem Handy nicht verfügbar",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Untertitel pausiert. Tippen Sie hier, um den Ton des Telefons erneut zu teilen oder ein Mikrofon auszuwählen.",
   "Another app still has the microphone": "Eine andere App nutzt noch das Mikrofon",
   "End the call or close that app, then tap again.": "Anruf beenden oder die App schließen und erneut tippen.",
@@ -6635,6 +6670,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Spracherkennung ist auf diesem Telefon gesperrt. Erlauben Sie sie unter Bildschirmzeit, oder fragen Sie die Person, die das Telefon verwaltet."
  },
  "hindi": {
+  "Voice stays on this phone": "आवाज़ इसी फ़ोन पर रहती है",
+  "Voice goes to your computer": "आवाज़ आपके कंप्यूटर पर जाती है",
+  "Voice goes to %1": "आवाज़ %1 को भेजी जाती है",
+  "Apple servers on · Voice stays on this phone for this language": "Apple सर्वर चालू · इस भाषा में आवाज़ इसी फ़ोन पर रहती है",
+  "Apple servers off · Voice stays on this phone": "Apple सर्वर बंद · आवाज़ इसी फ़ोन पर रहती है",
+  "Apple servers on · Voice may go to Apple": "Apple सर्वर चालू · आवाज़ Apple को भेजी जा सकती है",
+  "Apple servers off · language unavailable on this phone": "Apple सर्वर बंद · यह भाषा फ़ोन पर उपलब्ध नहीं है",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "कैप्शन रुके हुए हैं। फ़ोन की आवाज़ फिर से शेयर करने या माइक्रोफ़ोन चुनने के लिए टैप करें।",
   "Another app still has the microphone": "कोई दूसरा ऐप अभी भी माइक्रोफ़ोन का इस्तेमाल कर रहा है",
   "End the call or close that app, then tap again.": "कॉल खत्म करें या वह ऐप बंद करें, फिर दोबारा टैप करें।",
@@ -7962,6 +8004,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "इस फ़ोन पर वाणी पहचान रोकी गई है। इसे “स्क्रीन टाइम” में अनुमति दें, या फ़ोन संभालने वाले व्यक्ति से कहें।"
  },
  "portuguese": {
+  "Voice stays on this phone": "A voz fica neste celular",
+  "Voice goes to your computer": "A voz vai para seu computador",
+  "Voice goes to %1": "A voz vai para %1",
+  "Apple servers on · Voice stays on this phone for this language": "Servidores da Apple ativados · Neste idioma a voz fica no celular",
+  "Apple servers off · Voice stays on this phone": "Servidores da Apple desativados · A voz fica neste celular",
+  "Apple servers on · Voice may go to Apple": "Servidores da Apple ativados · A voz pode ir para a Apple",
+  "Apple servers off · language unavailable on this phone": "Servidores da Apple desativados · Idioma indisponível neste celular",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Legendas em pausa. Toque para voltar a partilhar o som do telemóvel ou escolher um microfone.",
   "Another app still has the microphone": "Outra aplicação ainda usa o microfone",
   "End the call or close that app, then tap again.": "Termine a chamada ou feche essa aplicação e volte a tocar.",
@@ -9289,6 +9338,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "O reconhecimento de voz está bloqueado neste telemóvel. Permita-o em “Tempo de ecrã”, ou peça a quem gere o telemóvel."
  },
  "russian": {
+  "Voice stays on this phone": "Голос остаётся на телефоне",
+  "Voice goes to your computer": "Голос передаётся на ваш компьютер",
+  "Voice goes to %1": "Голос передаётся в %1",
+  "Apple servers on · Voice stays on this phone for this language": "Серверы Apple включены · Для этого языка голос остаётся на телефоне",
+  "Apple servers off · Voice stays on this phone": "Серверы Apple выключены · Голос остаётся на телефоне",
+  "Apple servers on · Voice may go to Apple": "Серверы Apple включены · Голос может передаваться в Apple",
+  "Apple servers off · language unavailable on this phone": "Серверы Apple выключены · Язык недоступен на телефоне",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Субтитры приостановлены. Нажмите, чтобы снова поделиться звуком телефона или выбрать микрофон.",
   "Another app still has the microphone": "Другое приложение всё ещё использует микрофон",
   "End the call or close that app, then tap again.": "Завершите звонок или закройте приложение и нажмите ещё раз.",
@@ -10616,6 +10672,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "Распознавание речи заблокировано на этом телефоне. Разрешите его в «Экранном времени» или попросите того, кто управляет телефоном."
  },
  "spanish": {
+  "Voice stays on this phone": "La voz se queda en este teléfono",
+  "Voice goes to your computer": "La voz se envía a tu ordenador",
+  "Voice goes to %1": "La voz se envía a %1",
+  "Apple servers on · Voice stays on this phone for this language": "Servidores de Apple activados · Voz en el teléfono para este idioma",
+  "Apple servers off · Voice stays on this phone": "Servidores de Apple desactivados · La voz se queda en este teléfono",
+  "Apple servers on · Voice may go to Apple": "Servidores de Apple activados · La voz puede enviarse a Apple",
+  "Apple servers off · language unavailable on this phone": "Servidores de Apple desactivados · Idioma no disponible en este teléfono",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Subtítulos en pausa. Toca para volver a compartir el sonido del teléfono o elegir un micrófono.",
   "Another app still has the microphone": "Otra aplicación sigue usando el micrófono",
   "End the call or close that app, then tap again.": "Finaliza la llamada o cierra esa aplicación y vuelve a tocar.",
@@ -11943,6 +12006,13 @@
   "Speech recognition is blocked on this phone. Allow it in Screen Time, or ask whoever manages the phone.": "El reconocimiento de voz está bloqueado en este teléfono. Permítelo en Tiempo de uso, o pídeselo a quien gestiona el teléfono."
  },
  "ukrainian": {
+  "Voice stays on this phone": "Голос залишається на телефоні",
+  "Voice goes to your computer": "Голос надходить на ваш комп’ютер",
+  "Voice goes to %1": "Голос надходить до %1",
+  "Apple servers on · Voice stays on this phone for this language": "Сервери Apple увімкнено · Для цієї мови голос залишається на телефоні",
+  "Apple servers off · Voice stays on this phone": "Сервери Apple вимкнено · Голос залишається на телефоні",
+  "Apple servers on · Voice may go to Apple": "Сервери Apple увімкнено · Голос може надходити до Apple",
+  "Apple servers off · language unavailable on this phone": "Сервери Apple вимкнено · Мова недоступна на телефоні",
   "Captions paused. Tap to share phone sound again or choose a microphone.": "Субтитри призупинено. Торкніться, щоб знову поділитися звуком телефона або вибрати мікрофон.",
   "Another app still has the microphone": "Інший застосунок досі використовує мікрофон",
   "End the call or close that app, then tap again.": "Завершіть дзвінок або закрийте застосунок і натисніть ще раз.",

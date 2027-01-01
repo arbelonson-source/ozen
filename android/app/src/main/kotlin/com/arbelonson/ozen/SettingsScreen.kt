@@ -219,6 +219,7 @@ import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SoundNearMisses
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.voiceDestination
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import kotlin.math.roundToInt
@@ -882,7 +883,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
     val chosen = if (current.engine == TranscriptionEngineKind.AppleSpeech) TranscriptionEngineKind.WhisperKit else current.engine
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (kind in engineSettings.engines) {
-            item { ChoiceRow(kind.displayName, engineSummary(kind, current.spokenLanguage), selected = chosen == kind) { engineSettings.chooseEngine(kind) } }
+            item { ChoiceRow(kind.displayName, listOfNotNull(voiceDestination(kind, current.cloudProvider), engineSummary(kind, current.spokenLanguage)).joinToString("\n"), selected = chosen == kind) { engineSettings.chooseEngine(kind) } }
         }
     }
     GroupFootnote(tr("שינוי המנוע מפעיל מחדש את ההאזנה. הכתוביות שכבר על המסך נשארות.", "Changing the engine restarts listening. Captions already on screen stay."))
@@ -1007,7 +1008,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     GroupLabel(tr("שירות", "Service"))
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (provider in CloudProvider.entries) {
-            item { ChoiceRow(provider.displayName, null, selected = provider == service) { engineSettings.chooseCloudService(provider) } }
+            item { ChoiceRow(provider.displayName, voiceDestination(TranscriptionEngineKind.Cloud, provider), selected = provider == service) { engineSettings.chooseCloudService(provider) } }
         }
     }
     if (!service.covers(current.languageCode)) {
@@ -1095,7 +1096,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
         GroupLabel(tr("מודל", "Model"))
         SettingsGroup(modifier = Modifier.selectableGroup()) {
             for (model in CloudSpeech.models) {
-                item { ChoiceRow(EngineSettings.cloudModelName(model), null, selected = model == current.chosenCloudModel) { engineSettings.chooseCloudModel(model) } }
+                item { ChoiceRow(EngineSettings.cloudModelName(model), voiceDestination(TranscriptionEngineKind.Cloud, service), selected = model == current.chosenCloudModel) { engineSettings.chooseCloudModel(model) } }
             }
         }
     }

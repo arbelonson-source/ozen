@@ -26,6 +26,7 @@ import com.arbelonson.ozen.core.SpeechResume
 import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.voiceDestination
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.unchangedLeadingCount
 import com.arbelonson.ozen.core.tr
@@ -189,7 +190,12 @@ data class CaptionScreenState(
     val savingTroubleReset: Boolean = false,
     val pendingMicrophoneStart: Boolean = false,
     val microphoneReply: PhasePresentation.MicrophoneReply? = null,
+    val activeProvider: com.arbelonson.ozen.core.CloudProvider? = null,
 ) {
+    val voiceDestination: String?
+        get() = if (engine == null || activeProvider == null || soundsOnly || !captionsRunning) null
+            else voiceDestination(engine, activeProvider)
+
     val status: PhasePresentation
         get() = PhasePresentation(
             phase, engine, interruptedBySystem, scheduledRetry, downloadSecondsRemaining, pausedForSpeech,
@@ -325,6 +331,7 @@ object CaptionState {
         soundAlertsStopped: Boolean = false,
         pendingMicrophoneStart: Boolean = false,
         microphoneReply: PhasePresentation.MicrophoneReply? = null,
+        activeProvider: com.arbelonson.ozen.core.CloudProvider? = null,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -356,6 +363,7 @@ object CaptionState {
         state.value = state.value.copy(
             phase = phase,
             engine = engine,
+            activeProvider = activeProvider,
             interruptedBySystem = interruptedBySystem,
             pendingMicrophoneStart = pendingMicrophoneStart,
             microphoneReply = microphoneReply,

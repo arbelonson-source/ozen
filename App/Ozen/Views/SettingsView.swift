@@ -371,6 +371,9 @@ struct SettingsView: View {
                 ForEach(TranscriptionEngineKind.allCases, id: \.self) { kind in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(kind))
+                        Text(viewModel.settings.voiceDestination(kind, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(Self.engineSummary(kind, spokenLanguage: viewModel.settings.spokenLanguage))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -479,6 +482,7 @@ struct SettingsView: View {
 
     private var appleSpeechSection: some View {
         Section {
+            Text(viewModel.settings.voiceDestination(.appleSpeech, appleLocal: AppleSpeechEngine.supportsLocalLanguage(viewModel.settings.languageCode)))
             Toggle(tr("לאפשר עיבוד בשרתי אפל", "Allow processing on Apple’s servers"), isOn: serverFallbackBinding)
         } header: {
             heading(.engineOptions(.appleSpeech))
@@ -544,9 +548,10 @@ struct SettingsView: View {
 
     private var cloudSection: some View {
         Section {
+            Text(viewModel.settings.voiceDestination(.cloud))
             menuRow(tr("שירות", "Service"), selection: cloudProviderBinding, value: viewModel.settings.cloudProvider.name) {
                 ForEach(CloudProvider.allCases, id: \.self) { provider in
-                    Text(provider.name).tag(provider)
+                    Text(provider.voiceDestination()).tag(provider)
                 }
             }
             .accessibilityIdentifier("cloudServicePicker")
@@ -611,7 +616,7 @@ struct SettingsView: View {
             if viewModel.settings.cloudProvider == .openRouter {
                 menuRow(tr("מודל", "Model"), selection: cloudModelBinding, value: cloudModelName(viewModel.settings.cloudModel)) {
                     ForEach(CloudSpeech.models, id: \.self) { model in
-                        Text(cloudModelName(model)).tag(model)
+                        Text(cloudModelName(model) + " · " + viewModel.settings.voiceDestination(.cloud)).tag(model)
                     }
                 }
             }

@@ -966,6 +966,7 @@ internal fun CellularDownloadDialog(megabytes: Int?, builtInOffered: Boolean, on
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(CellularDownloadTexts.bodyWithBuiltIn(megabytes))
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.End) {
+                        Text(com.arbelonson.ozen.core.phoneVoiceDestination())
                         TextButton(onClick = onBuiltIn) { Text(CellularDownloadTexts.builtInButton) }
                         TextButton(onClick = onDownload) { Text(CellularDownloadTexts.downloadButtonWithBuiltIn) }
                         TextButton(onClick = onWait) { Text(tr("לחכות ל־Wi‑Fi", "Wait for Wi‑Fi")) }
@@ -1673,7 +1674,7 @@ private fun CaptionScreen(
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
                         Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
-                            StatusLine(state.status, look, live = state.captionsRunning) {
+                            StatusLine(state.status, look, live = state.captionsRunning, destination = state.voiceDestination) {
                                 when (state.status.action) {
                                     PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->
                                         if (state.needsCaptionSource) onMicrophone() else onStatusTap()

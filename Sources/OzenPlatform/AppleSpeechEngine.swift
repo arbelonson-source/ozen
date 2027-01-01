@@ -129,6 +129,10 @@ public final class AppleSpeechEngine: TranscriptionEngine, @unchecked Sendable {
         default:
             break
         }
+        return supportsLocalLanguage(languageCode)
+    }
+
+    public static func supportsLocalLanguage(_ languageCode: String) -> Bool {
         let locale = Locale(identifier: localeIdentifier(for: languageCode))
         return SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true
     }

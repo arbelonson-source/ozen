@@ -1661,6 +1661,7 @@ class CaptionSession(
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,
+            activeProvider = (pipeline.activeSettings ?: transcribing).cloudProvider,
             scoringEngine = transcribing.engine,
             scoringModel = transcribing.whisperModelVariant,
             starred = conversations::isStarred,
