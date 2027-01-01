@@ -21,8 +21,7 @@ import Foundation
 ///
 /// Feed it 16 kHz mono audio as it arrives; an empty chunk is a break in
 /// the sound and starts the count again. It answers true once it has heard
-/// two rounds, then needs two new rounds to answer true again. Same numbers
-/// as the Android class of the same name.
+/// two rounds. A confirmed alarm can slow to one matching round a minute.
 public final class CarbonMonoxideAlarmPattern {
     private let window: [Double]
     private let cosines: [Double]
@@ -42,6 +41,12 @@ public final class CarbonMonoxideAlarmPattern {
     private var toneRun = Run(capacity: 0, shortest: CarbonMonoxideAlarmPattern.otherSoundSeconds)
     private var lowRun = Run(capacity: 0, shortest: CarbonMonoxideAlarmPattern.lowSoundSeconds)
     private var sounds: [Sound] = []
+    private var confirmed: Confirmation?
+
+    private struct Confirmation {
+        let beeps: [Sound]
+        var lastStart: Double
+    }
 
     private struct Sound {
         let start: Double
@@ -132,6 +137,7 @@ public final class CarbonMonoxideAlarmPattern {
         toneRun.clear()
         lowRun.clear()
         sounds.removeAll()
+        confirmed = nil
     }
 
     private func step() -> Bool {
@@ -181,7 +187,7 @@ public final class CarbonMonoxideAlarmPattern {
         follow(&toneRun, tone, now, wideBin, beeps: false)
         follow(&lowRun, low, now, lowBin, beeps: false)
 
-        if heardTwoRounds(seconds) {
+        if heardAlarm(seconds) {
             sounds.removeAll()
             return true
         }
@@ -253,8 +259,9 @@ public final class CarbonMonoxideAlarmPattern {
         return Double(bins[bins.count - 1 - trim]) / Double(bins[trim]) <= Self.steadyPitchRatio
     }
 
-    private func heardTwoRounds(_ now: Double) -> Bool {
+    private func heardAlarm(_ now: Double) -> Bool {
         while let first = sounds.first, now - first.start > Self.keptSeconds { sounds.removeFirst() }
+        if let confirmed, now - confirmed.lastStart > Self.expirySeconds { self.confirmed = nil }
         guard sounds.count >= Self.beeps else { return false }
         var previousAt = -1
         for k in 0...(sounds.count - Self.beeps) {
@@ -266,7 +273,18 @@ public final class CarbonMonoxideAlarmPattern {
             if after - last.start < Self.pauseSeconds { continue }
             if previousAt >= 0 && previousAt + Self.beeps == k && Self.cycleSeconds.contains(sounds[k].start - sounds[previousAt].start)
                 && samePitch(sounds[previousAt..<(k + Self.beeps)]) {
+                confirmed = Confirmation(beeps: Array(sounds[previousAt..<(k + Self.beeps)]), lastStart: sounds[k].start)
                 return true
+            }
+            // Don't count the last four beeps of a longer train. Keep the original
+            // pitch evidence so successive minute rounds can't drift into another alarm.
+            if let active = confirmed, k == 0 || sounds[k].start - sounds[k - 1].end >= Self.pauseSeconds {
+                let interval = sounds[k].start - active.lastStart
+                if (Self.cycleSeconds.contains(interval) || Self.slowCycleSeconds.contains(interval)),
+                   samePitch((active.beeps + round)[...]) {
+                    confirmed?.lastStart = sounds[k].start
+                    if Self.slowCycleSeconds.contains(interval) { return true }
+                }
             }
             previousAt = k
         }
@@ -367,5 +385,7 @@ public final class CarbonMonoxideAlarmPattern {
     private static let samePitchRatio = 1.11
     private static let pauseSeconds = 2.5
     private static let cycleSeconds = 4.4...7.0
+    private static let slowCycleSeconds = 55.0...65.0
+    private static let expirySeconds = 70.0 // Allow the last round and its closing pause to finish.
     private static let keptSeconds = 18.0
 }

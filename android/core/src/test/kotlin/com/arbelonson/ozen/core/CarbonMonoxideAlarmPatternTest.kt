@@ -1,5 +1,11 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -178,5 +184,36 @@ class CarbonMonoxideAlarmPatternTest {
         alarm.toList().chunked(1_600).forEach { if (smoke.add(it.toFloatArray())) smokeHeard = true }
         assertTrue(smokeHeard)
         assertEquals(emptyList(), heardAt(alarm))
+    }
+
+    @Test
+    fun continuingAlarm() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/co-continuation.json")
+        val failures = mutableListOf<String>()
+        for (item in Json.parseToJsonElement(file.readText()).jsonArray.map { it.jsonObject }) {
+            val starts = item.getValue("starts").jsonArray.map { it.jsonPrimitive.int }
+            val expected = item.getValue("alerts").jsonArray.map { it.jsonPrimitive.int }
+            val offAt = item["offAt"]?.jsonPrimitive?.int
+            val pattern = CarbonMonoxideAlarmPattern()
+            val gate = SoundAlertGate()
+            val policy = SoundEventPolicy()
+            val alerts = mutableListOf<Int>()
+            for (second in 0 until starts.last() + 5) {
+                val count = if (second == starts.last()) item["lastCount"]?.jsonPrimitive?.int ?: 4 else 4
+                val hz = if (second == starts.last()) item["lastHz"]?.jsonPrimitive?.int ?: 3100 else 3100
+                val beep = tone(hz.toDouble(), 0.1)
+                for (tick in 0 until 10) {
+                    val on = second in starts && tick % 2 == 0 && tick < 2 * count
+                    for (chunk in gate.pass(if (on) beep else quiet(0.1), second != offAt)) {
+                        if (!pattern.add(chunk)) continue
+                        val time = second + (tick + 1) / 10.0
+                        val reading = SoundObservation("carbon_monoxide_alarm", 1.0, time)
+                        if (policy.evaluate(reading) != null) alerts += time.toInt()
+                    }
+                }
+            }
+            if (alerts != expected) failures += "${item["name"]} expected $expected, got $alerts"
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString())
     }
 }
