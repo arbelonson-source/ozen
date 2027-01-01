@@ -1,0 +1,5 @@
+[
+  {"seconds": [120], "recording": false, "expected": "02.01.2027\n[00:01:00] I took it now"},
+  {"seconds": [0, 120], "recording": false, "expected": "01.01.2027\n[23:59:00] Before\n\n02.01.2027\n[00:01:00] I took it now"},
+  {"seconds": [0, 120], "recording": true, "expected": "01.01.2027\n[0:00] Before\n[2:00] I took it now"}
+]

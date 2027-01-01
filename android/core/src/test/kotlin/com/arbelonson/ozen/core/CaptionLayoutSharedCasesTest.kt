@@ -1,6 +1,7 @@
 package com.arbelonson.ozen.core
 
 import java.io.File
+import java.text.Bidi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.boolean
@@ -12,6 +13,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class CaptionLayoutSharedCasesTest {
+    @Test
+    fun groupedCodeReadsInSpokenOrder() {
+        fun visualDigits(text: String): String {
+            val bidi = Bidi(text, Bidi.DIRECTION_RIGHT_TO_LEFT)
+            val levels = ByteArray(text.length) { bidi.getLevelAt(it).toByte() }
+            val characters = text.toList().toTypedArray()
+            Bidi.reorderVisually(levels, 0, characters, 0, characters.size)
+            return characters.filter { it.isDigit() }.joinToString("")
+        }
+        val line = "קוד 12 34 56 עבור Zoom"
+        assertEquals("563412", visualDigits(line))
+        assertEquals("123456", visualDigits(CaptionLayout.displayText(line, "he")))
+        assertEquals("123456", visualDigits(CaptionLayout.copiedText(line)))
+        val subtitles = TranscriptFormats.srt(listOf(TranscribedLine(1.0, 2.0, line)), "he")
+        assertEquals("123456", visualDigits(subtitles.lines()[2]))
+    }
+
     private fun perLanguage(element: JsonElement): List<Pair<String, JsonElement>> =
         element.jsonObject.flatMap { (key, value) -> key.split(",").map { it to value } }
 

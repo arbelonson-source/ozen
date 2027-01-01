@@ -817,7 +817,7 @@ class CaptionPipeline(
      * words) are cut off each time and the rest goes to the line [target].
      * Keyed by the engine's id; a second split extends the same route.
      */
-    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>)
+    private class LineSplit(val target: UUID, val spoken: List<String>, val parts: List<UUID>, val reply: List<String>)
 
     private val lineSplits = HashMap<UUID, LineSplit>()
     private val lineSplitOwners = HashMap<UUID, UUID>()
@@ -3207,9 +3207,35 @@ class CaptionPipeline(
      * that: words that begin after the replayed audio are the live speech's.
      */
     private fun endsReplayOverlapAtLiveSpeech(token: TranscriptToken): Boolean {
-        if (replayOwedUntil == null || replayedSamples == 0L) return false
+        if (replayedSamples == 0L) return false
         val start = token.speechStartSample ?: return false
         return start >= replayedSamples
+    }
+
+    // An unchanged reply pins the cut when the final substitutes one word.
+    // A shorter match can otherwise put the corrected word on the reply.
+    private fun correctedSplitReply(id: UUID, text: String, route: LineSplit): String? {
+        if (route.parts.size != 1) return null
+        val cut = route.spoken.size
+        val words = comparableWords(text)
+        if (words.size != cut + route.reply.size ||
+            !route.reply.indices.all { route.reply[it].equals(words[cut + it], ignoreCase = true) } ||
+            route.spoken.indices.count { !route.spoken[it].equals(words[it], ignoreCase = true) } != 1
+        ) return null
+
+        val raw = splitWords(text)
+        val head = stabilizer.line(id)
+        if (head != null && id !in handFixes && !visibility.withheld(id) &&
+            segments.lastOrNull { it.id == id }?.text == head.text
+        ) {
+            val fixed = WordFixes.apply(settingsInUse?.wordFixes.orEmpty(), raw.take(cut).joinToString(" "))
+            val updated = stabilizer.reviseSplitHead(id, fixed)
+            if (updated != null) {
+                upsert(updated)
+                if (!visibility.enabled) scanForKeywords(updated)
+            }
+        }
+        return raw.drop(cut).joinToString(" ")
     }
 
     private fun handleTokenInner(arrived: TranscriptToken) {
@@ -3275,8 +3301,11 @@ class CaptionPipeline(
                 // A cut-off sentence is replayed, and every line it was split into goes with it.
                 if (!incoming.isCutOff) route.parts.forEach(utteranceFirstHeard::remove)
             }
-            val aligned = wordsAfterOrNull(cleaned, route.spoken)
-            val rest = if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
+            val reply = if (incoming.isFinal) correctedSplitReply(incoming.utteranceID, cleaned, route) else null
+            val rest = reply ?: run {
+                val aligned = wordsAfterOrNull(cleaned, route.spoken)
+                if (aligned != null) aligned.first else wordsAfterUnmatched(cleaned, route.spoken)
+            }
             if (rest == null) {
                 statsData.lastTokenAt = now()
                 if (incoming.isFinal) commitWithoutNewWords(route.target)
@@ -3930,7 +3959,9 @@ class CaptionPipeline(
         }
         lineSplitOwners.remove(line)
         if (!alreadyFinished) {
-            lineSplits[engineID] = LineSplit(tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID)
+            lineSplits[engineID] = LineSplit(
+                tailID, spoken, (lineSplits[engineID]?.parts ?: emptyList()) + tailID, sent.drop(cut),
+            )
             lineSplitOwners[tailID] = engineID
             utteranceFirstHeard[engineID]?.let { utteranceFirstHeard[tailID] = it }
             if (engineText != null) incomingText[tailID] = engineWords.drop(cut).joinToString(" ")
@@ -6397,7 +6428,8 @@ class CaptionPipeline(
         if (replayDedupe.isEmpty()) return cleaned
         // A disconnect can finish a hidden preview long after the next
         // speaker started. The guest can repeat its words verbatim.
-        if (replayDedupeHidden && !visibility.enabled) {
+        if (endsReplayOverlapAtLiveSpeech(token) || (replayDedupeHidden && !visibility.enabled)) {
+            replayUtterance = null
             replayDedupe = emptyList()
             replayVoiceStart = null
             return cleaned
@@ -6602,6 +6634,29 @@ class CaptionPipeline(
             if (matched != null) return matched
             val words = splitWords(text)
             if (words.isEmpty()) return Pair(null, 0)
+            // A recognizer can join cleared words. Cut inside a word only for
+            // scripts that run words together, never "no" from "north".
+            var prefix = cleared.joinToString("")
+            for ((index, word) in words.withIndex()) {
+                if (prefix.isEmpty()) break
+                val part = trimmingPunctuation(word)
+                if (prefix.startsWith(part)) {
+                    prefix = prefix.drop(part.length)
+                    if (prefix.isNotEmpty()) continue
+                    if (index + 1 >= cleared.size) break
+                    return Pair(words.drop(index + 1).joinToString(" ").ifEmpty { null }, cleared.size)
+                }
+                if (!word.startsWith(prefix)) break
+                val last = prefix.codePointBefore(prefix.length)
+                val unspaced = Character.isIdeographic(last) || last in 0x3040..0x30FF ||
+                    last in 0x0E00..0x0EFF || last in 0x1000..0x109F || last in 0x1780..0x17FF
+                if (!unspaced) break
+                val boundary = java.text.BreakIterator.getCharacterInstance()
+                boundary.setText(word)
+                if (!boundary.isBoundary(prefix.length)) break
+                val rest = listOf(word.drop(prefix.length)) + words.drop(index + 1)
+                return Pair(rest.joinToString(" "), cleared.size)
+            }
             return Pair(words.joinToString(" "), cleared.size)
         }
 
