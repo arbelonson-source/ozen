@@ -741,6 +741,7 @@ class OnDeviceWhisperEngine(
                         speechStartSample = status.firstSpeechStart?.let { gone + it },
                         speechEndSample = gone + end,
                         continuesAfterCut = previousCut,
+                        reusesPreview = text.isEmpty(),
                     ),
                 )
                 yielded += 1
