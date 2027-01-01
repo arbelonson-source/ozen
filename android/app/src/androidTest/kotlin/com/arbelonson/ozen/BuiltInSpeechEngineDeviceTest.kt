@@ -1,6 +1,17 @@
 package com.arbelonson.ozen
 
 import android.os.Build
+import android.os.Looper
+import android.system.Os
+import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.EngineAvailability
@@ -73,6 +84,48 @@ class BuiltInSpeechEngineDeviceTest {
         val ready = engine.prepare("en") {}
         assumeTrue("no English on this phone's own recognizer: $ready", ready == EngineAvailability.Available)
         return engine
+    }
+
+    @Test
+    fun cancellingAsStartReturnsClosesBothEndsBeforeAnotherStart() = runBlocking {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        val engine = BuiltInSpeechEngine(instrumentation.targetContext)
+        var destroyed = 0
+        engine.destroyRecognizer = {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            it.destroy()
+            destroyed++
+        }
+        fun pipes() = File("/proc/self/fd").listFiles().orEmpty().mapNotNull {
+            runCatching { Os.readlink(it.path) }.getOrNull()?.takeIf { target -> target.startsWith("pipe:") }
+        }.groupingBy { it }.eachCount()
+        repeat(2) { attempt ->
+            val before = pipes()
+            val returning = CompletableDeferred<Runnable>()
+            lateinit var stream: Job
+            val dispatcher = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    // Cancel before Main can deliver a language error on a
+                    // phone without offline English. Keep the return paused.
+                    if (Looper.myLooper() == Looper.getMainLooper() && returning.complete(block)) {
+                        stream.cancel()
+                        return
+                    }
+                    Dispatchers.Default.dispatch(context, block)
+                }
+            }
+            stream = launch(dispatcher, start = CoroutineStart.LAZY) { engine.stream("en", flow { awaitCancellation() }).toList() }
+            stream.start()
+            val resume = withTimeout(5_000) { returning.await() }
+            val opened = (pipes() - before.keys).filterValues { it >= 2 }.keys
+            stream.cancel()
+            resume.run()
+            withTimeout(5_000) { stream.join() }
+            instrumentation.waitForIdleSync()
+            assertTrue("no new audio pipe", opened.isNotEmpty())
+            assertEquals("recognizer pipe left open", emptyMap<String, Int>(), pipes().filterKeys { it in opened })
+            assertEquals(attempt + 1, destroyed)
+        }
     }
 
     @Test

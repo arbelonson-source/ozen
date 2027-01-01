@@ -27,11 +27,16 @@ nonisolated final class AlertNotifier: Sendable {
         requests.async { center.register(Self.categories) }
     }
 
-    /// Each keeps its title when a locked phone hides previews (see
-    /// `AlertNotificationContent.categories`).
     private static var categories: Set<UNNotificationCategory> {
-        Set(AlertNotificationContent.categories.map {
-            UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [], options: .hiddenPreviewsShowTitle)
+        Set(AlertNotificationContent.categories.map { identifier in
+            if identifier == "keywords" {
+                return UNNotificationCategory(
+                    identifier: identifier, actions: [], intentIdentifiers: [],
+                    hiddenPreviewsBodyPlaceholder: tr("נאמרה מילה מהרשימה שלך", "A word from your list was spoken"),
+                    options: []
+                )
+            }
+            return UNNotificationCategory(identifier: identifier, actions: [], intentIdentifiers: [], options: .hiddenPreviewsShowTitle)
         })
     }
 

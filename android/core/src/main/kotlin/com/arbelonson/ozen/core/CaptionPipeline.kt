@@ -22,6 +22,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -564,6 +567,75 @@ class CaptionPipeline(
 
     /** Earlier speech can acquire a new ID after saving has resumed. */
     var onPrivateLine: ((UUID) -> Unit)? = null
+
+    // A request can first assign an ID after another microphone chunk.
+    // Separate untimed recognition at the recorded boundary, even if the
+    // engine is still reading queued audio when the switch changes.
+    private fun historyRequests(
+        engine: TranscriptionEngine,
+        language: String,
+        audio: Flow<FloatArray>,
+    ): Flow<TranscriptToken> {
+        if (engine.kind != TranscriptionEngineKind.Cloud && engine.kind != TranscriptionEngineKind.AppleSpeech) {
+            return engine.stream(language, audio)
+        }
+        val base = sessionAudioStart - replayedSamples
+        fun open(): Pair<Channel<FloatArray>, Flow<TranscriptToken>> {
+            val input = Channel<FloatArray>(AudioFanOut.DEFAULT_BUFFER_LIMIT, BufferOverflow.DROP_OLDEST)
+            return input to engine.stream(language, input.receiveAsFlow())
+        }
+        val first = open()
+        return channelFlow {
+            var origin = 0
+            var finishing: Job? = null
+            lateinit var pump: Job
+            fun request(start: Int): Pair<Channel<FloatArray>, Job> {
+                val (input, tokens) = if (start == 0) first else open()
+                val reader = launch {
+                    try {
+                        tokens.collect { token ->
+                            send(
+                                token.copy(
+                                    historyStartSample = start + (token.historyStartSample ?: 0),
+                                    speechStartSample = token.speechStartSample?.plus(start),
+                                    speechEndSample = token.speechEndSample?.plus(start),
+                                ),
+                            )
+                        }
+                    } catch (error: Exception) {
+                        if (start == origin) throw error
+                    }
+                    if (isActive && start == origin) {
+                        finishing?.cancel()
+                        pump.cancel()
+                    }
+                }
+                return input to reader
+            }
+            pump = launch(start = CoroutineStart.LAZY) {
+                var active = request(0)
+                var position = 0
+                try {
+                    audio.collect { chunk ->
+                        val boundary = historyResumedAt - base
+                        if (boundary > origin && position >= boundary) {
+                            // Let one private upload finish for live captions.
+                            finishing?.cancel()
+                            if (engine is CloudSpeechEngine) finishing = active.second else active.second.cancel()
+                            active.first.close()
+                            origin = position
+                            active = request(origin)
+                        }
+                        active.first.trySend(chunk)
+                        position += chunk.size
+                    }
+                } finally {
+                    active.first.close()
+                }
+            }
+            pump.start()
+        }
+    }
 
     fun historySavingResumed() {
         historyResumedAt = recentAudio.totalAppended
@@ -1507,7 +1579,7 @@ class CaptionPipeline(
         awaitedVoices = null
         finalsHandled = 0
         (engine as? HomeServerEngine)?.includeSpeechBounds = visibility.enabled || historyResumedAt > 0
-        val tokens = engine.stream(settings.languageCode, engineAudio)
+        val tokens = historyRequests(engine, settings.languageCode, engineAudio)
         val embedderAudio = fan.taggedOutputs[1]
         val soundObservations = soundDetector?.readings(whileSoundAlertsAreOn(fan.outputs[2]), soundAvailabilityReporter())
 
@@ -1612,6 +1684,8 @@ class CaptionPipeline(
         starterCover = false
         endWaitingModel()
         recentAudio.clear()
+        historyResumedAt = 0L
+        untimedReplayOpen = false
         discardReplay()
         homeServerRecheck?.cancel()
         homeServerRecheck = null
@@ -3021,6 +3095,7 @@ class CaptionPipeline(
      * record of which finished line belongs to whom is let go.
      */
     fun startNewConversation() {
+        if (currentEngine is HomeServerEngine) historySavingResumed()
         cancelPausedReply()
         keywordLine = null
         cutBeforeKeywordLine = null
@@ -3422,6 +3497,7 @@ class CaptionPipeline(
                 startsNewSpeakerTurn = incoming.startsNewSpeakerTurn,
                 uncertainWords = WordFixes.applyToUncertain(fixes, heardText, incoming.uncertainWords.map { HebrewText.removingDirectionMarks(it) }),
                 voicedChunks = incoming.voicedChunks,
+                historyStartSample = incoming.historyStartSample,
                 speechStartSample = incoming.speechStartSample,
                 speechEndSample = incoming.speechEndSample,
                 reusesPreview = incoming.reusesPreview,
@@ -5703,6 +5779,7 @@ class CaptionPipeline(
         stopListeningForSounds()
         if (failure.kind != PipelineFailure.Kind.EngineUnavailable || systemInterrupted || isRecordingVoice) return
         if (soundDetector == null || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
         val source = startCaptureOrNull() ?: return restartMeanwhileSounds(failure)
         soundsOnlyStoppedByItself = false
         beginSoundsOnly(source)
@@ -5794,6 +5871,7 @@ class CaptionPipeline(
         audio.onInputsChanged = { inputsChanged() }
         val permission = audio.requestPermission()
         if (runID != run || !soundsOnlyChosen || isListeningForSoundsOnly || !soundPolicy.preferences.isEnabled) return
+        audio.endPhoneSound()
         val opened = permission == AudioPermission.Granted && try {
             audio.prepareSession(settingsInUse?.preferredInputUID ?: audio.selectedInputUID)
             true
@@ -6330,8 +6408,6 @@ class CaptionPipeline(
     // neither replay earlier speech nor trim a new line against old words.
     private fun discardReplay() {
         replayFloor = recentAudio.totalAppended
-        historyResumedAt = 0L
-        untimedReplayOpen = false
         visibility.discardReplay()
         lastFinalHeard = null
         cutOffHeard = null
@@ -6424,14 +6500,14 @@ class CaptionPipeline(
         if (firstPublic <= 0) return
         val prefix = replayVoiceStart
         if (token.utteranceID == replayVoiceLine && prefix != null && prefix + replayedSamples >= firstPublic) return
-        val start = token.speechStartSample
+        val start = token.historyStartSample ?: token.speechStartSample
         val end = token.speechEndSample
         if (start != null && start >= firstPublic) {
             untimedReplayOpen = false
             return
         }
         // Until new audio arrives, even an untimed result is private.
-        if (start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
+        if (currentEngine !is HomeServerEngine && start == null && !untimedReplayOpen && recentAudio.totalAppended > historyResumedAt &&
             (end == null || end > firstPublic)
         ) return
         onPrivateLine?.invoke(token.utteranceID)

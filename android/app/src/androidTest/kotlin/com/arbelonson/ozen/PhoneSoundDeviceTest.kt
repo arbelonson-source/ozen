@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -39,9 +40,14 @@ class PhoneSoundDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as OzenApplication
 
+    private val language = app.settings.current.value.appLanguage
+
     @After
     fun stopCaptions() {
-        compose.runOnUiThread { app.captions.pipeline.stop() }
+        compose.runOnUiThread {
+            app.captions.pipeline.stop()
+            app.settings.change { it.appLanguage = language }
+        }
     }
 
     private fun shell(command: String) {
@@ -78,6 +84,8 @@ class PhoneSoundDeviceTest {
     fun aToneThePhonePlaysRaisesTheInputLevelAndTheProjectionStoppingBringsTheMicrophoneBack() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
         shell("appops set ${app.packageName} PROJECT_MEDIA allow")
+        app.settings.change { it.appLanguage = AppLanguage.English }
+        compose.activityRule.scenario.recreate()
         val savedBefore = app.settings.current.value.preferredInputUID
         // The input only changes while captions listen, and on the phone's
         // own engine they listen only with its model on the phone. GitHub's
@@ -93,12 +101,7 @@ class PhoneSoundDeviceTest {
         Thread.sleep(1_000)
         val roomTone = app.captions.pipeline.inputLevel
 
-        compose.onNodeWithContentDescription("Choose microphone").performClick()
-        compose.onNode(hasText("Sound playing on this phone") and isSelectable()).performScrollTo().performClick()
-        assertTrue(
-            "phone sound was not chosen; if the system's sharing dialog is showing, the appops route did not skip it on this image",
-            within(15_000) { app.captions.pipeline.selectedInputUID == PhoneSound.UID },
-        )
+        choosePhoneSound()
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
 
         var loudest = 0f
@@ -117,5 +120,29 @@ class PhoneSoundDeviceTest {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Stopped listening to the phone’s sound. Back to the microphone.").fetchSemanticsNodes().isNotEmpty()
         }
+
+        choosePhoneSound()
+        val audio = app.captions.audio
+        assertTrue("playback never reached the recorder", within(10_000) { audio.capturingPlayback })
+        toneForTwoSeconds()
+        compose.runOnUiThread { app.captions.listenForSoundsOnly() }
+        assertTrue("sound alerts did not return to the microphone", within(10_000) {
+            app.captions.pipeline.isListeningForSoundsOnly && !audio.capturingPlayback &&
+                audio.selectedInputUID == microphone && audio.inputInUse?.uid == microphone
+        })
+        assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
+    }
+
+    private fun choosePhoneSound() {
+        compose.onNodeWithContentDescription("Choose microphone").performClick()
+        compose.onNode(hasText("Sound playing on this phone") and isSelectable()).performScrollTo().performClick()
+        if (app.settings.current.value.soundAlerts.isEnabled) {
+            compose.onNodeWithText(PhoneSound.roomWarning).assertExists()
+            compose.onNodeWithText("Share").performClick()
+        }
+        assertTrue(
+            "phone sound was not chosen; if the system's sharing dialog is showing, the appops route did not skip it on this image",
+            within(15_000) { app.captions.pipeline.selectedInputUID == PhoneSound.UID },
+        )
     }
 }

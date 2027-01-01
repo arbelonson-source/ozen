@@ -73,6 +73,7 @@ android {
     }
 
     sourceSets {
+        getByName("main").assets.srcDir("../../notices/android")
         getByName("test") {
             kotlin.srcDir("../core/src/testSupport/kotlin")
             kotlin.srcDir("../core/src/testSupportJvm/kotlin")
@@ -113,11 +114,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
     implementation(libs.androidx.window)
-    implementation(libs.litert)
-    constraints {
-        implementation(libs.androidx.fragment) {
-            because("LiteRT 2 reaches fragment 1.1.0 through Play services, and lint refuses activity results below 1.3.0")
-        }
+    implementation(libs.litert) {
+        exclude(group = "com.google.android.play")
+        exclude(group = "com.google.android.gms")
     }
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
@@ -138,4 +137,12 @@ tasks.withType<Test> {
     inputs.file(rootProject.file("../Tests/Fixtures/logic/alert-channels.json"))
     inputs.file(rootProject.file("../Tests/Fixtures/logic/long-lecture.json"))
     inputs.file(rootProject.file("../Tests/Fixtures/logic/first-appearance-start.json"))
+}
+
+configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+    resolutionStrategy.eachDependency {
+        check(requested.group !in setOf("com.google.android.play", "com.google.android.gms")) {
+            "Unexpected Play dependency in the release: $requested"
+        }
+    }
 }

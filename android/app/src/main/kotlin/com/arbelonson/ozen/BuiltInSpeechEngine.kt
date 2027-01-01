@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -87,6 +88,8 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         return EngineAvailability.Available
     }
 
+    internal var destroyRecognizer: (SpeechRecognizer) -> Unit = SpeechRecognizer::destroy
+
     override fun stream(languageCode: String, audio: Flow<FloatArray>): Flow<TranscriptToken> = callbackFlow {
         val tag = BuiltInRecognition.streamTag(languageCode, languageTags)
         val writing = AtomicReference<OutputStream?>(null)
@@ -98,7 +101,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         var sessionStartedAt = 0L
         var quickEnds = 0
         var reconnects = 0
-        lateinit var recognizer: SpeechRecognizer
+        var recognizer: SpeechRecognizer? = null
         lateinit var listener: RecognitionListener
 
         // Any other ending means this phone's recognizer doesn't take
@@ -110,8 +113,9 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         }
 
         fun connect() {
-            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            recognizer.setRecognitionListener(listener)
+            val next = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            recognizer = next
+            next.setRecognitionListener(listener)
         }
 
         fun startSession() {
@@ -122,7 +126,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
             session += 1
             sessionStartedAt = SystemClock.elapsedRealtime()
             lines.startSession()
-            recognizer.startListening(intent(tag, readEnd))
+            checkNotNull(recognizer).startListening(intent(tag, readEnd))
         }
 
         // Once the audio stops, a session that heard only silence ends
@@ -134,7 +138,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         // gives up at once, again and again, ends the stream, and the
         // pipeline's retry takes it from there.
         fun ended(why: String) {
-            if (sessionEnded == session) return
+            if (isClosedForSend || sessionEnded == session) return
             sessionEnded = session
             if (audioEnded.get()) {
                 close()
@@ -157,7 +161,7 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
         // Audio that ended meanwhile ends the captions instead: nothing
         // would ever close a new session's audio.
         fun reconnect(error: Int) {
-            if (sessionEnded == session) return
+            if (isClosedForSend || sessionEnded == session) return
             sessionEnded = session
             if (audioEnded.get()) {
                 close()
@@ -175,7 +179,8 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
                     close()
                     return@launch
                 }
-                recognizer.destroy()
+                recognizer?.let(destroyRecognizer)
+                recognizer = null
                 connect()
                 startSession()
             }
@@ -218,32 +223,40 @@ class BuiltInSpeechEngine(private val context: Context, private val refusal: Bui
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         }
-        withContext(Dispatchers.Main) {
-            connect()
-            startSession()
-        }
-        val writer = launch(Dispatchers.IO) {
-            audio.collect { chunk ->
-                val bytes = pcm16(chunk)
-                // A session that ended stops reading; the next one takes
-                // the audio that comes after.
-                try {
-                    writing.get()?.write(bytes)
-                } catch (_: IOException) {
+        // Cancellation can win on the dispatch back from startListening,
+        // before awaitClose gets a chance to install its cleanup.
+        try {
+            withContext(Dispatchers.Main) {
+                connect()
+                startSession()
+            }
+            val writer = launch(Dispatchers.IO) {
+                audio.collect { chunk ->
+                    val bytes = pcm16(chunk)
+                    // A session that ended stops reading; the next one takes
+                    // the audio that comes after.
+                    try {
+                        writing.get()?.write(bytes)
+                    } catch (_: IOException) {
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    audioEnded.set(true)
+                    writing.getAndSet(null)?.let { runCatching { it.close() } }
                 }
             }
-            withContext(Dispatchers.Main) {
-                audioEnded.set(true)
-                writing.getAndSet(null)?.let { runCatching { it.close() } }
-            }
-        }
-        awaitClose {
-            writer.cancel()
-            context.mainExecutor.execute {
-                recognizer.cancel()
-                recognizer.destroy()
+            awaitClose { writer.cancel() }
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
                 writing.getAndSet(null)?.let { runCatching { it.close() } }
                 reading?.let { runCatching { it.close() } }
+                recognizer?.let {
+                    try {
+                        it.cancel()
+                    } finally {
+                        destroyRecognizer(it)
+                    }
+                }
             }
         }
     }

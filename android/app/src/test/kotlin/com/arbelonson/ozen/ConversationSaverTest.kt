@@ -1306,6 +1306,21 @@ class ConversationSaverTest {
     }
 
     @Test
+    fun `a line waiting for a voice check during deletion stays out of the next saved conversation`() {
+        start()
+        say("An earlier sentence")
+        saver.save(ended = false)
+        val held = lines.single().copy(id = UUID.randomUUID(), text = "A delayed reply")
+        waitingForVoice[held.id] = held
+        saver.delete(saver.currentId)
+        lines += assertNotNull(waitingForVoice.remove(held.id))
+        say("Lunch is ready")
+        saver.save(ended = true)
+        val reopened = TranscriptHistoryStore(folder)
+        assertEquals(listOf("Lunch is ready"), assertNotNull(reopened.load(saver.currentId)).segments.map { it.text })
+    }
+
+    @Test
     fun `enabling saving while a final waits for a voice check keeps that line private`() {
         start()
         say("Good morning")

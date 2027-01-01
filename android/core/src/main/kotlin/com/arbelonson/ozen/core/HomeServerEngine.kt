@@ -312,6 +312,11 @@ class HomeServerEngine(
         var previousCut: Pair<Long, UUID>? = null
         val shown = HashMap<Long, String>()
         val spans = HashMap<Long, Pair<Int, Int>>()
+        var skipped = false
+        fun showGap() {
+            tokens.trySend(TranscriptToken(UUID.randomUUID(), "[…]", true, nowSeconds()))
+            skipped = false
+        }
         var previousEnd = 0
         var startKnown = true
         // A frame for a line that already got its final would otherwise
@@ -359,6 +364,7 @@ class HomeServerEngine(
                         )
                     }
                 }
+                if (!cancelled && skipped) showGap()
                 val state = synchronized(lock) {
                     val ended = endSent
                     val reason = when {
@@ -384,13 +390,24 @@ class HomeServerEngine(
             val message = HomeServerMessage.parse(frame) ?: continue
             val sent = noteReply()
             if (message is HomeServerMessage.Refused && message.code.isNotEmpty()) closedBecause = message.code
+            if (message is HomeServerMessage.Skipped) {
+                // The very next frame settles the preview, if there was one.
+                skipped = shown.isNotEmpty()
+                if (!skipped) showGap()
+                continue
+            }
             if (message !is HomeServerMessage.Text || message.utterance in finished) continue
             val number = message.utterance
+            val cut = message.cutOff || (skipped && message.isFinal && number in shown)
+            if (skipped && !cut) showGap()
             // end_s counts from the first sample sent. It rounds to milliseconds,
             // so a valid reply may be up to eight samples ahead at 16 kHz.
             val end = message.endSample?.takeIf { it.toLong() <= sent.toLong() + 8 }
                 ?.coerceAtMost(sent)?.takeIf { it > previousEnd }
-            val span = if (includeSpeechBounds && startKnown && end != null) previousEnd to end else null
+            // Older computers only send the end. Their previous final is the
+            // earliest possible start, even across a long quiet stretch.
+            val start = message.startSample ?: previousEnd.takeIf { startKnown }
+            val span = if (includeSpeechBounds && start != null && end != null && start < end) start to end else null
             // A final can trim silence from a longer live pass. Only finals
             // advance the boundary, including ones that produced no words.
             if (message.isFinal) {
@@ -427,12 +444,16 @@ class HomeServerEngine(
             }
             val previous = previousCut?.takeIf { it.first < Long.MAX_VALUE && it.first + 1 == number }?.second
             if (message.isFinal) previousCut = if (message.forcedCut && words.isNotEmpty()) number to id else null
-            if (words.isEmpty()) continue
+            if (words.isEmpty()) {
+                if (skipped) showGap()
+                continue
+            }
             tokens.trySend(
                 TranscriptToken(
                     utteranceID = id,
-                    text = words,
+                    text = if (cut) CaptionStabilizer.markingCutOff(words) else words,
                     isFinal = message.isFinal,
+                    isCutOff = cut,
                     timestamp = nowSeconds(),
                     confidence = message.confidence,
                     speechStartSample = span?.first,
@@ -440,6 +461,7 @@ class HomeServerEngine(
                     continuesAfterCut = previous,
                 ),
             )
+            if (skipped) showGap()
         }
     }
 

@@ -22,7 +22,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.content.pm.PackageInfoCompat
 import com.arbelonson.ozen.core.HomeServerRelease
 import com.arbelonson.ozen.core.MemorySeverity
-import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertSuggestions
 import com.arbelonson.ozen.core.AppSettings
 import com.arbelonson.ozen.core.AudioCapturing
@@ -736,6 +735,7 @@ class CaptionSession(
         writer = historyWriter,
         lines = { pipeline.segments },
         pendingLineIDs = pipeline::pendingLineIDs,
+        currentDeleted = pipeline::historySavingResumed,
         isListening = { pipeline.phase.isListening },
         settings = { settings.current.value },
         transcribing = { pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings() },
@@ -743,7 +743,7 @@ class CaptionSession(
         inputName = { audio.availableInputs.firstOrNull { it.uid == audio.selectedInputUID }?.portName },
         startNewConversation = pipeline::startNewConversation,
         saveHistoryInTurn = { on ->
-            if (on) pipeline.historySavingResumed()
+            pipeline.historySavingResumed()
             settings.changeInTurn { it.saveHistory = on }.let { write -> { write() } }
         },
         scope = scope,
@@ -2454,10 +2454,8 @@ class CaptionSession(
 
     fun dismissMissedSound(id: UUID) = CaptionState.dismissMissedSound(id)
 
-    private val alertBuzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
-
     private fun guardedBuzz(rank: SoundEvent.Importance, vibration: AlertVibration, importance: SoundEvent.Importance? = null) {
-        alertBuzzGuard.play(rank, vibration) { buzz(it, importance) }
+        notifier.buzzGuard.play(rank, vibration) { buzz(it, importance) }
     }
 
     private fun soundHeard(alert: SoundAlert) {

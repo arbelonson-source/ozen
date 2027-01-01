@@ -52,10 +52,11 @@ class ConversationSaverReplayTest {
         override val kind: TranscriptionEngineKind,
         override val reportsSpeechPositions: Boolean = true,
     ) : TranscriptionEngine {
-        val tokens = Channel<TranscriptToken>(Channel.UNLIMITED)
+        var tokens = Channel<TranscriptToken>(Channel.UNLIMITED)
         var samples = 0
         override suspend fun prepare(languageCode: String, progress: (EnginePreparationProgress) -> Unit) = EngineAvailability.Available
         override fun stream(languageCode: String, audio: Flow<FloatArray>) = channelFlow {
+            tokens = Channel(Channel.UNLIMITED)
             val input = launch { audio.collect { samples += it.size } }
             for (token in tokens) send(token)
             input.cancel()
@@ -71,15 +72,32 @@ class ConversationSaverReplayTest {
     @Test
     fun untimedFirstGuestTokenBeforeNewAudioStaysOutOfHistory() = privateGuest(disconnect = false, timed = false)
 
-    private fun privateGuest(disconnect: Boolean, timed: Boolean = true) = runTest {
-        val home = Engine(TranscriptionEngineKind.HomeServer, reportsSpeechPositions = timed)
+    @Test fun builtInSwitches() = matrix(TranscriptionEngineKind.AppleSpeech)
+    @Test fun cloudSwitches() = matrix(TranscriptionEngineKind.Cloud)
+    @Test fun phoneSwitches() = matrix(TranscriptionEngineKind.WhisperKit)
+    @Test fun homeSwitches() = matrix(TranscriptionEngineKind.HomeServer)
+
+    private fun matrix(kind: TranscriptionEngineKind) {
+        val rows = java.io.File(System.getProperty("ozen.fixtures"), "logic/history-switches.txt").readLines()
+        val timed = kind == TranscriptionEngineKind.HomeServer || kind == TranscriptionEngineKind.WhisperKit
+        for (hide in listOf(false, true)) for (row in rows) privateGuest(false, timed, kind, row, hide)
+    }
+
+    private fun privateGuest(
+        disconnect: Boolean,
+        timed: Boolean = true,
+        kind: TranscriptionEngineKind = TranscriptionEngineKind.HomeServer,
+        row: String? = null,
+        hide: Boolean = true,
+    ) = runTest {
+        val home = Engine(kind, reportsSpeechPositions = timed)
         val phone = Engine(TranscriptionEngineKind.WhisperKit)
         val microphone = Microphone()
         val reader = SpeakerProfile(name = "Dana", embedding = floatArrayOf(1f, 0f, 0f), hidden = true)
         val settings = AppSettings.default.apply {
             engine = home.kind
             homeServerAddress = "10.0.0.5"
-            speakerProfiles = listOf(reader)
+            if (hide) speakerProfiles = listOf(reader)
         }
         val now = { 1_800_000_000.0 + testScheduler.currentTime / 1_000.0 }
         val pipeline = CaptionPipeline(
@@ -98,7 +116,7 @@ class ConversationSaverReplayTest {
             isListening = { pipeline.phase.isListening }, settings = { settings }, transcribing = { settings },
             speakerName = { null }, inputName = { null }, startNewConversation = {}, scope = backgroundScope,
             setSaveHistory = { on ->
-                if (on) pipeline.historySavingResumed()
+                pipeline.historySavingResumed()
                 settings.saveHistory = on
             },
             now = now,
@@ -118,7 +136,7 @@ class ConversationSaverReplayTest {
             return id
         }
         try {
-            pipeline.enroll(reader)
+            if (hide) pipeline.enroll(reader)
             pipeline.start(settings)
             assertEquals(PipelinePhase.Listening, pipeline.phase)
             if (!disconnect) {
@@ -127,7 +145,35 @@ class ConversationSaverReplayTest {
                 assertEquals(24_000, home.samples)
                 assertEquals(0, pipeline.stats.tokensReceived)
                 assertTrue(pipeline.pendingLineIDs().isEmpty())
+                val old = home.tokens
+                if (row?.startsWith("before ") == true) saver.clear { pipeline.clearTranscript() }
                 saver.switchSaving(true).invoke()
+                if (row != null) {
+                    if (row.startsWith("between ")) saver.clear { pipeline.clearTranscript() }
+                    if (row.endsWith("after")) speech()
+                    old.send(TranscriptToken(UUID.randomUUID(), "Private appointment", true, now(),
+                        speechStartSample = if (timed) 0 else null, speechEndSample = if (timed) 24_000 else null))
+                    testScheduler.runCurrent()
+                    if (row.endsWith("before")) speech()
+                    home.words("Lunch is ready", 24_000)
+                    // Both replies can arrive in the same turn while voice matching waits for more audio.
+                    testScheduler.advanceTimeBy(5_000)
+                    assertEquals("Lunch is ready", pipeline.segments.lastOrNull()?.text, "$row hide=$hide")
+                    pipeline.segments.forEach { saver.toggleLiveStar(it.id) }
+                    if (row.startsWith("after ")) saver.clear { pipeline.clearTranscript() }
+                    saver.switchSaving(false).invoke()
+                    speech()
+                    home.words("Private address", 48_000)
+                    saver.save(ended = true)
+                    writer.waitUntilIdle()
+                    val reopened = TranscriptHistoryStore(folder)
+                    val records = reopened.listSummaries().mapNotNull { reopened.load(it.id) }
+                    val export = TranscriptHistoryStore.exportAllText(records, { 0 }, false)
+                    assertEquals(listOf("Lunch is ready"), records.flatMap { it.segments }.map { it.text }, row)
+                    assertTrue(export != null && "Private" !in export && "Lunch is ready" in export, row)
+                    assertEquals(listOf("Lunch is ready"), reopened.starredLines().map { it.segment.text }, row)
+                    return@runTest
+                }
                 val delayed = home.words("The private reply", 0)
                 assertEquals(listOf(delayed), pipeline.segments.map { it.id })
                 speech()

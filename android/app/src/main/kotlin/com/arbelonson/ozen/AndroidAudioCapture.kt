@@ -519,7 +519,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     }
 
     /** The captions ended, or the app is closing: the microphone again, nothing said. */
-    fun endPhoneSound() {
+    override fun endPhoneSound() {
         if (!phoneSound.active) return
         leavePhoneSound()
         refreshInputs()

@@ -59,6 +59,8 @@ public struct TranscriptToken: Sendable, Equatable {
     /// grace uses it: words that begin after it are live speech. Nil means
     /// nothing is said, and the words count as before the grace.
     public var speechStartSample: Int?
+    /// Earliest audio in the request, even when the speaker's individual turn has no times.
+    public var historyStartSample: Int?
     /// Where the audio this text was read from ends, counted as
     /// `speechStartSample` is. With both, a line that appears late takes
     /// the voice heard in its own audio.
@@ -86,7 +88,8 @@ public struct TranscriptToken: Sendable, Equatable {
         speechEndSample: Int? = nil,
         isCutOff: Bool = false,
         continuesAfterCut: UUID? = nil,
-        reusesPreview: Bool = false
+        reusesPreview: Bool = false,
+        historyStartSample: Int? = nil
     ) {
         self.utteranceID = utteranceID
         self.text = text
@@ -102,6 +105,7 @@ public struct TranscriptToken: Sendable, Equatable {
         self.isCutOff = isCutOff
         self.continuesAfterCut = continuesAfterCut
         self.reusesPreview = reusesPreview
+        self.historyStartSample = historyStartSample
     }
 }
 

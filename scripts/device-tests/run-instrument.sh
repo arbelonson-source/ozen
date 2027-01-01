@@ -6,12 +6,6 @@ POLL_SECONDS=${POLL_SECONDS:-30}
 OUT=app/build/instrument.txt
 STACKS=app/build/stacks.txt
 
-if [ "$SELECTORS" = all ]; then
-  filter="-e package $APP -e notPackage $APP.whisper,$APP.tour"
-else
-  filter="-e class $SELECTORS"
-fi
-
 adb uninstall $APP.test > /dev/null 2>&1
 adb uninstall $APP > /dev/null 2>&1
 ./gradlew -q :app:installDebug :app:installDebugAndroidTest -Pandroid.injected.build.abi=x86_64 || exit $?
@@ -23,6 +17,9 @@ for model in "${MODELS_DIR%/}"/*.bin; do
   case "$(basename "$model")" in *[!A-Za-z0-9._-]*) echo "skipping a file whose name is not plain letters, digits, dots, dashes or underscores: $model"; continue;; esac
   adb push "$model" /data/local/tmp/ && adb shell "run-as $APP sh -c 'mkdir -p files && cp /data/local/tmp/$(basename "$model") files/' && rm /data/local/tmp/$(basename "$model")" || exit 1
 done
+if [ -f "$MODELS_DIR/ggml-ozen-a3-q5_0.bin" ]; then
+  adb shell "run-as $APP sh -c 'mkdir -p files/device-test && ln -s ../ggml-ozen-a3-q5_0.bin files/device-test/model.bin'" || exit 1
+fi
 if [ -n "${OZEN_WER_CLIPS:-}" ] && [ -f "${OZEN_WER_CLIPS%/}/refs.jsonl" ]; then
   adb shell "run-as $APP sh -c 'rm -rf files/wer-clips; mkdir -p files/wer-clips'" || exit 1
   for clip in "${OZEN_WER_CLIPS%/}"/*.wav "${OZEN_WER_CLIPS%/}"/refs.jsonl; do
@@ -79,7 +76,7 @@ esac
 
 mkdir -p app/build
 rm -f "$STACKS"
-timeout "${INSTRUMENT_MINUTES}m" adb shell am instrument -w -r $filter ${INSTRUMENT_ARGS:-} $APP.test/$APP.OzenTestRunner > "$OUT" &
+timeout "${INSTRUMENT_MINUTES}m" bash ../scripts/device-tests/instrument-groups.sh > "$OUT" &
 run=$!
 stalled=0
 last=$(wc -c < "$OUT")
@@ -109,4 +106,7 @@ status=$?
 mkdir -p app/build/largest-text
 adb pull /sdcard/Android/data/$APP/files/largest-text/. app/build/largest-text > /dev/null 2>&1 || true
 adb logcat -d > app/build/logcat.txt
+if [ "$SELECTORS" = all ] || [ "$SELECTORS" = required ]; then
+  python3 ../scripts/device-tests/count-tests.py || status=1
+fi
 exit $status

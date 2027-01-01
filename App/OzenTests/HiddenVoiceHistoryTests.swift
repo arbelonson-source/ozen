@@ -113,3 +113,119 @@ struct HiddenVoiceHistoryTests {
         #expect(model.savedConversationID(holdingLineAt: 0) == nil)
     }
 }
+
+extension HomeHistoryStreamTests {
+    @Test("A delayed home caption stays out when History is reopened", arguments: ["resume", "delete", "delete all"])
+    @MainActor
+    func reopenedHistory(boundary: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+        let directory = root.appendingPathComponent("history", isDirectory: true)
+        let computer = HistoryConnector()
+        let audio = FakeAudioCapturer()
+        let server = HomeServerEngine(address: "10.0.0.5", token: { "code" }, connector: computer)
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in server }, embedder: FakeEmbedder(),
+                                       recovery: .disabled, audioWatchdog: .disabled)
+        var settings = AppSettings.default
+        settings.engine = .homeServer
+        settings.homeServerAddress = "10.0.0.5"
+        settings.saveHistory = boundary != "resume"
+        try store.save(settings)
+        let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline,
+                                         historyStore: TranscriptHistoryStore(directoryURL: directory))
+        await model.start()
+        defer { pipeline.stop() }
+        audio.push([Float](repeating: 0.3, count: 52_800))
+        await computer.waitForAudio(52_800)
+        if boundary == "resume" {
+            model.saveHistory = true
+        } else if boundary == "delete" {
+            await computer.deliver(#"{"type":"text","utterance":0,"text":"Earlier words","final":true,"start_s":0,"end_s":1}"#)
+            try #require(await eventually { model.segments.count == 1 })
+            model.persistHistory(ended: false)
+            let id = try #require(model.savedConversationID(holdingLineAt: 0))
+            try await model.deleteConversation(id: id)
+        } else {
+            try model.deleteAllConversations()
+        }
+        audio.push([Float](repeating: 0, count: 1_600))
+        await computer.waitForAudio(54_400)
+        await computer.deliver(#"{"type":"text","utterance":1,"text":"Keep this private","final":true,"start_s":1,"end_s":3.3}"#)
+        try #require(await eventually { model.segments.last?.text == "Keep this private" })
+        audio.push([Float](repeating: 0.3, count: 32_000))
+        await computer.waitForAudio(86_400)
+        await computer.deliver(#"{"type":"text","utterance":2,"text":"Lunch is ready","final":true,"start_s":3.4,"end_s":5.4}"#)
+        try #require(await eventually { model.segments.last?.text == "Lunch is ready" })
+        model.persistHistory(ended: true)
+        model.waitForHistorySaves()
+        let reopened = TranscriptHistoryStore(directoryURL: directory)
+        let saved = reopened.listSummaries().flatMap { reopened.load(id: $0.id)?.segments ?? [] }
+        #expect(saved.map(\.text) == ["Lunch is ready"])
+    }
+}
+
+extension HiddenVoiceHistoryTests {
+    @Test("Only words recorded while saving was on survive in History, export and stars",
+          arguments: TranscriptionEngineKind.allCases)
+    func historySwitches(kind: TranscriptionEngineKind) async throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/logic/history-switches.txt")
+        for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+            var settings = AppSettings.default
+            settings.engine = kind
+            settings.homeServerAddress = "10.0.0.5"
+            settings.saveHistory = false
+            try store.save(settings)
+            let timed = kind == .homeServer || kind == .whisperKit
+            let engine = FakeEngine(kind: kind)
+            engine.reportsSpeechPositions = timed
+            let (pipeline, audio, _) = makePipeline(engines: [kind: engine], now: { Date().timeIntervalSince1970 })
+            defer { pipeline.stop() }
+            let directory = root.appendingPathComponent("history", isDirectory: true)
+            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline,
+                                             historyStore: TranscriptHistoryStore(directoryURL: directory))
+            await model.start()
+            func speak(_ count: Int) async throws {
+                audio.push([Float](repeating: 0.3, count: 24_000))
+                try #require(await eventually { engine.samplesSeen.count == count * 24_000 && pipeline.stats.audioChunksReceived == count })
+            }
+            func words(_ text: String, _ start: Int) -> TranscriptToken {
+                TranscriptToken(utteranceID: UUID(), text: text, isFinal: true, timestamp: Date().timeIntervalSince1970,
+                                speechStartSample: timed ? start : nil, speechEndSample: timed ? start + 24_000 : nil)
+            }
+            try await speak(1)
+            let old = try #require(engine.request)
+            if row.hasPrefix("before ") { model.clearTranscript() }
+            model.saveHistory = true
+            if row.hasPrefix("between ") { model.clearTranscript() }
+            if row.hasSuffix("after") { try await speak(2) }
+            old.yield(words("Private appointment", 0))
+            if row.hasSuffix("before") {
+                try #require(await eventually { pipeline.stats.tokensReceived == 1 })
+                try await speak(2)
+            }
+            engine.emit(words("Lunch is ready", 24_000))
+            try #require(await eventually { model.segments.last?.text == "Lunch is ready" })
+            for line in model.segments { model.toggleStar(line) }
+            if row.hasPrefix("after ") { model.clearTranscript() }
+            model.saveHistory = false
+            try await speak(3)
+            engine.emit(words("Private address", 48_000))
+            try #require(await eventually { model.segments.last?.text == "Private address" })
+            model.persistHistory(ended: true)
+            model.waitForHistorySaves()
+            let reopened = TranscriptHistoryStore(directoryURL: directory)
+            let records = reopened.listSummaries().compactMap { reopened.load(id: $0.id) }
+            let export = TranscriptHistoryStore.exportAllText(records, utcOffsetAt: { _ in 0 }, marksUncertain: false)
+            #expect(records.flatMap(\.segments).map(\.text) == ["Lunch is ready"], "\(row)")
+            #expect(export?.contains("Private") == false && export?.contains("Lunch is ready") == true, "\(row)")
+            #expect(reopened.starredLines().map(\.segment.text) == ["Lunch is ready"], "\(row)")
+        }
+    }
+}

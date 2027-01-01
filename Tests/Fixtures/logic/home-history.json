@@ -1,0 +1,16 @@
+[
+  {"name":"late private preview and final","frames":[{"start_s":0,"end_s":5,"final":false},{"start_s":0,"end_s":5}],"save":false},
+  {"name":"only public sentence after silence","frames":[{"start_s":6.5,"end_s":9}],"save":true},
+  {"name":"guest after silence with reader hidden","hide":true,"frames":[{"start_s":6.5,"end_s":9}],"save":true},
+  {"name":"first private final","frames":[{"start_s":0,"end_s":5}],"save":false},
+  {"name":"unknown audio","frames":[{}],"save":false},
+  {"name":"crossing","frames":[{"start_s":4,"end_s":8}],"save":false},
+  {"name":"at the switch","frames":[{"start_s":5,"end_s":8}],"save":true},
+  {"name":"old server after silence","frames":[{"end_s":8}],"save":false},
+  {"name":"impossible interval","frames":[{"start_s":8,"end_s":7}],"save":false},
+  {"name":"unsent audio","frames":[{"start_s":7,"end_s":10}],"save":false},
+  {"name":"clear while private audio is pending","clear":true,"frames":[{"start_s":1,"end_s":4}],"save":false},
+  {"name":"delayed from previous conversation","new":true,"frames":[{"start_s":1,"end_s":4}],"save":false},
+  {"name":"first in new conversation","new":true,"frames":[{"start_s":6,"end_s":8}],"save":true},
+  {"name":"first public line after clear","clear":true,"frames":[{"start_s":6,"end_s":8}],"save":true}
+]

@@ -205,11 +205,48 @@ struct CloudSpeechEngineTests {
         #expect(CloudSpeechEngine.pauseSeconds == (try pause(in: "Sources/OzenPlatform/WhisperKitEngine.swift", after: "private let pauseSeconds = ")))
     }
 
+    @Test("Both speakers in a late upload stay live and private, and the next upload is saved", arguments: [false, true])
+    @MainActor
+    func lateUpload(clear: Bool) async throws {
+        let gate = PrepareGate()
+        let http = FakeCloudHTTP(answers: [
+            .delayed {
+                await gate.wait()
+                let body = #"{"choices":[{"message":{"role":"assistant","content":"A: Private number\nB: Private name"}}]}"#
+                return CloudHTTPResponse(status: 200, body: Data(body.utf8))
+            },
+            .text("Lunch is ready")
+        ])
+        let cloud = engine(http)
+        let audio = FakeAudioCapturer()
+        let pipeline = CaptionPipeline(audio: audio, engineFactory: { _ in cloud }, embedder: FakeEmbedder(),
+                                       recovery: .disabled, audioWatchdog: .disabled)
+        var settings = AppSettings.default
+        settings.engine = .cloud
+        settings.saveHistory = false
+        await pipeline.start(settings: settings)
+        defer { pipeline.stop() }
+        let phrase = speech(seconds: 1) + silence(seconds: 1)
+        for chunk in phrase { audio.push(chunk) }
+        try #require(await eventually { http.transcriptionRequests.count == 1 })
+        pipeline.excludePendingFromHistory()
+        if clear { pipeline.clearTranscript() }
+        audio.push([Float](repeating: 0, count: 1_600))
+        try #require(await eventually { pipeline.stats.audioChunksReceived == phrase.count + 1 })
+        await gate.open()
+        try #require(await eventually { pipeline.segments.count == 2 })
+        #expect(pipeline.historyExcludedIDs == Set(pipeline.segments.map(\.id)))
+        for chunk in phrase { audio.push(chunk) }
+        try #require(await eventually { pipeline.segments.count == 3 })
+        #expect(pipeline.segments.filter { !pipeline.historyExcludedIDs.contains($0.id) }.map(\.text) == ["Lunch is ready"])
+    }
+
     @Test("two voices in one reply become two lines")
     func twoSpeakers() async throws {
         let http = FakeCloudHTTP(answers: [.text("A: מה שלומך?\nB: טוב, תודה")])
         let finals = try await transcribe(engine(http), speech(seconds: 1.5) + silence(seconds: 1)).filter { $0.isFinal }
         #expect(finals.map(\.text) == ["מה שלומך?", "טוב, תודה"])
+        #expect(finals.map(\.historyStartSample) == [0, 0])
         #expect(Set(finals.map(\.utteranceID)).count == 2)
         #expect(finals.map(\.startsNewSpeakerTurn) == [false, true])
     }
