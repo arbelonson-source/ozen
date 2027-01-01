@@ -37,6 +37,14 @@ app text, conflict markers, pinned libraries and accidental pairing codes or
 addresses. It tests the CI scripts, runs the Swift core, Python and Android
 unit tests, then builds and checks the debug APK.
 
+When a release dependency or bundled model changes, check its source and
+license, update [the inventory](scripts/licenses/inventory.txt) and the
+[terms for review](docs/license-review.md), then run
+`python3 scripts/third-party-notices.py --write`. The script reads the
+Android release libraries with Gradle. Review and commit the generated
+[notices](notices/THIRD-PARTY-NOTICES.txt). Local checks regenerate the
+text in memory and fail if it differs.
+
 [Main CI](.github/workflows/ci.yml) also runs Android lint, builds and checks
 the release APK and compiles the Android device tests. The device tests,
 iOS build and [home computer setup tests](#what-runs-on-github) run separately.

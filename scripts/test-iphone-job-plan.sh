@@ -62,7 +62,7 @@ branch android/app/Main.kt server/ozen_server.py
 on_branch
 want false false "a branch that touches only Android and the server"
 [ ! -s "$tmp/calls" ] || fail "a branch asked GitHub about earlier jobs"
-for f in App/Ozen/A.swift Sources/OzenKit/A.swift Tests/Fixtures/logic/a.json project.yml Package.swift scripts/check-bundled-models.sh scripts/iphone-job-plan.sh; do
+for f in notices/THIRD-PARTY-NOTICES.txt App/Ozen/A.swift Sources/OzenKit/A.swift Tests/Fixtures/logic/a.json project.yml Package.swift scripts/check-bundled-models.sh scripts/iphone-job-plan.sh; do
   branch "$f" android/app/Main.kt
   on_branch
   want true false "a branch that touches $f"

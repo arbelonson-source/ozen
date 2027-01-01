@@ -208,6 +208,10 @@ Using Ozen, reporting a problem or telling someone about it helps.
 
 ## License
 
+The [third-party notices](notices/THIRD-PARTY-NOTICES.txt) list the libraries
+and models supplied with Ozen and include their license texts. See also the
+[terms for review](docs/license-review.md).
+
 GNU Affero General Public License v3.0 — see [LICENSE](LICENSE).
 
 Ozen is free software, and every copy has to stay free: anyone who shares

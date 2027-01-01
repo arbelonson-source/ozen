@@ -161,6 +161,8 @@ jobs:
         with:
           path: ~/.ccache
           key: ccache-whisper-${{ hashFiles('android/app/src/main/cpp/CMakeLists.txt', 'android/app/src/main/cpp/*.patch') }}
+      - name: Check the notices against release libraries and model files
+        run: python3 scripts/third-party-notices.py
       - name: The APKs carry the speech code for every processor, and the release build is shrunk
         working-directory: android
         run: bash check-apk.sh && bash check-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk

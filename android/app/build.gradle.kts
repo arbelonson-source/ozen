@@ -73,6 +73,7 @@ android {
     }
 
     sourceSets {
+        getByName("main").assets.srcDir("../../notices")
         getByName("test") {
             kotlin.srcDir("../core/src/testSupport/kotlin")
             kotlin.srcDir("../core/src/testSupportJvm/kotlin")

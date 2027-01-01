@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 JOB="Ozen app (iOS Simulator)"
-BUILDS='^(App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog|verify-tests-ran|test-verify-tests-ran|iphone-job-plan)\.sh$)'
+BUILDS='^(notices/|App/|Sources/|Tests/|Package[^/]*\.(swift|resolved)$|project\.yml$|[^/]+\.(xcodeproj|xcworkspace|xcconfig|xctestplan)(/|$)|\.github/workflows/ci\.yml$|scripts/(check-bundled-models|unfinished-tests|test-unfinished-tests|run-tests-with-watchdog|test-run-tests-with-watchdog|verify-tests-ran|test-verify-tests-ran|iphone-job-plan)\.sh$)'
 WATCHDOG='^(\.github/workflows/ci\.yml|scripts/(test-)?(run-tests-with-watchdog|unfinished-tests|verify-tests-ran)\.sh)$'
 work=$(mktemp -d)
 trap 'rm -r -f "$work"' EXIT
