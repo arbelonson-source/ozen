@@ -39,6 +39,67 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun revisedReply() = runTest {
+        for (reply in listOf("yes please", "yes", "of course", "")) {
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.say(id, "the price is 15 dollars")
+            audio.window(voiceA)
+            engine.say(id, "the price is 15 dollars")
+            engine.say(id, "the price is 50 dollars yes")
+            audio.window(voiceB)
+            audio.window(voiceB)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            val texts = listOf("the price is 50 dollars", reply).filter { it.isNotEmpty() }
+            engine.say(id, texts.joinToString(" "), final = true)
+            assertEquals(texts, pipeline.segments.map { it.text })
+            assertEquals(speakers.take(texts.size), pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun twoCutsWithLongerReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 yes")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "the price is 15 yes call me")
+        audio.window(voiceA)
+        audio.window(voiceA)
+        val speakers = pipeline.segments.map { it.speakerClusterID }
+        assertEquals(3, speakers.size)
+        val texts = listOf("The price is 50.", "Yes please.", "Call me later.")
+        engine.say(id, texts.joinToString(" "), final = true)
+        assertEquals(texts, pipeline.segments.map { it.text })
+        assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+        pipeline.stop()
+    }
+
+    @Test
+    fun splitThenForcedCut() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })
+        val id = UUID.randomUUID()
+        engine.say(id, "at the gate")
+        audio.window(voiceA)
+        val words = "at the gate show your boarding"
+        engine.say(id, words)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, words, final = true)
+        val next = UUID.randomUUID()
+        engine.emit(token(next, "pass please", true).copy(speakerClusterID = pipeline.segments.last().speakerClusterID, continuesAfterCut = id))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.keywordHits.map { it.segmentID })
+    }
+
+    @Test
     fun correctedPriceWithKnownReply() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default)
@@ -393,7 +454,7 @@ class CaptionPipelineSpeakerSplitTest {
         engine.say(id, "I was going to tell you the wait stop that is wrong", final = true)
 
         val lines = pipeline.segments
-        assertEquals(listOf("I was going to tell you that the", "wait stop that is wrong"), lines.map { it.text })
+        assertEquals(listOf("I was going to tell you the", "wait stop that is wrong"), lines.map { it.text })
     }
 
     @Test
@@ -534,7 +595,7 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
-    fun `a revision that matches only the words already said leaves the second line alone`() = runTest {
+    fun `a final without a reply removes the draft reply`() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default)
         val id = UUID.randomUUID()
@@ -546,7 +607,7 @@ class CaptionPipelineSpeakerSplitTest {
         audio.window(voiceB)
         engine.say(id, "are you still coming tonight", final = true)
 
-        assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+        assertEquals(listOf("are you still coming tonight"), pipeline.segments.map { it.text })
     }
 
     @Test

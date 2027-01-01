@@ -385,7 +385,8 @@ public final class LiveCaptionViewModel {
 
     private struct ClosedHistorySession {
         let id: UUID
-        let lines: Range<Int>
+        var lines: Range<Int>
+        var withdrawn: [(index: Int, id: UUID)] = []
         // A line still changing when saving stopped may now contain private
         // words. A later star or rename can only save its public prefix.
         var publicPrefixes: [UUID: TranscriptSegment]
@@ -696,6 +697,9 @@ public final class LiveCaptionViewModel {
         }
         pipeline.onPauseFinished = { [weak self] in
             self?.persistHistory(ended: true, inBackground: true)
+        }
+        pipeline.onSplitLineRemoved = { [weak self] index, id in
+            self?.splitLineRemoved(at: index, id: id)
         }
         pipeline.onCaptionsChanged = { [weak self] in
             self?.refreshLockScreen()
@@ -1885,12 +1889,33 @@ public final class LiveCaptionViewModel {
         }
     }
 
+    // A final can retract a draft reply after saving stopped. Keep the
+    // public snapshot in its file and follow the shifted screen indices.
+    private func splitLineRemoved(at index: Int, id: UUID) {
+        guard index < historySegmentOffset else { return }
+        historySegmentOffset -= 1
+        for i in closedHistorySessions.indices {
+            let range = closedHistorySessions[i].lines
+            if range.contains(index), closedHistorySessions[i].publicPrefixes[id] != nil {
+                closedHistorySessions[i].withdrawn.append((index - range.lowerBound, id))
+            }
+            if index < range.upperBound {
+                let start = index < range.lowerBound ? range.lowerBound - 1 : range.lowerBound
+                closedHistorySessions[i].lines = start..<(range.upperBound - 1)
+            }
+        }
+    }
+
     private func saveClosed(_ session: ClosedHistorySession) {
         guard settings.saveHistory, deletingConversations[session.id] == nil else { return }
         let segments = pipeline.segments
         let lines = session.lines.clamped(to: segments.indices)
+        var snapshot = Array(segments[lines])
+        for (index, id) in session.withdrawn.reversed() {
+            if let prefix = session.publicPrefixes[id] { snapshot.insert(prefix, at: min(index, snapshot.count)) }
+        }
         let record = TranscriptSessionRecord.make(
-            from: Self.historyLines(segments, in: lines, excluding: pipeline.historyExcludedIDs, prefixes: session.publicPrefixes),
+            from: Self.historyLines(snapshot, in: snapshot.indices, excluding: pipeline.historyExcludedIDs, prefixes: session.publicPrefixes),
             speakerName: { [pipeline] in pipeline.displayName(for: $0) },
             id: session.id,
             startedAt: session.startedAt,
@@ -2647,7 +2672,8 @@ public final class LiveCaptionViewModel {
             // every line said while it was off.
             let lines = newValue ? [] : currentHistorySegments
             var prefixes: [UUID: TranscriptSegment] = [:]
-            for line in lines where !line.isSettled { prefixes[line.id] = line }
+            let pending = pipeline.pendingSplitIDs
+            for line in lines where !line.isSettled || pending.contains(line.id) { prefixes[line.id] = line }
             closeHistorySession(endedAt: lines.map(\.lastUpdateTimestamp).max(), publicPrefixes: prefixes)
             pipeline.excludePendingFromHistory()
             settings.saveHistory = newValue

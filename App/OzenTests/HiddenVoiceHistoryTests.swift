@@ -77,6 +77,40 @@ struct HiddenVoiceHistoryTests {
         #expect(saved.segments.first?.isStarred == true)
     }
 
+    @Test("A star keeps both halves of a split as they were when saving stopped", arguments: [true, false])
+    func closedSplit(reply: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+        let history = TranscriptHistoryStore(directoryURL: root.appendingPathComponent("history", isDirectory: true))
+        let now = Date().timeIntervalSince1970
+        let (pipeline, audio, _) = makePipeline(now: { now })
+        let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+        await model.start()
+        defer { pipeline.stop() }
+
+        let id = UUID()
+        pipeline.handle(token: token(id, "the price is 15", at: now))
+        audio.push(Array(repeating: 0.5, count: 24_000))
+        try #require(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        pipeline.handle(token: token(id, "the price is 15 yes", at: now))
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { pipeline.segments.count == 2 })
+        let owner = try #require(model.savedConversationID(holdingLineAt: 0))
+        let visible = ["the price is 15", "yes"]
+        model.saveHistory = false
+        try #require(history.load(id: owner)?.segments.map(\.text) == visible)
+        pipeline.handle(token: token(id, reply ? "the price is 50 yes please" : "the price is 50", final: true, at: now))
+        model.saveHistory = true
+        model.toggleStar(try #require(model.segments.last))
+        model.waitForHistorySaves()
+        let saved = try #require(history.load(id: owner))
+        #expect(saved.segments.map(\.text) == visible)
+        #expect(saved.segments[reply ? 1 : 0].isStarred)
+    }
+
     @Test("A line extended while saving is off opens only its saved beginning")
     func openSavedPrefix() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
