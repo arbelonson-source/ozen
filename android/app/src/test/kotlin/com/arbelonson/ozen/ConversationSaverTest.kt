@@ -77,6 +77,43 @@ class ConversationSaverTest {
         forgetSound = { soundsForgotten += 1 },
     )
 
+    @Test
+    fun withdrawnSplitPrivacy() {
+        settings.saveHistory = true
+        start()
+        val random = kotlin.random.Random(145)
+        var leaks = 0
+        var missing = 0
+        repeat(32) { turn ->
+            say("head $turn")
+            val owner = saver.currentId
+            val count = random.nextInt(1, 3)
+            repeat(count) { say("reply $turn $it") }
+            saver.switchSaving(false)()
+            val early = random.nextBoolean()
+            if (early) saver.switchSaving(true)()
+            repeat(count) {
+                val index = lines.lastIndex
+                lines.removeAt(index)
+            }
+            if (!early) {
+                say("private $turn")
+                saver.switchSaving(true)()
+            }
+            say("public $turn")
+            if (random.nextBoolean()) saver.toggleLiveStar(lines.last().id)
+            saver.speakerLabelsChanged()
+            writer.waitUntilIdle()
+            val prior = store.load(owner)!!.segments.map { it.text }
+            if (prior.any { it.startsWith("private") }) leaks++
+            if (store.load(saver.currentId)?.segments?.none { it.text == "public $turn" } != false) missing++
+            saver.switchSaving(false)()
+            saver.switchSaving(true)()
+        }
+        val privateFiles = saved().count { file -> store.load(file.id)!!.segments.any { it.text.startsWith("private") } }
+        assertEquals(listOf(0, 0, 0), listOf(leaks, missing, privateFiles))
+    }
+
     @AfterTest
     fun removeFolder() {
         folder.deleteRecursively()

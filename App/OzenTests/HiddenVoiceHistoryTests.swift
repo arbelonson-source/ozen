@@ -111,6 +111,61 @@ struct HiddenVoiceHistoryTests {
         #expect(saved.segments[reply ? 1 : 0].isStarred)
     }
 
+    @Test("A private line cannot enter a file after removing split lines", arguments: Array(0..<32))
+    func withdrawnPrivacy(seed: Int) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+        let history = TranscriptHistoryStore(directoryURL: root.appendingPathComponent("history", isDirectory: true))
+        let now = Date().timeIntervalSince1970
+        let (pipeline, audio, _) = makePipeline(now: { now })
+        let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+        await model.start()
+        defer { pipeline.stop() }
+
+        let id = UUID()
+        pipeline.handle(token: token(id, "the price is 15", at: now))
+        audio.push(Array(repeating: 0.5, count: 24_000))
+        try #require(await eventually { pipeline.segments.first?.speakerClusterID != nil })
+        pipeline.handle(token: token(id, "the price is 15 yes", at: now))
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        audio.push(Array(repeating: -0.5, count: 24_000))
+        try #require(await eventually { pipeline.segments.count == 2 })
+        if seed % 2 == 0 {
+            pipeline.handle(token: token(id, "the price is 15 yes call me", at: now))
+            audio.push(Array(repeating: 0.5, count: 24_000))
+            audio.push(Array(repeating: 0.5, count: 24_000))
+            try #require(await eventually { pipeline.segments.count == 3 })
+        }
+        let owner = try #require(model.savedConversationID(holdingLineAt: 0))
+        let visible = model.segments.map(\.text)
+        model.saveHistory = false
+        try #require(history.load(id: owner)?.segments.map(\.text) == visible)
+        func freshAudio() async throws {
+            let count = pipeline.stats.audioChunksReceived
+            audio.push(Array(repeating: 0.5, count: 1_600))
+            try #require(await eventually { pipeline.stats.audioChunksReceived > count })
+        }
+        try await freshAudio()
+        if seed % 4 < 2 { pipeline.handle(token: token(UUID(), "private", final: true, at: now)) }
+        if seed % 8 < 4 { model.saveHistory = true }
+        if seed % 16 < 8 { try await model.deleteConversation(id: owner) }
+        pipeline.handle(token: token(id, "the price is 50", final: true, at: now))
+        if !model.saveHistory { pipeline.handle(token: token(UUID(), "private again", final: true, at: now)) }
+        model.saveHistory = true
+        try await freshAudio()
+        pipeline.handle(token: token(UUID(), "public", final: true, at: now))
+        let last = try #require(model.segments.last)
+        model.toggleStar(last)
+        if seed >= 16 { _ = model.nameSpeaker(of: last, name: "Sam", onlyThisLine: true) }
+        model.waitForHistorySaves()
+        let files = history.listSummaries().compactMap { history.load(id: $0.id) }
+        #expect(!files.flatMap(\.segments).contains { $0.text.contains("private") })
+        #expect(files.flatMap(\.segments).filter { $0.text == "public" }.count == 1)
+        if seed % 16 < 8 { #expect(history.load(id: owner) == nil) }
+    }
+
     @Test("A line extended while saving is off opens only its saved beginning")
     func openSavedPrefix() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
