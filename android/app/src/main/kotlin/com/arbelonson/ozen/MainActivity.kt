@@ -32,6 +32,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -103,7 +104,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
@@ -1427,12 +1427,8 @@ private fun CaptionScreen(
             // Once Pause has its minimum height, let the alarm scroll above the newest line.
             val limit = if (alarmLine == null) Dp.Infinity else maxOf(OzenSpacing.MinTouch, maxHeight - alarmLine)
             val bannerRoom = minOf(maxHeight * BANNER_SHARE, limit)
-            val bannerRoomPixels = with(density) { bannerRoom.toPx() }
             val bannerFade = if (criticalAlarm && shortWindow) OzenSpacing.Unit else DefaultScrollFade
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
-            // Only while they overflow: an empty strip that could scroll was a
-            // second list on the screen, for a screen reader and for tests.
-            var bannersOverflow by remember { mutableStateOf(false) }
             val bannerScroll = rememberScrollState()
             LaunchedEffect(shownSound?.id) {
                 if (shownSound != null) bannerScroll.scrollTo(0)
@@ -1445,8 +1441,7 @@ private fun CaptionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = bannerRoom)
-                        .then(if (bannersOverflow) Modifier.fadeWhenMoreBelow(bannerScroll, bannerFade).verticalScroll(bannerScroll) else Modifier)
-                        .onSizeChanged { bannersOverflow = it.height >= bannerRoomPixels - 1 },
+                        .scrollWhenNeeded(bannerScroll, bannerFade),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     onScreenPartComposed?.invoke("banners")
@@ -1648,19 +1643,16 @@ private fun CaptionScreen(
                 val preparing = !hasLines && state.status.isBusy && !shortWindow
                 val limit = windowHeight * if (preparing) 0.6f else 0.5f
                 val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
-                val barRoomPixels = with(density) { barRoom.toPx() }
-                var barOverflows by remember { mutableStateOf(false) }
                 val barScroll = rememberScrollState()
                 Surface(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = barRoom)
-                        .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
+                        .heightIn(max = barRoom),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
+                        Column(Modifier.scrollWhenNeeded(barScroll, fadeHeight = 8.dp)) {
                             StatusLine(state.status, look, live = state.captionsRunning) {
                                 when (state.status.action) {
                                     PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->
@@ -1728,6 +1720,15 @@ private fun CaptionScreen(
             )
         }
     }
+}
+
+// Measure the full content from the first frame. Changing the measuring
+// constraints when a notice reaches the limit makes it jump as it opens.
+// Only offer scroll actions to a screen reader when there is more to read.
+@Composable
+private fun Modifier.scrollWhenNeeded(scroll: ScrollState, fadeHeight: Dp): Modifier {
+    val overflows by remember(scroll) { derivedStateOf { scroll.maxValue > 0 } }
+    return fadeWhenMoreBelow(scroll, fadeHeight).verticalScroll(scroll, enabled = overflows)
 }
 
 // Measure after the system bars. In a short window, give up margin before

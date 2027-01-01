@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -8,7 +9,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -24,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.arbelonson.ozen.core.AppLanguage
 import com.arbelonson.ozen.core.BatteryWarning
 import com.arbelonson.ozen.core.DisplayPreferences
+import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PipelinePhase
 import com.arbelonson.ozen.core.SoundAlert
 import com.arbelonson.ozen.core.SoundEventCatalog
@@ -31,6 +35,7 @@ import com.arbelonson.ozen.core.TranscriptSegment
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.tr
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -153,6 +158,43 @@ class LargestTextCaptionScreenDeviceTest {
         atTheLargestText("720x1280", sideways = true)
         showCaptions()
         assertTheNewestLineShowsAndEveryButtonCanBeReached("sideways")
+    }
+
+    @Test
+    fun aTallSourceNoticeKeepsItsFullHeightFromTheFirstFrameSideways() {
+        atTheLargestText("720x1280", sideways = true)
+        showCaptions()
+        val heights = mutableListOf<Int>()
+        var quiet = 0
+        var frames = 0
+        var previousVisible = 0f
+        val changes = AtomicInteger()
+        var compositions = 0
+        val scrollable = hasAnyAncestor(hasScrollAction())
+        compose.mainClock.autoAdvance = false
+        try {
+            onScreenPartComposed = { if (it == "banners") changes.incrementAndGet() }
+            compose.runOnUiThread { CaptionState.inputs(emptyList(), null, needsCaptionSource = true) }
+            while (frames < 60 && quiet < 3) {
+                compose.mainClock.advanceTimeByFrame()
+                frames++
+                val notice = compose.onAllNodes(hasText(PhoneSound.chooseAgain)).fetchSemanticsNodes().singleOrNull()
+                val height = notice?.size?.height ?: 0
+                val visible = notice?.boundsInRoot?.height ?: 0f
+                val composed = changes.getAndSet(0)
+                compositions += composed
+                val stable = visible > 0 && visible == previousVisible && height == heights.lastOrNull() && composed == 0
+                quiet = if (stable && notice != null && scrollable.matches(notice)) quiet + 1 else 0
+                previousVisible = visible
+                if (height > 0) heights += height
+            }
+        } finally {
+            onScreenPartComposed = null
+            compose.mainClock.autoAdvance = true
+        }
+        Log.i("OzenLayout", "Source notice: $frames frames, $compositions banner compositions, heights $heights")
+        assertEquals("Notice still changing after $frames frames: $heights", 3, quiet)
+        assertEquals("Notice resized while opening over $frames frames: $heights", 1, heights.distinct().size)
     }
 
     @Test
