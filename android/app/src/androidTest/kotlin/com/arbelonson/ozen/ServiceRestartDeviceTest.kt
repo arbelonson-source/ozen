@@ -65,6 +65,61 @@ class ServiceRestartDeviceTest {
     private fun stoppedNotice() = manager.activeNotifications.firstOrNull { it.tag == StoppedCaptionsNotice.IDENTIFIER }
 
     @Test
+    fun tapWhileCallHoldsMicrophoneAnswersImmediately() {
+        val work = File(context.cacheDir, "call-retry").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        var mode = AudioManager.MODE_IN_CALL
+        audio.audioMode = { mode }
+        lateinit var session: CaptionSession
+        lateinit var before: String
+        lateinit var after: CaptionScreenState
+        instrumentation.runOnMainSync {
+            session = CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio,
+                historyFolder = File(work, "history"),
+            )
+            audio.silencedChanged(true)
+            before = CaptionState.screen.value.status.title
+            session.listen()
+            after = CaptionState.screen.value
+        }
+        try {
+            assertTrue(after.status.title, before != after.status.title)
+            assertTrue(after.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, after.phase)
+            waitUntil { CaptionState.screen.value.status.title != after.status.title }
+            val busy = CaptionState.screen.value
+            assertTrue(busy.status.title != after.status.title)
+            assertTrue(busy.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, busy.phase)
+            instrumentation.runOnMainSync {
+                session.listen()
+                after = CaptionState.screen.value
+                mode = AudioManager.MODE_NORMAL
+                audio.silencedChanged(false)
+                mode = AudioManager.MODE_IN_CALL
+                audio.silencedChanged(true)
+            }
+            assertTrue(after.status.title != busy.status.title)
+            Thread.sleep(500)
+            assertTrue(CaptionState.screen.value.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, CaptionState.screen.value.phase)
+            instrumentation.runOnMainSync { mode = AudioManager.MODE_NORMAL }
+            waitUntil { !CaptionState.screen.value.interruptedBySystem }
+            assertFalse(CaptionState.screen.value.interruptedBySystem)
+        } finally {
+            instrumentation.runOnMainSync {
+                audio.silencedChanged(false)
+                session.close()
+            }
+        }
+    }
+
+    @Test
     fun aRestartAfterTheAppWasEndedDuringModelLoadDoesNotListenAndTellsHerCaptionsStopped() {
         PreferencesMarkerStore(app).write("loading $heavy")
         app.captions.checkLoadMarker()

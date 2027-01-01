@@ -96,6 +96,8 @@ class PhasePresentation private constructor(
     val isBusy: Boolean = false,
     val action: Action = Action.None,
 ) {
+    enum class MicrophoneReply { Trying, Busy }
+
     fun withSoundWarning(stopped: Boolean): PhasePresentation =
         if (!stopped) this else PhasePresentation(
             title, StoppedCaptionsNotice.withSoundWarning(detail), systemImage, tint, progress, isBusy, action,
@@ -226,7 +228,19 @@ class PhasePresentation private constructor(
             coveredByStarterModel: Boolean = false,
             soundAlertsNotWorking: Boolean = false,
             soundsOnlyStartingAgain: Boolean = false,
+            canRetrySounds: Boolean = false,
+            microphoneReply: MicrophoneReply? = null,
         ): PhasePresentation {
+            if (interruptedBySystem && microphoneReply != null) {
+                val trying = microphoneReply == MicrophoneReply.Trying
+                return PhasePresentation(
+                    title = if (trying) tr("מפעילים את המיקרופון", "Starting the microphone") else tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
+                    detail = if (trying) null else tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again."),
+                    systemImage = "phone.fill",
+                    tint = PhaseTint.Attention,
+                    action = Action.Retry,
+                )
+            }
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
             // continue on their own was false. So was it over a failure nothing
@@ -240,6 +254,7 @@ class PhasePresentation private constructor(
                     detail = tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
+                    action = if (canRetrySounds) Action.Retry else Action.None,
                 )
             }
             if (onlySounds && !pausedForRecording) {

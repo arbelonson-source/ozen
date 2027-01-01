@@ -37,6 +37,29 @@ class AndroidAudioCaptureDeviceTest {
     }
 
     @Test
+    fun missingEndWhileRecordingWithStaleCommunicationMode(): Unit = runBlocking {
+        val capture = AndroidAudioCapture(context)
+        val told = CopyOnWriteArrayList<Boolean>()
+        withContext(Dispatchers.Main) { capture.prepareSession(null) }
+        val recording = CompletableDeferred<Unit>()
+        val heard = async(Dispatchers.Default) { capture.startCapture().onEach { recording.complete(Unit) }.toList() }
+        try {
+            withTimeout(10_000) { recording.await() }
+            instrumentation.runOnMainSync {
+                capture.audioMode = { AudioManager.MODE_IN_COMMUNICATION }
+                capture.onInterruption = { told += it }
+                capture.silencedChanged(true)
+                capture.silencedChanged(true)
+            }
+            Thread.sleep(AndroidAudioCapture.CALL_CHECK_MS * 4)
+            assertEquals(listOf(true, false), told.toList())
+        } finally {
+            capture.stopCapture()
+            withTimeout(3_000) { heard.await() }
+        }
+    }
+
+    @Test
     fun theBuiltInMicrophoneIsListedAndHeardInTenthsOfASecond() = runBlocking {
         val capture = AndroidAudioCapture(context)
         assertEquals(AudioPermission.Granted, capture.requestPermission())

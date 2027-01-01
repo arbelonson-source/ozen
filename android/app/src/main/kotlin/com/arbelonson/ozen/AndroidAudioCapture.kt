@@ -113,15 +113,42 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     /** One read from the recording; a seam for tests to make it fail. */
     internal var readChunk: (AudioRecord, ShortArray) -> Int = { record, buffer -> record.read(buffer, 0, buffer.size) }
 
-    // With no recording the silencing can't be heard to lift, so the call's
-    // end is told by the phone leaving call mode, as the iPhone tells it
-    // whether or not it is recording: captions that failed or were stopped
-    // during the call aren't left waiting on it.
+    // The mode can outlive an app call. With an open recorder, ask about
+    // this recording, not every app on the phone. A missed callback must
+    // also recover while the screen stays off.
     private val callEndCheck = object : Runnable {
         override fun run() {
-            if ((record != null && !silencedByMode) || !silenced) return
-            if (audioMode() == AudioManager.MODE_NORMAL) silencedChanged(false) else main.postDelayed(this, CALL_CHECK_MS)
+            if (!silenced) return
+            if (microphoneFree()) {
+                silencedChanged(false)
+            } else {
+                main.postDelayed(this, CALL_CHECK_MS)
+            }
         }
+    }
+
+    internal fun microphoneFree(): Boolean {
+        val mode = audioMode()
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) return false
+        val current = active.get()
+        if (current != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !silencedByMode) {
+            val config = runCatching { current.source.record.activeRecordingConfiguration }.getOrNull()
+            if (config != null) return !config.isClientSilenced
+        }
+        if (mode == AudioManager.MODE_NORMAL) return true
+        if (mode != AudioManager.MODE_IN_COMMUNICATION) return false
+        if (current != null) return current.heardAfterSilence
+        return runCatching { manager.activeRecordingConfigurations.isEmpty() }.getOrDefault(false)
+    }
+
+    internal fun requestFreshRecorder() {
+        if (silenced && record != null && audioMode() == AudioManager.MODE_NORMAL) sourceVersion++
+    }
+
+    internal fun closeInterruptions() {
+        onInterruption = null
+        silenced = false
+        main.removeCallbacks(callEndCheck)
     }
 
     // [sharing] is the screen sharing a phone-sound recording hears through; null for a microphone.
@@ -132,6 +159,7 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
     // A blocked read may outlive the bounded join. Its worker must never
     // see a new start as permission to resume, even on the same input.
     private inner class Recording(@Volatile var source: Source, read: Recording.() -> Unit) {
+        @Volatile var heardAfterSilence = false
         @Volatile var inputLevel = 0f
         val running: Boolean get() = active.get() === this
         val worker = thread(start = false, name = "ozen-microphone") { read() }
@@ -175,7 +203,13 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (!phoneSound.heedsMicrophoneSilence) return
         if (now == silenced) return
         silenced = now
-        if (!now) silencedByMode = false
+        main.removeCallbacks(callEndCheck)
+        if (now) {
+            active.get()?.heardAfterSilence = false
+            main.postDelayed(callEndCheck, CALL_CHECK_MS)
+        } else {
+            silencedByMode = false
+        }
         onInterruption?.invoke(now)
     }
 
@@ -190,8 +224,6 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
         if (sdk >= Build.VERSION_CODES.Q || silenced || !phoneSound.heedsMicrophoneSilence || !callInProgress) return false
         silencedByMode = true
         silencedChanged(true)
-        main.removeCallbacks(callEndCheck)
-        main.postDelayed(callEndCheck, CALL_CHECK_MS)
         return true
     }
 
@@ -239,6 +271,9 @@ class AndroidAudioCapture(private val context: Context) : AudioCapturing {
                 },
                 heard = { from, buffer, read ->
                     if (running) {
+                        if (silenced && !heardAfterSilence && (0 until read).any { buffer[it].toInt() != 0 }) {
+                            heardAfterSilence = true
+                        }
                         val chunk = FloatArray(read) { buffer[it] / 32768f }
                         inputLevel = EnergyVoiceDetector.meterLevel(EnergyVoiceDetector.rms(chunk))
                         // Its source is told here, where it is recorded: by the time a

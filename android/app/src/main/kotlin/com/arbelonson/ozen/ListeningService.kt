@@ -287,7 +287,20 @@ class ListeningService : Service() {
         private const val MICROPHONE_AND_SHARING = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         private const val REFRESH_MILLISECONDS = 30_000L
 
-        fun start(context: Context) = context.startForegroundService(Intent(context, ListeningService::class.java))
+        fun start(context: Context) {
+            val session = (context.applicationContext as OzenApplication).captions
+            if (running && CaptionState.screen.value.interruptedBySystem) {
+                session.listen()
+                return
+            }
+            try {
+                context.startForegroundService(Intent(context, ListeningService::class.java))
+            } catch (error: SecurityException) {
+                session.foregroundRefused(error)
+            } catch (error: IllegalStateException) {
+                session.foregroundRefused(error)
+            }
+        }
 
         /**
          * Listening left on when the phone restarted or Ozen was updated,

@@ -895,6 +895,8 @@ class CaptionSession(
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
+            microphoneReply = null
+            microphoneAttempt?.cancel()
             interruptedBySystem = active
             if (active) replies.callChanged(began = true)
             pipeline.systemInterruptionChanged(active)
@@ -1094,8 +1096,47 @@ class CaptionSession(
         }
     }
 
+    private var microphoneReply: PhasePresentation.MicrophoneReply? = null
+    private var microphoneAttempt: Job? = null
+
+    private fun retryInterruptedMicrophone() {
+        val capture = audio as? AndroidAudioCapture ?: return
+        val choice = choices
+        microphoneAttempt?.cancel()
+        microphoneReply = if (microphoneReply == PhasePresentation.MicrophoneReply.Trying) {
+            PhasePresentation.MicrophoneReply.Busy
+        } else {
+            PhasePresentation.MicrophoneReply.Trying
+        }
+        publish()
+        microphoneAttempt = scope.launch {
+            delay(250)
+            if (!interruptedBySystem || choices != choice) return@launch
+            if (!capture.microphoneFree()) {
+                capture.requestFreshRecorder()
+                microphoneReply = PhasePresentation.MicrophoneReply.Busy
+                publish()
+                return@launch
+            }
+            val sounds = pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall
+            val speaking = replies.holdsCaptions
+            microphoneAttempt = null
+            capture.silencedChanged(false)
+            if (sounds || speaking || interruptedBySystem || choices != choice) return@launch
+            if (pipeline.phase.isListening || pipeline.phase == PipelinePhase.StartingAudio) {
+                pipeline.restart(chosenSettings())
+            } else {
+                listen()
+            }
+        }
+    }
+
     /** [afterRestart]: the phone started the service again after ending the app; a night of sounds only comes back as that. */
     fun listen(afterRestart: Boolean = false) {
+        if (interruptedBySystem && !afterRestart) {
+            retryInterruptedMicrophone()
+            return
+        }
         // A start while a recording is being transcribed would load a second model; captions paused for it come back when it ends.
         if (recordingHandover.pausedHere && pipeline.isTranscribingRecording) return
         soundsOnlyComingBack = false
@@ -1135,6 +1176,8 @@ class CaptionSession(
         private set
 
     fun pause() {
+        microphoneAttempt?.cancel()
+        microphoneReply = null
         choices += 1
         dropRecordingHandover()
         light.stop()
@@ -1143,6 +1186,8 @@ class CaptionSession(
     }
 
     fun stopFromNotification() {
+        microphoneAttempt?.cancel()
+        microphoneReply = null
         choices += 1
         light.stop()
         replies.userTookControl()
@@ -1269,6 +1314,7 @@ class CaptionSession(
                 power.removeThermalStatusListener(it)
             }
         }
+        (audio as? AndroidAudioCapture)?.closeInterruptions()
         pipeline.close()
         // Captions stopping hand their conversation to the writer without
         // waiting: a session closed has it written.
@@ -1489,6 +1535,7 @@ class CaptionSession(
             phase = pipeline.phase,
             engine = pipeline.activeEngineKind,
             interruptedBySystem = interruptedBySystem,
+            microphoneReply = microphoneReply,
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,
