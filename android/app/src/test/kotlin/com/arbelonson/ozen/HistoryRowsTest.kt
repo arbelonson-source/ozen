@@ -93,7 +93,8 @@ class HistoryRowsTest {
         )
         assertEquals(
             "New conversations are not being saved. Those saved before stay on this phone (2 MB). They can be deleted anytime." +
-                " Conversations with a starred line or a name are always kept.",
+                " Conversations with a starred line or a name are always kept." +
+                " Sound clips from marked problems are deleted after this time, even in those conversations.",
             HistoryTexts.savingFooter(saving = false, size = "2 MB", retention = HistoryRetention.Week),
         )
     }

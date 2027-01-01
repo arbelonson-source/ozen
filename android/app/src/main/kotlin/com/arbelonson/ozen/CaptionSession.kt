@@ -739,6 +739,7 @@ class CaptionSession(
         journal = journal,
         journalChanged = { lastRead = null },
         sharedCopies = File(context.cacheDir, SHARED_FOLDER),
+        forgetSound = pipeline::forgetRecentSound,
     )
 
     /** Runs a step on the main thread and waits for it: History asks from a thread of its own. */
@@ -808,7 +809,7 @@ class CaptionSession(
             conversations.deleteAll()
             forgetSharedCopy()
             try {
-                problemAudio.deleteAll()
+                problemAudio.finishDeleteAll()
             } finally {
                 lastRead = null
                 onMainThread {
@@ -1851,7 +1852,7 @@ class CaptionSession(
         lines.forEach { journal.append(it, now) }
         // With saving conversations off, the room's sound isn't kept either.
         val sound = if (settings.current.value.saveHistory) pipeline.recentAudioSamples else FloatArray(0)
-        val saveAudio = problemAudio.pendingSave(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()))
+        val saveAudio = problemAudio.pendingSave(sound, SAMPLE_RATE, Instant.ofEpochMilli((now * 1_000).toLong()), conversations.currentId)
         return ProblemNote(sound) {
             val clip = saveAudio()
             clip?.let { journal.append("  sound saved: ${it.name}", now) }

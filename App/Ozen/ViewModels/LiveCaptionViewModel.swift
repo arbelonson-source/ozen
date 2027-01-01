@@ -329,7 +329,9 @@ public final class LiveCaptionViewModel {
     /// Tries to take the audio session back after an interruption whose
     /// end was never announced; true when it worked.
     private let reclaimAudioSession: (@MainActor () async -> Bool)?
-    private var historySessionID = UUID()
+    private var historySessionID = UUID() {
+        didSet { pipeline.forgetRecentSound() }
+    }
     private var historySessionStartedAt: TimeInterval?
     /// When the last stop ended the saved conversation, for the saves that
     /// come after it.
@@ -737,7 +739,7 @@ public final class LiveCaptionViewModel {
         // With saving conversations off, the room's sound isn't kept either.
         problemKeptSound = false
         if settings.saveHistory,
-           let clip = problemAudio?.save(pipeline.recentAudioSamples, sampleRate: 16_000, at: Date(timeIntervalSince1970: now)) {
+           let clip = problemAudio?.save(pipeline.recentAudioSamples, sampleRate: 16_000, at: Date(timeIntervalSince1970: now), conversation: historySessionID) {
             journal?.append("  sound saved: \(clip.lastPathComponent)", at: now)
             problemKeptSound = true
         }
@@ -2543,10 +2545,7 @@ public final class LiveCaptionViewModel {
         let clips = problemAudio
         let journal = self.journal
         let deleted = await Task.detached(priority: .utility) {
-            if let cutoff = retention.cutoff(now: now) {
-                clips?.deleteClips(olderThan: cutoff)
-            }
-            return writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal)
+            writer.deleteExpiredIDsNow(retention: retention, now: now, protecting: onScreen, journal: journal, clips: clips)
         }.value
         if !deleted.isEmpty {
             ExportScratchFolder.standard.afterExpirySweep(deleted: deleted, onScreenAtStart: onScreen, openNow: protectedHistoryIDs)
@@ -3621,7 +3620,7 @@ public final class LiveCaptionViewModel {
         // Disk first: if the delete fails, the conversation on screen keeps
         // saving to the record that is still there. Nothing can queue an
         // autosave in between, since this runs on the main actor.
-        try historyWriter.deleteNow(id: id, journal: journal)
+        try historyWriter.deleteNow(id: id, journal: journal, clips: problemAudio)
         ExportScratchFolder.standard.withdraw([id])
         ExportScratchFolder.standard.clear(keeping: openedHistoryIDs.subtracting([id]))
         closedHistorySessions.removeAll { $0.id == id }
@@ -3666,7 +3665,7 @@ public final class LiveCaptionViewModel {
         let everyConversation = Set(historyStore.listSummaries().map(\.id)).union(openedHistoryIDs).union([historySessionID])
         // Keep History available for a retry if the journal cannot be cleared.
         guard deleteMarkedCaptionLines() else { throw CocoaError(.fileWriteUnknown) }
-        try historyWriter.deleteAllNow()
+        try historyWriter.deleteAllNow(clips: problemAudio)
         ExportScratchFolder.standard.withdraw(everyConversation)
         ExportScratchFolder.standard.clear()
         recentConversation = nil
