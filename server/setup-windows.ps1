@@ -252,7 +252,9 @@ $accurate = $gpu.GB -ge 7.5
 # Python, the NVIDIA libraries and the models, plus room to unpack them.
 # A first install on a nearly full disk otherwise stopped halfway with a
 # raw download error; a second run skips what is already there.
-$neededGB = if ($accurate) { 12 } else { 7 }
+# Leave room for a later model revision even when Windows needs a separate copy.
+$copyGB = if ($accurate) { 5 } else { 2 }
+$neededGB = $copyGB + $(if ($accurate) { 12 } else { 7 })
 $modelDownloadGB = if ($accurate) { '4.6' } else { '1.6' }
 if (-not (Test-Path (Join-Path $Dir 'venv'))) {
     $freeGB = [math]::Round((Get-PSDrive -Name $Dir.Substring(0, 1)).Free / 1GB, 1)
@@ -275,11 +277,49 @@ New-Item -Force -ItemType Directory $Dir | Out-Null
 $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $trusted = @($userSid, 'S-1-5-18', 'S-1-5-32-544')
 function CheckOwner($item) {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Choose a folder without links: $item" }
     $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
     if ($owner -notin $trusted) { throw "The folder or a file in it has a different owner. Choose another folder for Ozen." }
 }
-CheckOwner (Get-Item -LiteralPath $Dir -Force)
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class OzenPath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+    public static string Final(string path) {
+        using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid) throw new Win32Exception();
+            var result = new StringBuilder(32768);
+            uint length = GetFinalPathNameByHandle(file, result, (uint)result.Capacity, 0);
+            if (length == 0 || length >= result.Capacity) throw new Win32Exception();
+            return result.ToString();
+        }
+    }
+}
+'@
+$root = Get-Item -LiteralPath $Dir -Force
+if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Choose an installation folder that is not a link." }
+$inside = [OzenPath]::Final($root.FullName).TrimEnd('\') + '\'
+function CheckTree($folder) {
+    foreach ($entry in (Get-ChildItem -LiteralPath $folder -Force)) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            $destination = [OzenPath]::Final($entry.FullName)
+            if (!$destination.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "A link leads outside the Ozen folder. Choose another installation folder."
+            }
+            continue
+        }
+        CheckOwner $entry
+        if ($entry.PSIsContainer) { CheckTree $entry.FullName }
+    }
+}
+CheckOwner $root
 $children = @(Get-ChildItem -LiteralPath $Dir -Force)
 if ($children.Count -and !($children.Name -match '^(run\.cmd|\.ozen-install|ozen_server\.py|python-installer\.exe|python|pairing-code)$')) {
     throw "Please choose an empty folder or an existing Ozen installation."
@@ -292,7 +332,7 @@ foreach ($sid in $trusted) {
 }
 Set-Acl -LiteralPath $Dir -AclObject $acl
 if ($children.Count) {
-    Get-ChildItem -LiteralPath $Dir -Recurse -Force | ForEach-Object { CheckOwner $_ }
+    CheckTree $Dir
     icacls "$Dir\*" /reset /T /L | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not set permissions in $Dir." }
 }

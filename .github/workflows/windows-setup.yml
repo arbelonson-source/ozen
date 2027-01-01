@@ -30,7 +30,7 @@ jobs:
         shell: powershell
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --dry-run -r server\requirements.txt nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+          python -m pip install --dry-run --ignore-installed --report "$env:RUNNER_TEMP\packages.json" -r server\requirements.txt nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
           if ($LASTEXITCODE -ne 0) { throw 'requirements.txt does not resolve' }
       - name: Analyze the scripts
         shell: powershell
@@ -122,6 +122,33 @@ jobs:
           Expect ($log.Contains('DRY RUN: the server is not started and not waited for')) 'big card: setup.log has the wait step'
           Expect (-not $log.Contains($code1.Trim())) 'big card: setup.log does not contain the pairing code'
 
+          $packages = (Get-Content -Raw "$env:RUNNER_TEMP\packages.json" | ConvertFrom-Json).install
+          $hub = ($packages.metadata | Where-Object { $_.name -match '^huggingface[-_]hub$' }).version
+          if (!$hub) { throw 'No Hub version in the installation plan' }
+          $python = "$big\venv\Scripts\python.exe"
+          & $python -m pip install --quiet "huggingface-hub==$hub"
+          if ($LASTEXITCODE) { throw 'Could not install the resolved cache library' }
+          $model = "$big\hf\hub\models--sample--speech"
+          @'
+          import sys
+          from pathlib import Path
+          from huggingface_hub.file_download import _create_symlink
+          model = Path(sys.argv[1])
+          blob = model / "blobs" / "sample"
+          blob.parent.mkdir(parents=True)
+          blob.write_bytes(b"sample")
+          dest = model / "snapshots" / "first" / "model.bin"
+          dest.parent.mkdir(parents=True)
+          _create_symlink(str(blob), str(dest), new_blob=False)
+          assert dest.is_symlink() and dest.read_bytes() == b"sample"
+          '@ | & $python - $model
+          if ($LASTEXITCODE) { throw 'Could not prepare the linked cache' }
+          $outside = Join-Path $env:RUNNER_TEMP 'outside.txt'
+          Set-Content $outside 'sample'
+          New-Item -ItemType SymbolicLink -Path "$model\other" -Target $outside | Out-Null
+          $r = Run 'Check cache location' $big
+          Expect ($r.Code -ne 0 -and $r.Out -match 'outside the Ozen folder') 'cache stays inside the installation'
+          [IO.File]::Delete("$model\other")
           icacls "$big\VERSION" /grant '*S-1-5-32-545:M' | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare permissions check' }
           $r = Run 'Second run keeps the pairing code' $big
@@ -216,6 +243,24 @@ jobs:
           @'
           from pathlib import Path
           from time import sleep
+          from unittest.mock import patch
+          import shutil
+          from huggingface_hub.file_download import _create_symlink
+          model = Path("hf/hub/models--sample--speech")
+          current = model / "snapshots/first/model.bin"
+          assert current.is_symlink() and current.read_bytes() == b"sample"
+          with patch("os.symlink", side_effect=PermissionError()):
+              for new in (False, True):
+                  revision = model / "snapshots" / ("new" if new else "reused")
+                  shutil.rmtree(revision, ignore_errors=True)
+                  revision.mkdir()
+                  source = model / "blobs" / ("fresh" if new else "sample")
+                  if new:
+                      source.write_bytes(b"sample")
+                  target = revision / "model.bin"
+                  _create_symlink(str(source), str(target), new_blob=new)
+                  assert not target.is_symlink() and target.read_bytes() == b"sample"
+          assert current.read_bytes() == b"sample"
           Path("started").touch()
           sleep(90)
           '@ | Set-Content -Encoding ascii "$Dir\ozen_server.py"

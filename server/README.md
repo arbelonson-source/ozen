@@ -44,9 +44,9 @@ takes precedence. Renaming the folder can change the version shown.
 ## Running it on Windows
 
 Use Windows 10 or 11 with the NVIDIA driver and a GTX 16-series or
-RTX 20-series card or newer. With 6 GB of graphics memory, allow 7 GB of
+RTX 20-series card or newer. With 6 GB of graphics memory, allow 9 GB of
 free disk space. With 8 GB or more, setup automatically adds the more
-accurate model for finished lines and needs 12 GB free. The Windows
+accurate model for finished lines and needs 17 GB free. This includes room for a later model copy. The Windows
 installer requires a supported card.
 
 Download [Ozen-Home-Setup.cmd](https://github.com/arbelonson-source/ozen/releases/latest/download/Ozen-Home-Setup.cmd)
