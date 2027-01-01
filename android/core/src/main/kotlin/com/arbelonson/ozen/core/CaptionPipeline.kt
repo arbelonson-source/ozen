@@ -3411,7 +3411,8 @@ class CaptionPipeline(
             val added = final[j]
             val period = raw[j - 1].last() == '.'
             val title = period && left in listOf("mr", "mrs", "ms", "dr", "prof")
-            val marker = j == lineStart + 1 && period && left.isNotEmpty() && left.all(Char::isDigit)
+            val marker = j == lineStart + 1 && period && left.isNotEmpty() && left.all(Char::isDigit) &&
+                added !in listOf("yes", "no", "כן", "לא")
             val number = left.any(Char::isDigit) || NumberWordProfile.isCountingWordInAnyLanguage(left)
             val unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
             val courtesy = left in listOf("yes", "no", "כן", "לא") && added in listOf("please", "thanks", "בבקשה", "תודה")
