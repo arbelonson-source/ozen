@@ -8,7 +8,6 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -39,7 +38,7 @@ class MarkedAudioDeletionSharedCasesTest {
             try {
                 runCatching { check(case, folder) }.exceptionOrNull()?.let { "${case.text("note")}: $it" }
             } finally {
-                File(folder, "clips").setRights(all = true)
+                for (name in listOf("clips", "history")) File(folder, name).setRights(all = true)
                 folder.deleteRecursively()
             }
         }
@@ -105,6 +104,8 @@ class MarkedAudioDeletionSharedCasesTest {
         if (blocked != null) beside(blocked).setRights(all = false)
         val unreadable = case["unreadable"]?.jsonPrimitive?.boolean == true
         if (unreadable) sound.setRights(all = false, look = false)
+        val wordsStuck = case["wordsStuck"]?.jsonPrimitive?.boolean == true
+        if (wordsStuck) history.setRights(all = false)
 
         val action = case.text("action")
         val ended = case["ended"]?.jsonPrimitive?.boolean == true
@@ -134,7 +135,8 @@ class MarkedAudioDeletionSharedCasesTest {
                 }
             }
         }
-        if (unreadable && action == "delete") assertFailsWith<IOException> { act() } else act()
+        act()
+        if (wordsStuck) history.setRights(all = true)
         if (ended) openAgain()
         for ((clip, write) in held) {
             assertNull(write(), "written after its conversation went")
@@ -153,6 +155,10 @@ class MarkedAudioDeletionSharedCasesTest {
             writer.saveNow(record(ids.getValue("B"), now - 1.5 * day, now - day, starred = false))
             check("once there is room", left, words, warning = false)
         }
+        if (wordsStuck) {
+            act()
+            check("done again", listOf(1), listOf("B"), warning = false)
+        }
         if (blocked == null && !unreadable) return
 
         openAgain()
@@ -161,8 +167,6 @@ class MarkedAudioDeletionSharedCasesTest {
         writer.deleteExpiredNow(HistoryRetention.Forever, now, emptySet(), journal, clips)
         check("with its rights back", left, words, warning = false)
         assertEquals(emptyList(), sound.list().orEmpty().filter { it.startsWith("deleted-") })
-        if (!unreadable || action == "all") return
-        act()
-        check("done again", listOf(1), listOf("B"), warning = false)
+        assertEquals(emptySet(), folder.list().orEmpty().toSet() - setOf("history", "clips", "journal.log"))
     }
 }

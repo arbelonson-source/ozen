@@ -76,6 +76,9 @@ struct MarkedAudioDeletionSharedCasesTests {
         let unreadable = item["unreadable"] as? Bool == true
         var all = zip(saved, try saved.map { try Data(contentsOf: $0) }).map { ($0, $1) }
         if unreadable { try setRights(0, on: sound) }
+        let wordsStuck = item["wordsStuck"] as? Bool == true
+        if wordsStuck { try setRights(0o500, on: history) }
+        defer { try? setRights(0o700, on: history) }
 
         let action = item["action"] as! String
         func act() throws {
@@ -87,11 +90,8 @@ struct MarkedAudioDeletionSharedCasesTests {
                 if item["ended"] == nil { _ = clips.deleteAll() }
             }
         }
-        if unreadable, action == "delete" {
-            #expect(throws: (any Error).self, note) { try act() }
-        } else {
-            try act()
-        }
+        try act()
+        if wordsStuck { try setRights(0o700, on: history) }
         if item["ended"] != nil {
             (store, writer, clips) = open()
             writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
@@ -120,6 +120,10 @@ struct MarkedAudioDeletionSharedCasesTests {
             writer.saveNow(record(ids["B"]!, from: now - 1.5 * day, to: now - day, starred: false))
             check("once there is room", left: left, words: words, warning: false)
         }
+        if wordsStuck {
+            try act()
+            check("done again", left: [1], words: ["B"], warning: false)
+        }
         guard blocked != nil || unreadable else { return }
 
         (store, writer, clips) = open()
@@ -128,9 +132,7 @@ struct MarkedAudioDeletionSharedCasesTests {
         try setRights(0o700, on: sound)
         writer.deleteExpiredNow(retention: .forever, now: now, protecting: [], journal: journal, clips: clips)
         check("with its rights back", left: left, words: words, warning: false)
-        #expect(try Set(files.contentsOfDirectory(atPath: sound.path).filter { $0.hasPrefix("deleted-") }).isEmpty, note)
-        guard unreadable, action != "all" else { return }
-        try act()
-        check("done again", left: [1], words: ["B"], warning: false)
+        #expect(try files.contentsOfDirectory(atPath: sound.path).filter { $0.hasPrefix("deleted-") } == [], note)
+        #expect(try Set(files.contentsOfDirectory(atPath: folder.path)).subtracting(["history", "clips", "journal.log"]) == [], note)
     }
 }

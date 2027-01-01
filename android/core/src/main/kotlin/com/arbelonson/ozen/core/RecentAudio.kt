@@ -85,13 +85,14 @@ class RecentAudio(seconds: Double, sampleRate: Double) {
  * `deleted-…`. What lies in such a folder is nobody's: it goes at once, or
  * at a later sweep when the phone refused or the app was ended.
  *
- * Delete all never waits for the sound: should the folder be unreadable, the
- * words go and [unfinished] keeps the request. Until it is carried out no
- * clip is written, so whatever lies here then is from before it.
+ * Words never wait for the sound: should the phone refuse to move it, they go
+ * and the request stays in a file beside the folder (see [owed]). Until that
+ * file is gone no clip is written that carrying it out would remove.
  */
 class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     private val starts = AtomicLong()
     private var setAsideFor = 0L
+    private val owedHere = HashSet<String>()
 
     /** The conversations deleted since the app opened: a clip still waiting to be written must not bring the sound of one back. */
     private val deleted = HashSet<UUID>()
@@ -99,7 +100,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     /**
      * Delete all begins: what was marked until now goes, and what is marked
      * from now on stays. For the main thread, as the next conversation
-     * starts, so it only counts. [setAside] does the work.
+     * starts, so it only counts. [catchUp] does the work.
      */
     fun startOver() {
         starts.incrementAndGet()
@@ -110,19 +111,22 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     fun pendingSave(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): () -> File? {
         if (samples.isEmpty()) return { null }
         val atMark = starts.get()
-        return {
-            synchronized(this) {
-                if (atMark == starts.get()) save(samples, sampleRate, at, conversation) else null
-            }
-        }
+        return { write(samples, sampleRate, at, conversation, atMark) }
     }
 
     /** [conversation] is the one the sound was heard in. */
+    fun save(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): File? =
+        pendingSave(samples, sampleRate, at, conversation)()
+
     @Synchronized
-    fun save(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID? = null): File? {
-        if (samples.isEmpty() || conversation in deleted || !setAside()) return null
+    private fun write(samples: FloatArray, sampleRate: Int, at: Instant, conversation: UUID?, atMark: Long): File? {
+        if (conversation in deleted) return null
         emptyTrash()
-        val folder = conversation?.let { File(directory, it.toString().uppercase(Locale.ROOT)) } ?: directory
+        val owed = owed() ?: return null
+        // Only now: a Delete all that began meanwhile may have been carried
+        // out just above, and nothing would remove an older mark after that.
+        if (atMark != starts.get() || ALL in owed || conversation?.let(::nameOf) in owed) return null
+        val folder = conversation?.let { File(directory, nameOf(it)) } ?: directory
         val file = File(folder, "problem-${nameFormatter().format(at.atZone(ZoneId.systemDefault()))}.wav")
         try {
             folder.mkdirs()
@@ -137,6 +141,8 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     }
 
     private fun isClip(file: File): Boolean = file.name.startsWith("problem-") && file.name.endsWith(".wav")
+
+    private fun nameOf(conversation: UUID): String = conversation.toString().uppercase(Locale.ROOT)
 
     private fun isConversation(file: File): Boolean = isId(file.name)
 
@@ -189,23 +195,81 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
         false
     }
 
-    /** Takes a conversation's sound out of use before its words go. False when it can't be moved: then the words must stay too. */
-    @Synchronized
-    internal fun discard(conversation: UUID): Boolean {
-        if (!moveToTrash(File(directory, conversation.toString().uppercase(Locale.ROOT)))) return false
-        deleted += conversation
-        return true
+    private fun request(what: String) = File(directory.absoluteFile.parentFile, "${directory.name}.delete-$what")
+
+    /**
+     * The deletions still to be carried out: [ALL], or the ID of one
+     * conversation. Each is a file beside the folder, and kept in memory
+     * should the phone refuse the file. Null when the phone can't tell.
+     */
+    private fun owed(): Set<String>? {
+        val beside = request("").parentFile
+        val names = try {
+            if (Files.notExists(beside.toPath())) emptyList() else beside.list()?.toList()
+        } catch (_: SecurityException) {
+            null
+        } ?: return null
+        return owedHere + names.filter { it.startsWith(request("").name) }.map { it.removePrefix(request("").name) }.filter { it == ALL || isId(it) }
     }
 
-    /** Its words could not be removed after all, so it can be marked again. */
+    private fun owe(what: String) {
+        owedHere += what
+        try {
+            request(what).createNewFile()
+        } catch (_: IOException) {
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun settle(what: String): Boolean = try {
+        Files.deleteIfExists(request(what).toPath())
+        owedHere -= what
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /**
+     * Carries out the deletions still owed, and returns what is left of
+     * them. Also the first step of a Delete all that has begun (see
+     * [startOver]), before any words go.
+     */
+    @Synchronized
+    internal fun catchUp(): Set<String>? {
+        val start = starts.get()
+        if (setAsideFor != start || owed()?.contains(ALL) == true) {
+            val entries = entries(directory)
+            entries.orEmpty().filter(::isClip).forEach(::deleteFile)
+            val moved = entries != null && entries.filter(::isConversation).map { moveToTrash(it.name) }.all { it }
+            if (moved) settle(ALL) else owe(ALL)
+            setAsideFor = start
+        }
+        for (id in owed().orEmpty() - ALL) if (moveToTrash(id)) settle(id)
+        return owed()
+    }
+
+    /** Takes a conversation's sound out of use before its words go. */
+    @Synchronized
+    internal fun discard(conversation: UUID) {
+        deleted += conversation
+        if (!moveToTrash(nameOf(conversation))) owe(nameOf(conversation))
+    }
+
+    /** Its words could not be removed after all: its sound comes back, and it can be marked again. */
     @Synchronized
     internal fun restore(conversation: UUID) {
-        deleted -= conversation
+        val name = nameOf(conversation)
+        move(TRASH + name, name)
+        if (settle(name)) deleted -= conversation
     }
 
-    private fun moveToTrash(folder: File): Boolean = try {
+    private fun moveToTrash(name: String): Boolean = move(name, TRASH + name)
+
+    private fun move(from: String, to: String): Boolean = try {
         if (Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) {
-            Files.move(folder.toPath(), File(directory, TRASH + UUID.randomUUID()).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            Files.move(File(directory, from).toPath(), File(directory, to).toPath(), StandardCopyOption.ATOMIC_MOVE)
         }
         true
     } catch (_: NoSuchFileException) {
@@ -219,10 +283,11 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     /** Removes what is nobody's any more: the sound of deleted conversations and copies of writes that were cut short. False when some of it stays. */
     @Synchronized
     internal fun emptyTrash(): Boolean {
-        if (!setAside()) return false
+        val settled = catchUp()?.isEmpty() == true
         val entries = entries(directory) ?: return false
-        val copies = (listOf(directory) + entries.filter(::isConversation)).flatMap(PrivateFileWrites::leftovers)
-        return (entries.filter(::isTrash).map(::deleteTree) + copies.map(::deleteFile)).all { it }
+        val folders = entries.filter { isConversation(it) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
+        val copies = (listOf(directory) + folders).flatMap(PrivateFileWrites::leftovers)
+        return (entries.filter(::isTrash).map(::deleteTree) + copies.map(::deleteFile)).all { it } && settled
     }
 
     private fun deleteTree(folder: File): Boolean = try {
@@ -240,25 +305,7 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
     // An unreadable folder must leave Delete all available for another try.
     fun hasPendingDeletion(): Boolean {
         val entries = entries(directory) ?: return true
-        return unfinished.exists() || entries.any { isClip(it) || isConversation(it) || isTrash(it) } || PrivateFileWrites.leftovers(directory).isNotEmpty()
-    }
-
-    private val unfinished = File(directory.absoluteFile.parentFile, "${directory.name}.delete-all")
-
-    /** The first step of Delete all, before any words go. What can't be moved now is moved before anything else is done here. */
-    @Synchronized
-    internal fun setAside(): Boolean {
-        val start = starts.get()
-        if (setAsideFor == start && !unfinished.exists()) return true
-        val entries = entries(directory)
-        entries.orEmpty().filter(::isClip).forEach(::deleteFile)
-        val moved = entries != null && entries.filter(::isConversation).map(::moveToTrash).all { it }
-        try {
-            if (moved) unfinished.delete() else unfinished.createNewFile()
-        } catch (_: IOException) {
-        }
-        if (moved) setAsideFor = start
-        return moved
+        return owed()?.isEmpty() != true || entries.any { isClip(it) || isConversation(it) || isTrash(it) } || PrivateFileWrites.leftovers(directory).isNotEmpty()
     }
 
     /**
@@ -301,5 +348,6 @@ class ProblemAudioStore(val directory: File, val keep: Int = 5) {
 
     private companion object {
         const val TRASH = "deleted-"
+        const val ALL = "all"
     }
 }

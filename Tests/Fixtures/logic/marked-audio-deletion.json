@@ -1,5 +1,5 @@
 {
- "about": "Cases for the sound clips marked problems keep when saved conversations are deleted, read by OzenKitTests (MarkedAudioDeletionSharedCasesTests, Swift) and core MarkedAudioDeletionSharedCasesTest (Kotlin). Times are days before now. A conversation is startedDaysAgo and endedDaysAgo, and starred ones are kept by automatic deletion. A clip belongs to the conversation named in of; null is an older clip saved without one. Before the action: blocked makes the folder that conversation's clips are in read-only, so they cannot be removed; unreadable takes every right from the whole clip folder; cutShort leaves the copy an interrupted write leaves beside that conversation's clips; waiting is a conversation with a newer version the phone had no room to save. The action is delete (one conversation by hand), expire (everything older than retentionDays) or all. held clips were marked before it and are written only after it: they never appear, nor does a folder for them. during clips are marked in the next conversation as delete all begins: they always stay. ended means the app is ended once delete all has removed the words, and opened again. left is the clips still there, by their place in clips, each with the sound it was saved with. words is the conversations still in History. warning is whether History says a deletion failed. A blocked or unreadable case then restarts with the folder as it was, which still warns, and again with its rights back: after one more sweep by age set to never, and for a conversation that stayed whole the same action once more, nothing of what was deleted is left and the warning ends.",
+ "about": "Cases for the sound clips marked problems keep when saved conversations are deleted, read by OzenKitTests (MarkedAudioDeletionSharedCasesTests, Swift) and core MarkedAudioDeletionSharedCasesTest (Kotlin). Times are days before now. A conversation is startedDaysAgo and endedDaysAgo, and starred ones are kept by automatic deletion. A clip belongs to the conversation named in of; null is an older clip saved without one. Before the action: blocked makes the folder that conversation's clips are in read-only, so they cannot be removed; unreadable takes every right from the whole clip folder; wordsStuck makes the folder with the saved conversations read-only; cutShort leaves the copy an interrupted write leaves beside that conversation's clips; waiting is a conversation with a newer version the phone had no room to save. The action is delete (one conversation by hand), expire (everything older than retentionDays) or all. held clips were marked before it and are written only after it: they never appear, nor does a folder for them. during clips are marked in the next conversation as delete all begins: they always stay. ended means the app is ended once delete all has removed the words, and opened again. left is the clips still there, by their place in clips, each with the sound it was saved with. words is the conversations still in History. warning is whether History says a deletion failed. A blocked or unreadable case then restarts with the folder as it was, which still warns, and again with its rights back: after one more sweep by age set to never, nothing of what was deleted is left and the warning ends. A wordsStuck case does the action once more with its rights back, and then A is gone with its clip.",
  "retentionDays": 30,
  "cases": [
   {
@@ -147,7 +147,7 @@
    "warning": false
   },
   {
-   "note": "with an unreadable clip folder one conversation stays whole, and goes with its clip once the folder can be read",
+   "note": "with an unreadable clip folder one conversation still loses its words, and its clip goes once the folder can be read",
    "conversations": [
     {"name": "A", "startedDaysAgo": 3, "endedDaysAgo": 2, "starred": false},
     {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
@@ -156,18 +156,31 @@
    "unreadable": true,
    "action": "delete",
    "delete": "A",
-   "left": [0, 1],
-   "words": ["A", "B"],
-   "warning": false
+   "left": [1],
+   "words": ["B"],
+   "warning": true
   },
   {
-   "note": "with an unreadable clip folder an expired conversation stays whole and shows as failed",
+   "note": "with an unreadable clip folder an expired conversation still loses its words, and its clip goes once the folder can be read",
    "conversations": [
     {"name": "A", "startedDaysAgo": 31, "endedDaysAgo": 30.01, "starred": false},
     {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
    ],
    "clips": [{"of": "A", "daysAgo": 29.99}, {"of": "B", "daysAgo": 1.2}],
    "unreadable": true,
+   "action": "expire",
+   "left": [1],
+   "words": ["B"],
+   "warning": true
+  },
+  {
+   "note": "an expired conversation whose words can't be removed keeps its clip with them, and both go at the next sweep",
+   "conversations": [
+    {"name": "A", "startedDaysAgo": 31, "endedDaysAgo": 30.01, "starred": false},
+    {"name": "B", "startedDaysAgo": 1.5, "endedDaysAgo": 1, "starred": false}
+   ],
+   "clips": [{"of": "A", "daysAgo": 29.99}, {"of": "B", "daysAgo": 1.2}],
+   "wordsStuck": true,
    "action": "expire",
    "left": [0, 1],
    "words": ["A", "B"],

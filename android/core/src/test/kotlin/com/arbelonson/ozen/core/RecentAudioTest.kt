@@ -3,10 +3,12 @@ package com.arbelonson.ozen.core
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -265,9 +267,68 @@ class RecentAudioTest {
         }
         Files.createSymbolicLink(File(trash, "link").toPath(), outside.toPath())
         Files.createSymbolicLink(File(directory, "deleted-${UUID.randomUUID()}").toPath(), outside.toPath())
+        val linked = UUID.randomUUID().toString().uppercase()
+        Files.createSymbolicLink(File(directory, linked).toPath(), outside.toPath())
+        val copy = File(outside, "private-9.tmp").also { it.writeText("kept") }
         assertTrue(store.emptyTrash())
-        assertEquals(listOf("deleted-things"), directory.list()?.toList())
+        assertEquals(setOf("deleted-things", linked), directory.list()?.toSet())
         for (folder in listOf(outside, other)) assertEquals("kept", File(folder, "file").readText())
+        assertTrue(copy.exists())
+    }
+
+    @Test
+    fun `no new clip is kept until the request of a delete all is gone, so no later sweep takes one`() {
+        val directory = File(newClipDirectory(), "clips")
+        val store = ProblemAudioStore(directory)
+        fun save(seconds: Double) = store.save(floats(0.1f), 16_000, at(1_790_000_000.0 + seconds), UUID.randomUUID())
+        fun setRights(folder: File, all: Boolean, look: Boolean = true) {
+            folder.setReadable(look)
+            folder.setExecutable(look)
+            folder.setWritable(all)
+        }
+        assertNotNull(save(0.0))
+        try {
+            setRights(directory, all = false, look = false)
+            assertFailsWith<IOException> { store.deleteAll() }
+            setRights(directory, all = true)
+            setRights(directory.parentFile, all = false)
+            assertNull(save(1.0))
+            assertFalse(store.emptyTrash())
+            assertTrue(store.hasPendingDeletion())
+            assertEquals(emptyList(), directory.list()?.toList())
+        } finally {
+            setRights(directory.parentFile, all = true)
+            setRights(directory, all = true)
+        }
+        val kept = assertNotNull(save(2.0))
+        assertTrue(store.emptyTrash())
+        assertEquals(listOf(kept), store.clips())
+    }
+
+    @Test
+    fun `an older mark keeps no sound when delete all begins while its write is cleaning up`() {
+        var pause: (() -> Unit)? = null
+        // The store asks for the folder's path first when it cleans up: the write stops there.
+        val directory = object : File(newClipDirectory().path) {
+            override fun toPath(): Path {
+                val stop = pause
+                pause = null
+                stop?.invoke()
+                return super.toPath()
+            }
+        }
+        val store = ProblemAudioStore(directory)
+        val writer = TranscriptHistoryWriter(TranscriptHistoryStore(newClipDirectory()))
+        store.startOver()
+        val older = store.pendingSave(floats(0.4f), 16_000, at(1_790_000_000.0), UUID.randomUUID())
+        var mainThread: Thread? = null
+        pause = { mainThread = thread { store.startOver() }.also { it.join(5_000) } }
+        older()
+        assertFalse(assertNotNull(mainThread).isAlive)
+        val newer = assertNotNull(store.pendingSave(floats(0.8f), 16_000, at(1_790_000_001.0), UUID.randomUUID())())
+        writer.deleteAllInTurn(store)()
+        store.finishDeleteAll()
+        assertEquals(listOf(newer), store.clips())
     }
 
     @Test

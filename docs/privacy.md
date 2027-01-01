@@ -251,11 +251,11 @@ sharing a report. Delete any problem clip separately.
 
 **In development.** Deleting one conversation, by hand or by its age, also
 deletes the sound clips from problems marked in it. If the phone can’t
-finish, History says **Deletion failed** and Ozen tries again later. If it
-can’t open the folder with the clips, the conversation stays so you can
-try again. Clips saved by earlier versions don’t say which conversation
-they came from. They stay until you delete them, use **Delete all**, five
-newer clips replace them, or they pass the automatic deletion limit.
+remove a clip, the words still go, History says **Deletion failed** and
+Ozen tries again later. Clips saved by earlier versions don’t say which
+conversation they came from. They stay until you delete them, use
+**Delete all**, five newer clips replace them, or they pass the automatic
+deletion limit.
 
 The rest of the journal has no delete button. Deleting the app removes its
 files, but Keychain items can remain on Apple devices. Delete the keys and

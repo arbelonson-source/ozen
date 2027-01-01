@@ -623,7 +623,7 @@ class TranscriptHistoryWriter(
      * clip could outlive the words. When that fails the words still go.
      */
     fun deleteAllInTurn(clips: ProblemAudioStore? = null): () -> Unit = queue.queued {
-        clips?.setAside()
+        clips?.catchUp()
         lastWritten.record = null
         pendingSaves.records.clear()
         store.deleteAll()

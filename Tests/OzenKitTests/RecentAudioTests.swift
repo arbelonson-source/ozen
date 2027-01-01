@@ -218,9 +218,40 @@ struct RecentAudioTests {
         for made in [outside, trash, other] { try Data([1]).write(to: made.appendingPathComponent("file")) }
         try files.createSymbolicLink(at: trash.appendingPathComponent("link"), withDestinationURL: outside)
         try files.createSymbolicLink(at: store.directory.appendingPathComponent("deleted-\(UUID().uuidString)"), withDestinationURL: outside)
+        let linked = UUID().uuidString
+        try files.createSymbolicLink(at: store.directory.appendingPathComponent(linked), withDestinationURL: outside)
+        let copy = outside.appendingPathComponent(".dat.nosync0a1b.Xy12Zq")
+        try Data([1]).write(to: copy)
         #expect(store.emptyTrash())
-        #expect(try files.contentsOfDirectory(atPath: store.directory.path) == ["deleted-things"])
+        #expect(try Set(files.contentsOfDirectory(atPath: store.directory.path)) == ["deleted-things", linked])
         for kept in [outside, other] { #expect(files.fileExists(atPath: kept.appendingPathComponent("file").path)) }
+        #expect(files.fileExists(atPath: copy.path))
+    }
+
+    @Test("no new clip is kept until the request of a delete all is gone, so no later sweep takes one")
+    func requestThatStays() throws {
+        let folder = TemporaryFolder("ozen-clip-request")
+        let store = ProblemAudioStore(directory: folder.url.appendingPathComponent("clips", isDirectory: true))
+        func setRights(_ rights: Int, _ url: URL) throws {
+            try FileManager.default.setAttributes([.posixPermissions: rights], ofItemAtPath: url.path)
+        }
+        defer { for url in [folder.url, store.directory] { try? setRights(0o700, url) } }
+        func save(_ seconds: TimeInterval) -> URL? {
+            store.save([0.1], sampleRate: 16_000, at: Date(timeIntervalSince1970: 1_790_000_000 + seconds), conversation: UUID())
+        }
+        try #require(save(0) != nil)
+        try setRights(0, store.directory)
+        #expect(!store.deleteAll())
+        try setRights(0o700, store.directory)
+        try setRights(0o500, folder.url)
+        #expect(save(1) == nil)
+        #expect(!store.emptyTrash())
+        #expect(store.hasPendingDeletion())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path) == [])
+        try setRights(0o700, folder.url)
+        let kept = try #require(save(2))
+        #expect(store.emptyTrash())
+        #expect(store.clips().map(\.path) == [kept.path])
     }
 
     @Test("a copy left by a write that was cut short is gone after the next mark")

@@ -124,7 +124,8 @@ public final class SharedRecentAudio: @unchecked Sendable {
 private final class ProblemAudioGate: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     var deleted: Set<UUID> = []
-    var deletingAll = false
+    /// See `ProblemAudioStore.owed`.
+    var owed: Set<String> = []
 
     func inTurn<T>(_ body: () -> T) -> T { lock.withLock(body) }
 }
@@ -137,9 +138,9 @@ private final class ProblemAudioGate: @unchecked Sendable {
 /// `deleted-…`. What lies in such a folder is nobody's: it goes at once, or
 /// at a later sweep when the phone refused or the app was ended.
 ///
-/// Delete all never waits for the sound: should the folder be unreadable,
-/// the words go and `unfinished` keeps the request. Until it is carried out
-/// no clip is written, so whatever lies here then is from before it.
+/// Words never wait for the sound: should the phone refuse to move it, they
+/// go and the request stays in a file beside the folder (see `owed`). Until
+/// that file is gone no clip is written that carrying it out would remove.
 public struct ProblemAudioStore: Sendable {
     public let directory: URL
     public let keep: Int
@@ -156,8 +157,8 @@ public struct ProblemAudioStore: Sendable {
         guard !samples.isEmpty else { return nil }
         return gate.inTurn {
             if let conversation, gate.deleted.contains(conversation) { return nil }
-            guard !isDeletingAll || setAside() else { return nil }
             emptyTrash()
+            guard let owed = owed(), owed.isDisjoint(with: [Self.all, conversation?.uuidString ?? Self.all]) else { return nil }
             let folder = conversation.map(folder(of:)) ?? directory
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             excludeFromBackup(directory)
@@ -243,24 +244,67 @@ public struct ProblemAudioStore: Sendable {
         }
     }
 
-    /// Takes a conversation's sound out of use before its words go. False
-    /// when it can't be moved: then the words must stay too.
-    func discard(_ conversation: UUID) -> Bool {
-        gate.inTurn {
-            guard moveToTrash(folder(of: conversation)) else { return false }
-            gate.deleted.insert(conversation)
-            return true
+    private static let all = "all"
+
+    private func request(_ what: String) -> URL {
+        directory.deletingLastPathComponent().appendingPathComponent("\(directory.lastPathComponent).delete-\(what)", isDirectory: false)
+    }
+
+    /// The deletions still to be carried out: `all`, or the ID of one
+    /// conversation. Each is a file beside the folder, and kept in memory
+    /// should the phone refuse the file. Nil when the phone can't tell.
+    private func owed() -> Set<String>? {
+        let prefix = request("").lastPathComponent
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path)
+            let found = names.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+            return gate.owed.union(found.filter { $0 == Self.all || Self.isConversation($0) })
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return gate.owed
+        } catch {
+            return nil
         }
     }
 
-    /// Its words could not be removed after all, so it can be marked again.
-    func restore(_ conversation: UUID) {
-        gate.inTurn { _ = gate.deleted.remove(conversation) }
+    private func owe(_ what: String) {
+        gate.owed.insert(what)
+        try? Data().write(to: request(what))
     }
 
-    private func moveToTrash(_ folder: URL) -> Bool {
-        let trash = directory.appendingPathComponent("deleted-\(UUID().uuidString)", isDirectory: true)
-        return rename(folder.path, trash.path) == 0 || errno == ENOENT || errno == ENOTDIR
+    private func settle(_ what: String) -> Bool {
+        guard unlink(request(what).path) == 0 || errno == ENOENT else { return false }
+        gate.owed.remove(what)
+        return true
+    }
+
+    /// Carries out the deletions still owed, and returns what is left of them.
+    private func catchUp() -> Set<String>? {
+        if owed()?.contains(Self.all) == true { setAside() }
+        for id in owed() ?? [] where id != Self.all {
+            if moveToTrash(id) { _ = settle(id) }
+        }
+        return owed()
+    }
+
+    /// Takes a conversation's sound out of use before its words go.
+    func discard(_ conversation: UUID) {
+        gate.inTurn {
+            gate.deleted.insert(conversation)
+            if !moveToTrash(conversation.uuidString) { owe(conversation.uuidString) }
+        }
+    }
+
+    /// Its words could not be removed after all: its sound comes back, and it can be marked again.
+    func restore(_ conversation: UUID) {
+        gate.inTurn {
+            let name = conversation.uuidString
+            rename(directory.appendingPathComponent("deleted-\(name)").path, folder(of: conversation).path)
+            if settle(name) { gate.deleted.remove(conversation) }
+        }
+    }
+
+    private func moveToTrash(_ name: String) -> Bool {
+        rename(directory.appendingPathComponent(name).path, directory.appendingPathComponent("deleted-\(name)").path) == 0 || errno == ENOENT || errno == ENOTDIR
     }
 
     /// Removes what is nobody's any more: the sound of deleted conversations
@@ -268,8 +312,8 @@ public struct ProblemAudioStore: Sendable {
     @discardableResult
     func emptyTrash() -> Bool {
         gate.inTurn {
-            guard !isDeletingAll || setAside(), let names = names(in: directory) else { return false }
-            var empty = true
+            var empty = catchUp()?.isEmpty == true
+            guard let names = names(in: directory) else { return false }
             for name in names where Self.isTrash(name) {
                 do { try FileManager.default.removeItem(at: directory.appendingPathComponent(name)) } catch { empty = false }
             }
@@ -283,37 +327,21 @@ public struct ProblemAudioStore: Sendable {
     }
 
     public func hasPendingDeletion() -> Bool {
-        isDeletingAll || names(in: directory)?.contains { Self.isClip($0) || Self.isConversation($0) || Self.isTrash($0) || Self.isAbandonedCopy($0) } != false
+        owed()?.isEmpty != true || names(in: directory)?.contains { Self.isClip($0) || Self.isConversation($0) || Self.isTrash($0) || Self.isAbandonedCopy($0) } != false
     }
-
-    private var unfinished: URL {
-        directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".delete-all", isDirectory: false)
-    }
-
-    private var isDeletingAll: Bool { gate.deletingAll || FileManager.default.fileExists(atPath: unfinished.path) }
 
     /// The first step of Delete all, before any words go. What can't be
     /// moved now is moved before anything else is done here.
-    @discardableResult
-    func setAside() -> Bool {
+    func setAside() {
         gate.inTurn {
             let names = names(in: directory)
             for name in names ?? [] where Self.isClip(name) { _ = deleteClip(directory.appendingPathComponent(name)) }
             var moved = names != nil
-            for folder in conversationFolders(names ?? []) {
-                if moveToTrash(folder) {
-                    _ = UUID(uuidString: folder.lastPathComponent).map { gate.deleted.insert($0) }
-                } else {
-                    moved = false
-                }
+            for name in names ?? [] {
+                guard let id = UUID(uuidString: name) else { continue }
+                if moveToTrash(name) { gate.deleted.insert(id) } else { moved = false }
             }
-            gate.deletingAll = !moved
-            if moved {
-                unlink(unfinished.path)
-            } else {
-                try? Data().write(to: unfinished)
-            }
-            return moved
+            if moved { _ = settle(Self.all) } else { owe(Self.all) }
         }
     }
 

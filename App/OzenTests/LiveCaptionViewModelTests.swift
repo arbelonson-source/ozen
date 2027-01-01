@@ -510,7 +510,7 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.problemKeptSound)
     }
 
-    @Test("marked sound the phone can't remove shows as a failed deletion and goes at the next sweep, and delete all removes the words even then", arguments: [false, true], [false, true])
+    @Test("marked sound the phone can't remove shows as a failed deletion and goes at the next sweep, and the words go even then", arguments: [false, true], [false, true])
     func blockedMarkedSoundIsRetried(deletingAll: Bool, unreadable: Bool) async throws {
         let files = FileManager.default
         let audio = FakeAudioCapturer()
@@ -547,14 +547,6 @@ struct LiveCaptionViewModelTests {
 
         if deletingAll {
             #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
-        } else if unreadable {
-            #expect(throws: (any Error).self) { try viewModel.deleteConversation(id: id) }
-            #expect(viewModel.historyStore.listSummaries().map(\.id) == [id])
-            #expect(viewModel.isCurrentConversation(id))
-            try unblock()
-            try viewModel.deleteConversation(id: id)
-            #expect(clips.clips().isEmpty && viewModel.historyStore.listSummaries().isEmpty)
-            return
         } else {
             try viewModel.deleteConversation(id: id)
         }

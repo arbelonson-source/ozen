@@ -1541,7 +1541,7 @@ class TranscriptHistoryStore(
         } catch (error: Exception) {
             throw IOException("Could not prepare journal cleanup", error)
         }
-        if (clips?.discard(id) == false) throw IOException("Could not set the marked sound aside")
+        clips?.discard(id)
         if (exists) {
             try {
                 Files.delete(file.toPath())
@@ -1668,11 +1668,7 @@ class TranscriptHistoryStore(
         val removed = mutableListOf<PendingCaptionRemovals.Target>()
         for (entry in expired) {
             val file = entry.file
-            if (entry.id != null && clips?.discard(entry.id) == false) {
-                failed = true
-                log("marked sound could not be set aside: ${file.name}")
-                continue
-            }
+            entry.id?.let { clips?.discard(it) }
             try {
                 Files.delete(file.toPath())
                 deleted += 1

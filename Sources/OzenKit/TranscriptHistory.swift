@@ -1853,10 +1853,7 @@ public struct TranscriptHistoryStore: Sendable {
             targets = [.init(stem: id.uuidString, summary: summary, next: next)]
             pending = try PendingCaptionRemovals(directory: directoryURL, journal: journal, adding: targets) { end(after: $0) }
         }
-        guard clips?.discard(id) != false else {
-            log("marked sound could not be set aside")
-            throw CocoaError(.fileWriteUnknown)
-        }
+        clips?.discard(id)
         memory.forget(url)
         removeLeftoverPatches(of: id)
         encodedLines.forget(id)
@@ -2000,11 +1997,7 @@ public struct TranscriptHistoryStore: Sendable {
         var removed: [PendingCaptionRemovals.Target] = []
         for file in expired {
             let url = file.url
-            if let id = file.id, clips?.discard(id) == false {
-                failed = true
-                log("marked sound could not be set aside: \(url.lastPathComponent)")
-                continue
-            }
+            if let id = file.id { clips?.discard(id) }
             do {
                 try FileManager.default.removeItem(at: url)
                 deleted += 1
