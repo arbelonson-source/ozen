@@ -292,11 +292,13 @@ internal fun ChannelNote(
             Column(
                 Modifier.weight(1f)
                     .clickable(onClickLabel = hint, role = Role.Button, onClick = open)
+                    // On the whole note: TalkBack doesn't take it from the text inside.
+                    .semantics { heading() }
                     .politeAfterAlerts(title, mergeDescendants = true, announce = announce)
                     .heightIn(min = OzenSpacing.MinTouch)
                     .wrapContentHeight().padding(start = 12.dp),
             ) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { heading() })
+                Text(title, style = MaterialTheme.typography.bodyMedium)
                 examples?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             BannerClose(tr("סגירה", "Close"), LocalContentColor.current) {
