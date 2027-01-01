@@ -5929,15 +5929,13 @@ class CaptionPipeline(
         val detector = soundDetector ?: return
         val run = runID
         val chosen = soundsOnlyChosen
-        if (chosen && otherAppWait.waiting) {
-            otherAppWait.resumed(now())
-            watchOtherAppHold()
-        }
+        if (chosen && otherAppWait.waiting) watchOtherAppHold()
         lateinit var fan: FlowAudioFanOut
         // Counted as the microphone hands chunks over, not as the classifier
         // takes them: a classifier slow for a few seconds is not a
         // microphone that stopped.
         val counted = source.onEach {
+            if (chosen && otherAppWait.waiting && otherAppHoldTask == null) watchOtherAppHold()
             soundsOnlyChunks += 1
             soundsOnlySilence.heard(it, systemInterrupted)
         }
@@ -5980,7 +5978,12 @@ class CaptionPipeline(
                 if (fanOut !== fan) return@launch
                 soundsOnlyMicrophoneSilent = soundsOnlySilence.isSilent
                 val count = soundsOnlyChunks
-                if (count != seen || systemInterrupted) {
+                val parked = audio.waitingForMicrophone
+                if (parked) {
+                    otherAppHoldTask?.cancel()
+                    otherAppHoldTask = null
+                }
+                if (count != seen || systemInterrupted || parked) {
                     if (count != seen) soundsOnlyOutLong = false
                     seen = count
                     quiet = 0
@@ -6034,16 +6037,18 @@ class CaptionPipeline(
     }
 
     private fun watchOtherAppHold() {
+        otherAppWait.resumed(now())
         otherAppHoldTask?.cancel()
         otherAppHoldTask = scope.launch {
             delay((OtherAppWait.HOLD_SECONDS + 0.5).seconds)
+            if (audio.waitingForMicrophone) otherAppHoldTask = null
             if (systemInterrupted || !isListeningForSoundsOnly) return@launch
             if (endOtherAppWaitIfHeld()) onPhaseChange?.invoke(phase)
         }
     }
 
     private fun endOtherAppWaitIfHeld(): Boolean {
-        if (!otherAppWait.held(now())) return false
+        if (otherAppHoldTask == null || audio.waitingForMicrophone || !otherAppWait.held(now())) return false
         soundsOnlyAttempts = 0
         logEvent(PipelineEvent.Kind.PhoneCall(false))
         return true

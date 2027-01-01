@@ -60,6 +60,7 @@ private suspend fun hop() {
  * assert on ordering (e.g. "inputs were listed before the engine loaded").
  */
 class FakeAudioCapturer : AudioCapturing {
+    override var waitingForMicrophone = false
     override var availableInputs: List<AudioInputDescriptor> = listOf(
         AudioInputDescriptor(uid = "builtin", portName = "iPhone Microphone", portType = AudioPortType.BuiltInMic),
     )

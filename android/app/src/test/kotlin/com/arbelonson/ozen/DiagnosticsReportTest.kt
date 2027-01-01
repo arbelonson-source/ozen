@@ -93,6 +93,11 @@ class DiagnosticsReportTest {
     )
 
     @Test
+    fun interruptionReportWhenNoneSeen() {
+        assertTrue("last interruption: -" in DiagnosticsReport.text(facts()).lines())
+    }
+
+    @Test
     fun `the report says whether the lock screen captions are on, allowed by Android and showing`() {
         val off = AppSettings.default.copy().apply { display = display.copy(lockScreenCaptions = false) }
         assertTrue("lock screen: setting true allowed by Android: true showing: true" in DiagnosticsReport.text(facts(lockScreenShowing = true)).lines())
@@ -152,6 +157,7 @@ class DiagnosticsReportTest {
         assertTrue(Regex("finished lines dropped, by reason: names list \\d+, stock phrase \\d+, unsure thanks \\d+, unsure line \\d+, loop \\d+, came back \\d+").matches(lines[20]), lines[20])
         assertEquals(
             listOf(
+                "last interruption: -",
                 "events (oldest first):",
                 "12:41:00 microphone stopped delivering audio",
                 "12:41:05 listening",

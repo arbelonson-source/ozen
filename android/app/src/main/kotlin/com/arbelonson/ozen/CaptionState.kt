@@ -186,6 +186,8 @@ data class CaptionScreenState(
     val soundAlertsStopped: Boolean = false,
     /** A separate warning for the loss of saved settings. */
     val savingTroubleReset: Boolean = false,
+    val pendingMicrophoneStart: Boolean = false,
+    val microphoneReply: PhasePresentation.MicrophoneReply? = null,
 ) {
     val status: PhasePresentation
         get() = PhasePresentation(
@@ -193,6 +195,7 @@ data class CaptionScreenState(
             coveringForCloud, coveredEngine, coverReason, offerBackup, network, soundsOnly,
             builtInOffered, modelGettingReady, modelJustReady, coverDetail, spokenLanguage, pausedForRecording, soundAlertsPaused, coveredByStarterModel,
             soundAlertsNotWorking, soundsOnlyStartingAgain,
+            canRetrySounds = true, microphoneReply = microphoneReply,
         ).withSoundWarning(phase is PipelinePhase.Failed && soundAlertsStopped)
 
     /** The first sound heard while away, the most important: the one a single banner showed before every different sound got its own. */
@@ -319,6 +322,8 @@ object CaptionState {
         coveredByStarterModel: Boolean = false,
         soundsOnlyStartingAgain: Boolean = false,
         soundAlertsStopped: Boolean = false,
+        pendingMicrophoneStart: Boolean = false,
+        microphoneReply: PhasePresentation.MicrophoneReply? = null,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
         // Cleared captions come as an empty list, not through clear(): no
@@ -351,6 +356,8 @@ object CaptionState {
             phase = phase,
             engine = engine,
             interruptedBySystem = interruptedBySystem,
+            pendingMicrophoneStart = pendingMicrophoneStart,
+            microphoneReply = microphoneReply,
             scheduledRetry = scheduledRetry,
             downloadSecondsRemaining = downloadSecondsRemaining,
             pausedForSpeech = pausedForSpeech,

@@ -22,6 +22,8 @@ public final class AVAudioInputManager: AudioCapturing {
     public var onCaptureLost: (@MainActor () -> Void)?
     /// `true` when the system took the session away (an incoming call),
     /// `false` when it came back and capture resumed on its own.
+    public var onInterruptionEnd: (@MainActor (Bool) -> Void)?
+    public var onActivation: (@MainActor (String) -> Void)?
     public var onInterruption: (@MainActor (Bool) -> Void)?
     /// No while a call holds the microphone. Only recovery asks: when
     /// somebody starts captions, or iOS says the interruption is over, iOS
@@ -380,6 +382,7 @@ public final class AVAudioInputManager: AudioCapturing {
     /// interruption is reported over and the capture lost, which restarts it
     /// from scratch.
     private func interruptionEnded(shouldResume: Bool) {
+        onInterruptionEnd?(shouldResume)
         interruptionRecovery?.cancel()
         // A session handed back stays that way: taking it again here would
         // silence the music that just carried on.
@@ -499,7 +502,9 @@ public final class AVAudioInputManager: AudioCapturing {
         }
         do {
             try await Self.wait(for: worker, within: limit)
+            if asked == grants { onActivation?("-") }
         } catch {
+            if asked == grants { onActivation?(error is CaptureError ? "timeout" : "activation refused") }
             worker.cancel()
             throw error
         }
