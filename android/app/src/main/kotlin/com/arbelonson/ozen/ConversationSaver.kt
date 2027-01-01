@@ -817,6 +817,7 @@ class ConversationSaver(
             }
         }.also { closedLines = it }
         val owner = lookup[lineID] ?: return null
+        if (!includingPublicPrefix && closed[owner]?.record?.frozen == true) return null
         // Only navigation can open the saved prefix. Reports refer to the full line on screen.
         if (excluded) {
             if (closed[owner]?.record?.shown?.any { it.id == lineID && it.text.isNotBlank() } != true) return null

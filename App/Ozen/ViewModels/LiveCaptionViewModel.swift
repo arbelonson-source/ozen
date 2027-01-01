@@ -3876,7 +3876,7 @@ public final class LiveCaptionViewModel {
         if !earlierLineIDs.contains(lineID) { return excluded ? nil : historySessionID }
         guard let closed = closedHistorySessions.last(where: { $0.lines.contains { $0.id == lineID } }) else { return nil }
         // Navigation opens the saved prefix. A problem report refers to the full line on screen.
-        guard !excluded || (includingPublicPrefix && closed.frozen) else { return nil }
+        guard closed.frozen ? includingPublicPrefix : !excluded else { return nil }
         return closed.id
     }
 

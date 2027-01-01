@@ -7,6 +7,7 @@ import Testing
 @MainActor
 struct HiddenVoiceHistoryTests {
     @Test func frozenWords() async throws {
+        var reported = 0
         var changed = 0, leaked = 0, seed = 1453
         func draw(_ n: Int) -> Int {
             seed = seed * 48271 % 2147483647
@@ -26,7 +27,8 @@ struct HiddenVoiceHistoryTests {
             let cloud = FakeEngine(kind: .cloud), phone = FakeEngine(kind: .whisperKit)
             let now = Date().timeIntervalSince1970
             let (pipeline, audio, _) = makePipeline(engines: [.cloud: cloud, .whisperKit: phone], now: { now })
-            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history)
+            let journal = SessionJournal(fileURL: root.appendingPathComponent("events"))
+            let model = LiveCaptionViewModel(settingsStore: store, pipeline: pipeline, historyStore: history, journal: journal)
             await model.start()
             defer { pipeline.stop() }
             let id = UUID()
@@ -68,6 +70,11 @@ struct HiddenVoiceHistoryTests {
             try await hear(0.25)
             say(UUID(), "private speech", true)
             model.saveHistory = true
+            if turn % 10 == 0 {
+                model.markProblem(heldLine: turn % 20 == 0 ? model.segments.first : nil)
+                if journal.entries().contains(where: { ProblemSnapshot.isCaptionLine($0.text) }) { reported += 1 }
+                #expect(model.savedConversationID(holdingLineAt: 0) == owner)
+            }
             if turn % 3 != 2 {
                 let shown = model.segments.map(\.text)
                 _ = model.applyWordFix(WordFix(heard: "settled", written: "fixed"), always: true, lineID: finished, sessionID: turn % 3 == 0 ? owner : nil)
@@ -103,6 +110,7 @@ struct HiddenVoiceHistoryTests {
                 reopened.load(id: file.id)?.segments.contains { $0.text.contains("private") } == true
             }) { leaked += 1 }
         }
+        #expect(reported == 0)
         #expect(changed == 0)
         #expect(leaked == 0)
     }
