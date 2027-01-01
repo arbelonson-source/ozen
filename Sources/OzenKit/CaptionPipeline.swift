@@ -3910,7 +3910,11 @@ public final class CaptionPipeline {
             }
         }
         if previously == nil {
-            cutBeforeKeywordLine = incoming.continuesAfterCut == keywordLine ? keywordLine : nil
+            var previous = incoming.continuesAfterCut
+            while let line = previous, !withheldLines.contains(line), let next = splitSuccessors[line] {
+                previous = next
+            }
+            cutBeforeKeywordLine = previous == keywordLine ? keywordLine : nil
             keywordLine = token.utteranceID
         }
         if keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || cutOff) { cutBeforeKeywordLine = nil }
@@ -4456,6 +4460,7 @@ public final class CaptionPipeline {
         splitRouteOwner[newID] = engineID
         if splitSuccessors.count > 32 { splitSuccessors = [:] }
         splitSuccessors[line] = newID
+        if keywordLine == line { keywordLine = newID }
         incomingText[newID] = engineText.map { _ in engineWords.dropFirst(cut).joined(separator: " ") }
         if voiceGate.isEnabled {
             // Opening a cluster by a pair confirms both windows even

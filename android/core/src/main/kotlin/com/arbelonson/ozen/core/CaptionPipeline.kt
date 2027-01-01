@@ -3630,7 +3630,11 @@ class CaptionPipeline(
             }
         }
         if (previously == null) {
-            cutBeforeKeywordLine = incoming.continuesAfterCut?.takeIf { it == keywordLine }
+            var previous = incoming.continuesAfterCut
+            while (previous != null && !visibility.withheld(previous)) {
+                previous = splitSuccessors[previous] ?: break
+            }
+            cutBeforeKeywordLine = previous?.takeIf { it == keywordLine }
             keywordLine = token.utteranceID
         }
         if (keywordLine == token.utteranceID && (token.startsNewSpeakerTurn || incoming.isCutOff)) cutBeforeKeywordLine = null
@@ -4180,6 +4184,7 @@ class CaptionPipeline(
         }
         if (splitSuccessors.size > 32) splitSuccessors.clear()
         splitSuccessors[line] = tailID
+        if (keywordLine == line) keywordLine = tailID
         // The first part keeps the speaker shown on screen, which the voice
         // analysis changes without touching the stabilizer's copy.
         val shownSpeaker = segments.lastOrNull { it.id == line }?.speakerClusterID

@@ -103,6 +103,24 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: texts, speakers: speakers)
     }
 
+    @Test func splitThenForcedCut() async throws {
+        var settings = AppSettings.default
+        settings.keywordAlerts = [KeywordAlert(phrase: "boarding pass")]
+        let (pipeline, engine, audio) = await start(settings: settings)
+        defer { pipeline.stop() }
+        let id = await startLine(pipeline, engine, audio, text: "at the gate", voice: voiceA)
+        let words = "at the gate show your boarding"
+        pipeline.handle(token: token(id, words))
+        audio.push(voiceB)
+        audio.push(voiceB)
+        try #require(await eventually { pipeline.segments.count == 2 })
+        pipeline.handle(token: token(id, words, final: true))
+        let next = UUID()
+        pipeline.handle(token: TranscriptToken(utteranceID: next, text: "pass please", isFinal: true, timestamp: 1001,
+                                               speakerClusterID: pipeline.segments.last?.speakerClusterID, continuesAfterCut: id))
+        #expect(pipeline.keywordHits.map(\.segmentID) == [next])
+    }
+
     @Test("a corrected last word is not a reply before any reply words arrive")
     func correctionBeforeReply() async throws {
         let (pipeline, engine, audio) = await start()
