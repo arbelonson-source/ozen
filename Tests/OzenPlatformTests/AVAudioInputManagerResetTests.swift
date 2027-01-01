@@ -69,6 +69,19 @@ struct AVAudioInputManagerResetTests {
         #expect(!manager.hasLateGrant)
     }
 
+    @Test("After the audio system starts over, a microphone granted late is used", .timeLimit(.minutes(1)))
+    func lateGrantAfterReset() async throws {
+        let activations = Activations()
+        let manager = AVAudioInputManager(retry: AudioReactivationRetry(delays: [0, 0, 0]), wait: { _ in }, activate: {
+            try activations.next()
+            if activations.total > 1 { Thread.sleep(forTimeInterval: 2.5) }
+        })
+        try await manager.prepareSession(preferredInputUID: nil)
+        manager.rebuildAfterMediaServicesReset()
+        for _ in 0..<100 where manager.isRecoveringSession { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(manager.rebuildsAfterReset == 1)
+    }
+
     @Test("When no request is answered Ozen says so, and goes on once one is", .timeLimit(.minutes(1)))
     func stuckMicrophone() async throws {
         let gate = DispatchSemaphore(value: 0)

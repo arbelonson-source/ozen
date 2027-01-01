@@ -360,7 +360,7 @@ public final class AVAudioInputManager: AudioCapturing {
         guard !released, mayRecover() else { return false }
         let activate = activateBeforeRecording
         do {
-            try await activateInTime(Self.retryLimit, activate)
+            if !takeLateGrant() { try await activateInTime(Self.retryLimit, activate) }
         } catch {
             return false
         }
