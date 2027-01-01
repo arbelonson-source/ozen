@@ -1,5 +1,12 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,6 +34,22 @@ class ModelFitWatchTest {
         dismissed: Collection<String> = emptyList(),
         device: String = phone,
     ) = ModelFitWatch.offer(measurement, current, language, plenty, dismissed, device)
+
+    @Test
+    fun turboPasses() {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/turbo-pass.json")
+        for (row in Json.parseToJsonElement(file.readText()).jsonArray) {
+            val seconds = row.jsonObject.getValue("seconds").jsonPrimitive.double
+            val keep = row.jsonObject.getValue("keep").jsonPrimitive.boolean
+            for (language in listOf(UILanguage.Hebrew, UILanguage.Arabic, UILanguage.English)) {
+                val current = if (language == UILanguage.Hebrew) ozen else turbo
+                val timing = assertNotNull(measured(current, seconds))
+                val expected = if (keep) current else small
+                assertEquals(expected, PhoneModelEstimate.recommend(language, timing.gflops, plenty), "$language $seconds")
+                assertEquals(if (keep) null else small, offer(timing, current, language), "$language $seconds")
+            }
+        }
+    }
 
     @Test
     fun `a pass on a cool phone on the phone's own model counts`() {

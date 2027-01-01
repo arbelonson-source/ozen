@@ -39,6 +39,20 @@ class RecordingTextSharedCasesTest {
     private fun escaped(text: String) = text.codePoints().toArray().toList()
 
     @Test
+    fun `a recording stays on its original day when the phone changes zones`() {
+        val trips = rows("travel")
+        assertEquals(2, trips.size)
+        for (row in trips) {
+            val offset = java.util.TimeZone.getDefault().getOffset(0L) / 1000
+            val finish = row.getValue("localFinish").jsonPrimitive.double - offset
+            val record = FileTranscriptRecord.make("Trip", listOf(TranscribedLine(0.0, 30.0, "Hello")), finish, 30.0, null)
+            val shift = row.getValue("phoneShift").jsonPrimitive.double.toInt()
+            val saved = record.utcOffsetSeconds({ offset + shift }, record.startedAt)
+            assertEquals(row.getValue("expectedDay").jsonPrimitive.double.toLong(), CivilDate.localDay(record.startedAt, saved))
+        }
+    }
+
+    @Test
     fun `every recording becomes the same title, start and lines on this platform`() {
         val rows = rows("records")
         assertTrue(rows.size > 20)
