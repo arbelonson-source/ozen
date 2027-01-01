@@ -3563,8 +3563,8 @@ public final class LiveCaptionViewModel {
         saveInBackground(making: { record })
     }
 
-    private func saveInBackground(making record: @escaping @Sendable () -> TranscriptSessionRecord) {
-        historyWriter.saveInBackground(making: record) { [weak self] in
+    private func saveInBackground(making record: @escaping @Sendable () -> TranscriptSessionRecord, onlyIfPresent: Bool = false) {
+        historyWriter.saveInBackground(making: record, onlyIfPresent: onlyIfPresent) { [weak self] in
             Task { @MainActor [weak self] in self?.refreshSavingTrouble() }
         }
     }
@@ -3699,8 +3699,9 @@ public final class LiveCaptionViewModel {
             if live, historySessionID == next, historySegmentOffset == pipeline.segments.count {
                 historySessionID = id
                 (historySegmentOffset, historySessionStartedAt) = previous
-            } else if historySessionID == next, settings.saveHistory, let unsaved {
-                saveInBackground(making: unsaved)
+            }
+            if settings.saveHistory, let unsaved {
+                saveInBackground(making: unsaved, onlyIfPresent: true)
             }
             throw error
         }
