@@ -117,6 +117,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     /// stopped partway, or the end of the file could not be read. Records
     /// saved before this existed read as complete.
     public var cutShort: Bool
+    public var wordsFrozen = false
     /// Seconds east of UTC where the conversation took place when it
     /// started. Its clock times and its day follow it, not the zone the phone
     /// is in when it is read or shared. Records saved before this existed
@@ -255,7 +256,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, titleIsAutomatic, languageCode, fromRecording, cutShort, utcOffsetSeconds, timeZoneIdentifier
+        case id, startedAt, endedAt, engine, modelVariant, inputName, segments, title, titleIsAutomatic, languageCode, fromRecording, cutShort, wordsFrozen, utcOffsetSeconds, timeZoneIdentifier
     }
 
     // Decoding is tolerant of missing keys on the fields a later build
@@ -279,6 +280,7 @@ public struct TranscriptSessionRecord: Codable, Sendable, Equatable, Identifiabl
         // A value the reader cannot make sense of reads as none.
         languageCode = container.lenient(String.self, forKey: .languageCode).flatMap(Self.plausibleLanguageCode)
         fromRecording = container.lenient(Bool.self, forKey: .fromRecording) ?? false
+        wordsFrozen = container.lenient(Bool.self, forKey: .wordsFrozen) ?? false
         cutShort = container.lenient(Bool.self, forKey: .cutShort) ?? false
         utcOffsetSeconds = container.lenient(Int.self, forKey: .utcOffsetSeconds).flatMap(Self.plausibleUTCOffset)
         timeZoneIdentifier = container.lenient(String.self, forKey: .timeZoneIdentifier)
@@ -782,12 +784,13 @@ public struct TranscriptHistoryStore: Sendable {
     /// worked out again for the search text (see `TranscriptSearchLines`);
     /// both files are written whole, as before.
     @discardableResult
-    public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false) throws -> Bool {
+    public func save(_ record: TranscriptSessionRecord, updateSearchCaches: Bool = true, throttleCaches: Bool = false, onlyIfPresent: Bool = false) throws -> Bool {
         guard !record.segments.isEmpty else { return false }
         lock.lock()
         defer { lock.unlock() }
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let url = fileURL(for: record.id)
+        if onlyIfPresent, !FileManager.default.fileExists(atPath: url.path) { return false }
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let record = try keepingSavedDetails(of: record, at: url)
         let onDisk = memory.remembered(url) != nil ? encodedLines.lastOutput(of: record.id) : nil
         memory.forget(url)
@@ -1755,6 +1758,7 @@ public struct TranscriptHistoryStore: Sendable {
     /// nothing about room on the phone (see `TranscriptHistoryWriter`).
     public func replaceText(segmentID: UUID, inSession id: UUID, with text: String, onTried tried: () -> Void = {}) throws {
         _ = try patchRecordFile(at: fileURL(for: id), throwIfUnreadable: true) { object in
+            guard object["wordsFrozen"] as? Bool != true else { return false }
             guard var entries = object["segments"] as? [Any],
                   let index = entries.firstIndex(where: { (($0 as? [String: Any])?["id"] as? String).flatMap(UUID.init(uuidString:)) == segmentID }),
                   var line = entries[index] as? [String: Any],
@@ -2334,17 +2338,21 @@ public struct TranscriptHistoryStore: Sendable {
     public static func exportStarredText(_ lines: [StarredLine], utcOffsetAt offset: (TimeInterval) -> Int, marksUncertain: Bool = false) -> String {
         var blocks: [String] = []
         var currentSession: UUID?
+        var currentDate: String?
         var block: [String] = []
         for line in lines {
-            if line.sessionID != currentSession {
+            let at = line.fromRecording ? line.sessionStartedAt : line.segment.startTimestamp
+            let zone = line.utcOffsetSeconds(at: at) ?? offset(at)
+            let date = formattedDate(at, utcOffsetSeconds: zone)
+            if line.sessionID != currentSession || date != currentDate {
                 if !block.isEmpty { blocks.append(block.joined(separator: "\n")) }
                 // Two conversations on one day read apart by their names.
-                let date = formattedDate(line.sessionStartedAt, utcOffsetSeconds: line.utcOffsetSeconds ?? offset(line.sessionStartedAt))
+                currentDate = date
                 block = [namedHeading(title: line.sessionTitle, date: date) ?? date]
                 currentSession = line.sessionID
             }
             let time = line.recordingPosition.map(TranscriptFormats.clock)
-                ?? formattedClockTime(line.segment.startTimestamp, utcOffsetSeconds: line.utcOffsetSeconds(at: line.segment.startTimestamp) ?? offset(line.segment.startTimestamp))
+                ?? formattedClockTime(at, utcOffsetSeconds: zone)
             let said = CaptionLayout.isolatingNumbers(line.segment.text)
             let warning = marksUncertain && line.isUncertain ? tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ") : ""
             let name = line.segment.speakerName.flatMap { TranscriptSessionSummary.isGenericLabel($0) ? nil : $0 }

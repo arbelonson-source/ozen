@@ -33,6 +33,7 @@ enum class CloudKeyCheck {
             } catch (error: Exception) {
                 return Unreachable
             }
+            if (provider.modelListingDenied(response)) return Unreachable
             if (provider.acceptsKeyCheck(response)) {
                 return if (provider.hasCreditLeft(response)) Accepted else NoCredit
             }

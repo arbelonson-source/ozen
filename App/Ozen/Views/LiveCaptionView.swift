@@ -100,7 +100,6 @@ struct LiveCaptionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// With Reduce Motion on, new lines jump into view instead of sliding.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     /// On an iPad, keeps caption lines and the control bar from stretching
     /// edge to edge, which otherwise makes lines too long to track by eye
@@ -115,7 +114,6 @@ struct LiveCaptionView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var theme: CaptionTheme { CaptionTheme(viewModel.display.theme, system: systemScheme, contrast: contrast) }
-    private var solidControls: Bool { reduceTransparency || contrast == .increased || theme.boxesNumbers }
 
     /// The saved display settings with a pinch in progress applied, so the
     /// text grows under the fingers and only the final size is saved.
@@ -147,7 +145,7 @@ struct LiveCaptionView: View {
         // The home computer's backup downloads outside the captions, often
         // while they are stopped or failed, and like any model download it
         // stalls once the phone locks (see `ScreenAwakePolicy`).
-        viewModel.backupModelProgress != nil || ScreenAwakePolicy.shouldKeepAwake(
+        (viewModel.backupModelProgress != nil && !viewModel.backupWaiting) || ScreenAwakePolicy.shouldKeepAwake(
             phase: viewModel.phase,
             keepAwakeWhileListening: viewModel.display.keepScreenAwake,
             lastActivityAt: viewModel.lastCaptionActivityAt,
@@ -169,6 +167,7 @@ struct LiveCaptionView: View {
             phase: viewModel.phase,
             engine: viewModel.pipeline.activeEngineKind,
             interruptedBySystem: viewModel.isInterruptedBySystem,
+            microphoneReply: viewModel.microphoneIsStuck ? .stuck : viewModel.microphoneReply,
             scheduledRetry: viewModel.pipeline.scheduledRetry,
             downloadSecondsRemaining: viewModel.pipeline.downloadSecondsRemaining,
             pausedForSpeech: viewModel.captionsHeldForSpeech,
@@ -222,36 +221,19 @@ struct LiveCaptionView: View {
     /// keyword highlight or a colored number scrolling through here fades
     /// to true transparency instead of washing out toward the background's
     /// own color.
-    ///
-    /// On iOS 26 the lines fade out under the control bar too, as the
-    /// system's own bars do there: the bar covers them, but around its
-    /// rounded ends and under it whole words still stood at the edge of the
-    /// screen. The newest line rests above the bar and never fades.
     private func scrollFadeMask(top: Bool) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                 .frame(height: top ? (verticalSizeClass == .compact ? 16 : 90) : 0)
             Color.black
-            if fadesUnderBar {
-                let reserved = reservedBottomSpace
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: min(Self.underBarFade, reserved))
-                Color.clear
-                    .frame(height: max(0, reserved - Self.underBarFade))
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
     }
 
-    private static let underBarFade: CGFloat = 40
-
-    /// Not where the bar is drawn solid: Increase Contrast and Reduce
-    /// Transparency ask for a plain edge. Not while following the newest
-    /// line either: a scroll too small to stop following would fade it.
-    private var fadesUnderBar: Bool {
-        guard #available(iOS 26.0, *) else { return false }
-        return !solidControls && foldSplit == nil && !isPinnedToBottom
+    // When reading back, the jump row already reserves space for the controls.
+    private var transcriptBottomSpace: CGFloat {
+        isPinnedToBottom || viewModel.segments.isEmpty ? reservedBottomSpace : 0
     }
 
     /// The banners' strip on a screen `screen` points tall (see `BannerStrip`).
@@ -336,11 +318,17 @@ struct LiveCaptionView: View {
                     // The fade keeps the top line clear of the clock; under
                     // a banner the captions start below it, and the fade
                     // only hid the one line there was room for.
-                    transcript
-                        .simultaneousGesture(pinchToResize)
-                        .mask {
-                            if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                    CaptionReadback {
+                        transcript
+                            .simultaneousGesture(pinchToResize)
+                            .mask {
+                                if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
+                            }
+                    } jump: {
+                        if !isPinnedToBottom && !viewModel.segments.isEmpty {
+                            jumpToLatestPill.padding(.bottom, reservedBottomSpace)
                         }
+                    }
                 }
             }
             .onGeometryChange(for: Bool.self) { proxy in
@@ -359,13 +347,6 @@ struct LiveCaptionView: View {
                     .padding(captionsPadding)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-            }
-
-            if !isPinnedToBottom && !viewModel.segments.isEmpty {
-                jumpToLatestPill
-                    .padding(.bottom, reservedBottomSpace)
-                    .padding(captionsPadding)
-                    .transition(.banner(from: .bottom, reduceMotion: reduceMotion))
             }
 
             hidingControlBar
@@ -514,7 +495,7 @@ struct LiveCaptionView: View {
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if viewModel.showsAwayAlertsWarning, let reach = viewModel.notificationReach {
-                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement)
+                AwayAlertsBlockedBanner(reach: reach, claim: viewModel.claimAwayAlertsWarningAnnouncement, dismiss: viewModel.dismissAwayAlertsWarning)
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             if let hit = visibleKeywordHit {
@@ -621,6 +602,9 @@ struct LiveCaptionView: View {
             }
         }
         .handsBackSoundBanner(afterCovering: isCoveredByAlertScreen, viewModel: viewModel, banner: $visibleSoundAlert)
+        .onChange(of: viewModel.bannerSoundAlert) { _, updated in
+            if let updated, updated.id == visibleSoundAlert?.id { visibleSoundAlert = updated }
+        }
         .onChange(of: viewModel.screenSoundAlert?.id) { _, _ in
             // Only an alert still within its banner time: one heard while
             // the app was away reaches this when she comes back to it.
@@ -1064,7 +1048,7 @@ struct LiveCaptionView: View {
                     // ended under the bar, which sits above the screen's
                     // bottom edge.
                     Color.clear
-                        .frame(height: max(0, reservedBottomSpace - transcriptLineSpacing))
+                        .frame(height: max(0, transcriptBottomSpace - transcriptLineSpacing))
                     Color.clear
                         .frame(height: Self.sentinelHeight)
                         .id("bottom-sentinel")
@@ -1332,7 +1316,7 @@ struct LiveCaptionView: View {
         .accessibilityLabel(tr("מכאן, מה שנאמר כשהאפליקציה לא הייתה על המסך: %1", "From here, what was said while the app wasn’t on the screen: %1", args: ["\(ConversationStats.linesText(lineCount))"]))
         // Seen only once it is inside the view: the list builds it
         // before it is, and the jump must stay until she reaches it.
-        .onShownInViewport(height: max(0, transcriptViewportHeight - reservedBottomSpace)) { viewModel.acknowledgeAwayLines() }
+        .onShownInViewport(height: max(0, transcriptViewportHeight - transcriptBottomSpace)) { viewModel.acknowledgeAwayLines() }
     }
 
     /// Back at the newest line after a while away, a way up to where the
@@ -1447,7 +1431,7 @@ struct LiveCaptionView: View {
 
     private var emptyState: some View {
         let mode = welcomeMode
-        let room = max(0, transcriptViewportHeight - reservedBottomSpace - Self.sentinelHeight)
+        let room = max(0, transcriptViewportHeight - transcriptBottomSpace - Self.sentinelHeight)
         return VStack(alignment: .leading, spacing: 12) {
             // Model download progress stays on the status control.
             CaptionWelcomeHeader(mode: mode, statusSymbol: presentation.systemImage, theme: theme,
@@ -1806,6 +1790,8 @@ struct LiveCaptionView: View {
         switch event {
         case .stopped?:
             announceAlert(CaptionsStopAnnouncer.stoppedText(title: presentation.title, detail: presentation.detail))
+        case .downloadStarted?:
+            announceAlert(tr("מורידים את מודל הדיבור", "Downloading the language model"))
         case .back?:
             announceAlert(tr("הכתוביות חזרו", "Captions are back"))
         case .ready?:
@@ -2045,6 +2031,13 @@ struct LiveCaptionView: View {
             .accessibilityIdentifier("clearButton")
     }
 
+    @State private var localAppleLanguage: String?
+
+    private var activeAppleLanguage: String? {
+        guard viewModel.captionsAreRunning, viewModel.pipeline.activeEngineKind == .appleSpeech else { return nil }
+        return viewModel.pipeline.activeSettings?.languageCode
+    }
+
     private var externalInput: String? {
         guard let input = viewModel.selectedInput, input.portType != .builtInMic else { return nil }
         return input.portName
@@ -2057,7 +2050,7 @@ struct LiveCaptionView: View {
     private func statusNotes(_ current: PhasePresentation, sideways: Bool) -> some View {
         let showTitle = current.actionLabel != nil || current.action == .retry
         let reason = failureReason(current)
-        let detail = reason.isEmpty ? current.detail : reason
+        let detail = reason.isEmpty ? statusDetail(current) : reason
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))
         return layout {
             if showTitle || externalInput != nil {
@@ -2100,15 +2093,15 @@ struct LiveCaptionView: View {
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(current.title)
-                .accessibilityHint(current.stateDetail ?? "")
+                .accessibilityHint(statusDetail(current) ?? "")
             } else {
                 Button { perform(current.action) } label: {
-                    Text(current.actionWord).font(sideways ? .body : .title3).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    CaptionActionText(current: current, sideways: sideways)
                 }
                     .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
                     .accessibilityLabel(current.spokenAction)
                     .accessibilityValue([current.actionLabel == nil ? reason : current.title, externalInput].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-                    .accessibilityHint(reason.isEmpty ? current.stateDetail ?? "" : "")
+                    .accessibilityHint(reason.isEmpty ? statusDetail(current) ?? "" : "")
                     .accessibilityShowsLargeContentViewer()
             }
             if !sideways, let progress = current.progress {
@@ -2120,6 +2113,9 @@ struct LiveCaptionView: View {
         .multilineTextAlignment(.center)
         .accessibilityElement(children: .contain)
         .frame(maxWidth: .infinity)
+        .onChange(of: activeAppleLanguage, initial: true) { _, code in
+            localAppleLanguage = code.flatMap { AppleSpeechEngine.supportsLocalLanguage($0) ? $0 : nil }
+        }
     }
 
     private func failureReason(_ current: PhasePresentation) -> String {
@@ -2128,6 +2124,11 @@ struct LiveCaptionView: View {
     }
 
     private func statusDetail(_ current: PhasePresentation) -> String? {
+        if viewModel.captionsAreRunning, !soundsOnlyRequested, !viewModel.isListeningForSoundsOnly,
+           let engine = viewModel.pipeline.activeEngineKind, let active = viewModel.pipeline.activeSettings {
+            guard let destination = active.statusDestination(engine, appleLocal: localAppleLanguage == active.languageCode) else { return current.stateDetail }
+            return [current.stateDetail, destination].compactMap { $0 }.joined(separator: " · ")
+        }
         guard viewModel.phase.failure != nil, let detail = current.stateDetail else { return current.stateDetail }
         return viewModel.stoppedCaptionCause?.includingSoundWarning(detail) ?? detail
     }
@@ -2316,7 +2317,8 @@ struct LiveCaptionView: View {
                 }
             }
         case .retry:
-            Task { await viewModel.retry() }
+            if viewModel.isInterruptedBySystem { viewModel.reclaimMicrophoneAfterCall() }
+            else { Task { await viewModel.retry() } }
         case .openSystemSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 openURL(url)
@@ -2498,14 +2500,48 @@ struct LandscapeStatusControl: View {
             .accessibilityLabel(message)
         } else {
             Button(action: perform) {
-                Text(current.landscapeAction)
-                    .font(.system(size: 17))
-                    .lineLimit(2)
-                    .minimumScaleFactor(13 / 17)
+                if current.action == .resume {
+                    CaptionActionText(current: current, sideways: true)
+                } else {
+                    Text(current.landscapeAction)
+                        .font(.system(size: 17))
+                        .lineLimit(2)
+                        .minimumScaleFactor(13 / 17)
+                }
             }
             .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
             .accessibilityLabel(spokenButton(current.landscapeAction, message))
             .accessibilityShowsLargeContentViewer()
+        }
+    }
+}
+
+struct CaptionActionText: View {
+    let current: PhasePresentation
+    let sideways: Bool
+
+    var body: some View {
+        let words = Text(current.actionWord).font(sideways ? .body : .title3)
+        if current.action == .resume {
+            ViewThatFits(in: .horizontal) {
+                words.fixedSize()
+                Text(current.actionWord).font(.system(size: 17)).fixedSize()
+                Text(current.actionWord).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            words.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct CaptionReadback<Transcript: View, Jump: View>: View {
+    @ViewBuilder let transcript: () -> Transcript
+    @ViewBuilder let jump: () -> Jump
+
+    var body: some View {
+        VStack(spacing: 0) {
+            transcript().clipped()
+            jump().layoutPriority(1)
         }
     }
 }

@@ -127,7 +127,7 @@ struct BannerIconLayoutTests {
                 AnyView(HelperMessageButton(message: URL(fileURLWithPath: "/"))),
                 AnyView(MicrophoneDropBanner(title: "Wrong input", detail: "Choose microphone", onChooseMicrophone: {}, onDismiss: {})),
                 AnyView(AwaySoundBanner(heard: .init(alert: sound, at: 0), onDismiss: {})),
-                AnyView(AwayAlertsBlockedBanner(reach: .off, claim: { false })),
+                AnyView(AwayAlertsBlockedBanner(reach: .off, claim: { false }, dismiss: {})),
                 AnyView(SoundAlertsNotWorkingBanner(microphoneSilent: false, claim: { false })),
                 AnyView(SoundAlertsNotWorkingBanner(microphoneSilent: true, claim: { false })),
                 AnyView(InstallExpiryBanner(expiresAt: Date().addingTimeInterval(3600), now: Date(), onDismiss: {})),

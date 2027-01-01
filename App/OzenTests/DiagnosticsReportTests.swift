@@ -20,6 +20,19 @@ struct DiagnosticsReportTests {
         )
     }
 
+    @Test("a marked problem includes the timed model, pass duration and heat")
+    func measuredPass() {
+        let model = viewModel()
+        model.seedDeviceModelCheckForScreenshots(averageSeconds: 1.25, supported: [])
+        var diagnostics = DiagnosticsReport(viewModel: model, journalLines: [], notificationReach: nil, modelState: .missing, tokenizerCached: false)
+        let report = diagnostics.forHelper(markedAt: 1)
+        #expect(report.contains("model: \(model.settings.whisperModelVariant)"))
+        #expect(report.contains("thermal: "))
+        #expect(report.contains("seconds per pass: 1.25 (25 passes, \(model.settings.whisperModelVariant), saved)"))
+        diagnostics.liveTiming = .init(variant: "small", averageSeconds: 0.75, passes: 3)
+        #expect(diagnostics.forHelper(markedAt: 1).contains("seconds per pass: 0.75 (3 passes, small, current)"))
+    }
+
     @Test("a marked problem's sound is listed as a recording from when it was kept, not a bare date")
     func clipSaysRecordingFrom() {
         #expect(DiagnosticsView.clipTitle(URL(fileURLWithPath: "/clips/problem-odd.m4a")) == tr("הקלטה מ־%1", "Recording from %1", args: ["odd"]))
@@ -85,6 +98,20 @@ struct DiagnosticsReportTests {
         let none = DiagnosticsReport(viewModel: viewModel(), journalLines: [], notificationReach: nil, modelState: .verified, tokenizerCached: true, crashLines: [])
         let noneLines = none.text.components(separatedBy: "\n")
         #expect(noneLines[(noneLines.firstIndex(of: header) ?? 0) + 1] == "-")
+    }
+
+    @Test("The last interruption is one line with relative times")
+    func lastInterruption() throws {
+        let model = viewModel()
+        model.systemInterruptionChanged(began: true)
+        model.systemInterruptionChanged(began: false)
+        let report = DiagnosticsReport(viewModel: model, journalLines: [], notificationReach: nil, modelState: .missing, tokenizerCached: false)
+        let lines = report.text.components(separatedBy: "\n").filter { $0.hasPrefix("last interruption:") }
+        #expect(lines.count == 1)
+        let line = try #require(lines.first)
+        for field in ["began", "ended", "should resume", "monitor", "attempt", "error", "s ago"] {
+            #expect(line.contains(field))
+        }
     }
 
     @Test("the caption screen's report is a line saying when the problem was marked, then that same report")

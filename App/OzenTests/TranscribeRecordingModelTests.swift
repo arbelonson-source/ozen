@@ -395,6 +395,7 @@ struct TranscribeRecordingModelTests {
             if case .working(let working) = screen.state, !working.lines.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(5))
         }
+        let beforeExpiry = screen.state
         let endsBefore = background.ends
         background.timeRunsOut()
         #expect(background.ends > endsBefore)
@@ -403,6 +404,10 @@ struct TranscribeRecordingModelTests {
             return
         }
         #expect(done.lines == lines)
+        let notice = try #require(screen.state.announcement(after: beforeExpiry))
+        #expect(!notice.contains(FileTranscription.Done.endMissingMessage))
+        #expect(notice.contains(FileTranscription.Done.backgroundMessage))
+        #expect(done.endNotice == FileTranscription.Done.backgroundMessage)
         #expect(done.endMissing)
         #expect(host.saved.count == 1)
         #expect(host.saved.first?.cutShort == true)
@@ -447,6 +452,30 @@ struct TranscribeRecordingModelTests {
         #expect(done.lines == lines)
         #expect(host.saved.first?.cutShort == true)
         await screen.runFinished()
+        await screen.close()
+    }
+
+    @Test("expiry during download explains the interruption and allows a fresh start")
+    func expiredDownload() async throws {
+        let host = RecordingHostFake()
+        let background = RecordingBackgroundFake()
+        let screen = model(host: host, transcriber: RecordingTranscriberFake { _, _ in .cancelled }, background: background)
+        await screen.load()
+        screen.start()
+        let downloading = screen.state
+        guard case .working(let work) = downloading, work.stage == .downloading else {
+            Issue.record("Expected a first download")
+            return
+        }
+        background.timeRunsOut()
+        await screen.runFinished()
+        #expect(ready(screen) != nil)
+        #expect(screen.state.announcement(after: downloading) == tr("הטלפון עצר את התמלול ברקע. אפשר לנסות שוב ולהשאיר את אוזן פתוחה.", "The phone stopped transcription in the background. Try again with Ozen open."))
+        #expect(host.saved.isEmpty)
+        screen.start()
+        #expect(screen.isWorking)
+        await screen.runFinished()
+        #expect(screen.state.announcement(after: downloading) == nil)
         await screen.close()
     }
 

@@ -305,6 +305,11 @@ class CaptionStabilizer(
         return duplicate
     }
 
+    // The first update can already commit the head of the split.
+    internal fun prepareFinalSplit(id: UUID) {
+        liveAgreements.remove(id)
+    }
+
     private fun lastIndexOf(id: UUID): Int = stored.indexOfLast { it.id == id }
 
     /**
@@ -316,6 +321,7 @@ class CaptionStabilizer(
             liveAgreements.remove(token.utteranceID)
             return token.text
         }
+        if (token.reusesPreview) return line(token.utteranceID)?.text ?: token.text
         // Lines are written one at a time; anything else left here is a
         // line whose final never came.
         if (liveAgreements.size > 4) {
@@ -427,6 +433,12 @@ class CaptionStabilizer(
         openIndices.remove(index)
         if (!finished) openIndices.add(index + 1)
         return head to tail
+    }
+
+    internal fun reviseSplitHead(id: UUID, text: String): TranscriptSegment? {
+        val index = lastIndexOf(id)
+        if (index < 0 || !stored[index].isSettled || text.isBlank()) return null
+        return stored[index].copy(text = text).also { stored[index] = it }
     }
 
     /**

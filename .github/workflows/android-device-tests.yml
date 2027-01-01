@@ -3,7 +3,7 @@ name: Android device tests
 # Nightly and by hand from the Actions tab, not on every push: the device
 # tests change far less often than the code, and the run holds a runner
 # for about ten minutes with a warm cache. By hand, "classes" can name other
-# tests, or "all" runs every device test but the whisper package and the
+# tests, or "all" runs the general suite plus startup and selected whisper tests without the
 # screen tour (it takes the screenshots), so a full run doesn't need a
 # computer with an emulator. A run by hand also gets the three model files
 # the tests that need one look for (Base, Small and Ozen's Hebrew model),
@@ -15,7 +15,7 @@ on:
     inputs:
       classes:
         description: >-
-          Empty for the smoke subset; "all" for every device test; or
+          Empty for the smoke subset; "all" for the nightly suite; "required" for startup and recognition; or
           classes and class#method names, separated by commas
         required: false
         default: ""

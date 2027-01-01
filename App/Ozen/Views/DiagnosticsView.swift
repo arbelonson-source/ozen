@@ -337,7 +337,7 @@ struct DiagnosticsView: View {
             Section {
                 ForEach(misses, id: \.identifier) { miss in
                     DiagnosticsRow(
-                        SoundEventCatalog.event(for: miss.identifier)?.name ?? miss.identifier,
+                        SoundEventCatalog.event(for: miss.identifier).map { SoundAlert(event: $0, confidence: miss.bestConfidence, timestamp: miss.lastHeardAt).spokenName } ?? miss.identifier,
                         "\(Int((miss.bestConfidence * 100).rounded()))% · \(Date(timeIntervalSince1970: miss.lastHeardAt).formatted(inAppLanguage: .omitted, time: .shortened))"
                     )
                 }

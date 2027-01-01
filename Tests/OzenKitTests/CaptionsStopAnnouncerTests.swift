@@ -3,6 +3,22 @@ import Testing
 
 @Suite("Telling VoiceOver users that captions stopped or came back")
 struct CaptionsStopAnnouncerTests {
+    @Test func downloadAfterWiFi() {
+        let waiting = PipelinePhase.failed(PipelineFailure(kind: .engineUnavailable, detail: "",
+            engineUnavailability: EngineUnavailability(kind: .waitingForWiFi, detail: "")))
+        let download = PipelinePhase.preparingEngine(EnginePreparationProgress(stage: .downloadingModel))
+        var announcer = CaptionsStopAnnouncer()
+        let phases = [waiting, waiting, .requestingMicrophonePermission, preparing, download, download,
+                      stalled, stalled, .listening, .listening]
+        let events = phases.map { announcer.phaseChanged(to: $0) }
+        #expect(events[0] == .stopped)
+        #expect(events[1...3].allSatisfy { $0 == nil })
+        #expect(events[4] == .downloadStarted)
+        #expect(Array(events[5...]) == [nil, .stopped, nil, .back, nil])
+        #expect(announcer.phaseChanged(to: .idle) == nil)
+        #expect(announcer.phaseChanged(to: download) == nil)
+    }
+
     private let stalled = PipelinePhase.failed(PipelineFailure(kind: .audioSessionFailed, detail: "stalled"))
     private let preparing = PipelinePhase.preparingEngine(EnginePreparationProgress(stage: .loadingModel))
 

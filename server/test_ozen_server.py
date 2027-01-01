@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import re
 import runpy
+import selectors
 import shlex
 import shutil
 import socket
@@ -653,16 +654,54 @@ def warm_the_shared_threads():
 
 
 class SoakScriptPorts(unittest.TestCase):
-    def test_two_ports_asked_for_together_are_never_the_same(self):
+    @classmethod
+    def setUpClass(cls):
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "server-soak.py")
         spec = importlib.util.spec_from_file_location("server_soak", path)
         soak = importlib.util.module_from_spec(spec)
         with mock.patch.dict(sys.modules, {"soundfile": mock.MagicMock()}):
             spec.loader.exec_module(soak)
+        cls.soak = soak
+
+    def test_two_ports_asked_for_together_are_never_the_same(self):
         for _ in range(200):
-            ports = soak.free_ports(2)
+            ports = self.soak.free_ports(2)
             self.assertEqual(len(set(ports)), 2)
+
+    def row(self, first=1, second=1, live=1, rss=200):
+        samples = [dict(at=t, rss_mb=rss, threads=3, files=7, sockets=2, cpu_seconds=t) for t in (0, 10)]
+        phones = []
+        for name, lag in (("one", first), ("two", second)):
+            phone = self.soak.Phone(name, "", None, 0)
+            if lag is not None:
+                phone.finals.append((5, lag))
+                phone.live.append((4, live))
+            phones.append(phone)
+        return self.soak.interval_row(0, 60, samples, phones)
+
+    def test_two_timely_phones_after_warmup(self):
+        self.assertEqual(self.soak.verdict([self.row(None, None)] + [self.row()] * 3), [])
+
+    def test_one_phone_stops_for_an_interval(self):
+        for name, silent in (("one", self.row(None, 1)), ("two", self.row(1, None))):
+            problems = self.soak.verdict([self.row(), self.row(), silent, self.row()])
+            self.assertIn(f"phone {name}: captions stopped for a whole interval", problems)
+
+    def test_steady_delay_of_finished_lines(self):
+        self.assertTrue(self.soak.verdict([self.row(75, 75)] * 4))
+
+    def test_one_phone_lags_while_the_other_keeps_up(self):
+        problems = self.soak.verdict([self.row(1, 75)] * 4)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("phone two", problems[0])
+
+    def test_steady_delay_of_live_words(self):
+        self.assertTrue(self.soak.verdict([self.row(live=75)] * 4))
+
+    def test_memory_and_delay_growth_still_fail(self):
+        for late in (self.row(rss=300), self.row(2, 2), self.row(live=2)):
+            self.assertTrue(self.soak.verdict([self.row()] * 3 + [late]))
 
 
 class ThreadsThatKeepMemory(unittest.TestCase):
@@ -1578,25 +1617,23 @@ def voice_by_loudness(audio, options=None):
 class FinalLineDelay(unittest.TestCase):
     """How long after someone stops talking the finished line is sent.
 
-    The five clips of scripts/model-release/clips are played in real time in
+    The five clips of scripts/model-release/clips are played in virtual time in
     100 ms frames, as the phone sends them, each followed by 1.5 s of quiet.
     The model is stood in for by a pass that takes 0.05 s, and Silero by the
     clip's own loudness, so what is timed is this server's own waiting: the
     pause, the voice check at its end and the hand-over to the model. The
     time the model itself takes depends on the computer and is not in it.
 
-    Measured 2026-12-20 on a 16-core builder laptop: median 0.84 s, worst
-    0.98 s. The budget is 1.3 s, 0.46 s over the median: a busy CI machine
-    shifts these timings by tens of milliseconds, while a longer pause or an
-    extra wait before the pass is a change of a quarter second or more, and
-    that is what should fail."""
+    The median is about 0.84 s. Allow a little more than one frame,
+    so a quarter-second wait fails even on an otherwise idle machine."""
 
     CLIPS = ("00.wav", "01.wav", "02.wav", "03.wav", "04.wav")
     QUIET_AFTER = 1.5
     FRAME_SECONDS = 0.1
-    MEDIAN_BUDGET_SECONDS = 1.3
+    MEDIAN_BUDGET_SECONDS = 1.0
 
     async def delay_after(self, name):
+        clock = asyncio.get_running_loop().time
         audio = read_clip(name)
         speech_end = voice_by_loudness(audio)[-1]["end"] / S.RATE
         sent = []
@@ -1604,17 +1641,17 @@ class FinalLineDelay(unittest.TestCase):
         class Clocked:
             async def send(self, text):
                 if json.loads(text)["final"]:
-                    sent.append(time.monotonic())
+                    sent.append(clock())
 
         session = S.Session(Clocked(), SlowGPU(live_seconds=0.01), "he", [], live_interval=0.3)
         samples = np.concatenate([audio, np.zeros(int(self.QUIET_AFTER * S.RATE), dtype=np.float32)])
         step = int(self.FRAME_SECONDS * S.RATE)
         worker = asyncio.create_task(session.run())
-        start = time.monotonic()
+        start = clock()
         for i in range(0, len(samples), step):
-            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - time.monotonic()))
+            await asyncio.sleep(max(0.0, start + (i + step) / S.RATE - clock()))
             session.add_chunk(samples[i:i + step])
-        at_end = time.monotonic()
+        at_end = clock()
         session.finished = True
         session.changed.set()
         await asyncio.wait_for(worker, 10)
@@ -1625,8 +1662,27 @@ class FinalLineDelay(unittest.TestCase):
     def play_all(self):
         async def together():
             return await asyncio.gather(*(self.delay_after(name) for name in self.CLIPS))
-        with mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
-            return asyncio.run(together())
+
+        # No network or real model here. Advance only by the requested
+        # wait, and run the fake voice check before advancing again.
+        class Clock(selectors.DefaultSelector):
+            now = 0.0
+
+            def select(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("no pending frame or pass")
+                self.now += timeout
+                return []
+
+        async def inline(executor, function, *args):
+            return function(*args)
+
+        clock = Clock()
+        with contextlib.closing(asyncio.SelectorEventLoop(clock)) as loop, \
+                mock.patch.object(S, "get_speech_timestamps", voice_by_loudness):
+            loop.time = lambda: clock.now
+            loop.run_in_executor = inline
+            return loop.run_until_complete(together())
 
     def test_the_median_wait_for_a_finished_line_stays_in_budget(self):
         delays = sorted(float(d) for d in self.play_all())
@@ -2045,6 +2101,9 @@ class LongLine(unittest.TestCase):
         self.assertGreaterEqual(len(finals), 3, gpu.passes)
         self.assertTrue(all(n <= 2.0 * S.RATE for n in finals), finals)
         self.assertEqual(sum(finals), session.offset)
+        lines = [json.loads(frame) for frame in session.ws.sent if json.loads(frame).get("final")]
+        self.assertTrue(lines[0].get("forced_cut"))
+        self.assertFalse(lines[-1].get("forced_cut"))
 
 
 class BuriedPause(unittest.TestCase):
@@ -2069,6 +2128,7 @@ class BuriedPause(unittest.TestCase):
         self.assertEqual(len(finals), 2, gpu.passes)
         self.assertTrue(2.1 <= finals[0] <= 3.1, finals)
         self.assertGreaterEqual(finals[1], 1.5, finals)
+        self.assertFalse(any(json.loads(frame).get("forced_cut") for frame in session.ws.sent))
 
 
 class RepeatGPU(SlowGPU):
@@ -2480,6 +2540,16 @@ class Listening(Exception):
 class Startup(unittest.TestCase):
     """What main() makes of its command line, up to where it would listen."""
 
+    def test_existing_short_code_still_starts_with_a_warning(self):
+        with self.assertLogs(S.log, "WARNING") as logged:
+            self.start()
+        self.assertTrue(any("16 characters" in entry for entry in logged.output))
+
+    def test_both_ports_leave_out_the_server_header(self):
+        self.start(listening=True)
+        for options in self.all_serve_options:
+            self.assertIsNone(options.get("server_header", "default"))
+
     tls_failure = None
 
     def start(self, *argv, listening=False):
@@ -2547,13 +2617,16 @@ class Startup(unittest.TestCase):
         port = re.search(r"static let defaultPort = (\d+)", swift_source("OzenKit", "HomeServer.swift")).group(1)
         self.assertEqual(self.served[0][1:3], ("0.0.0.0", int(port)))
         self.assertEqual((made[0][3], made[0][6]), (5, 0.05))
-        self.assertEqual(self.serve_options, {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20})
+        self.assertEqual(self.serve_options,
+                         {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "server_header": None,
+                          "ping_interval": 10, "ping_timeout": 20})
 
     def test_the_encrypted_home_port_serves_the_same_handler_next_to_the_plain_one(self):
         self.start(listening=True)
         self.assertEqual([call[1:3] for call in self.served], [("0.0.0.0", 8765), ("0.0.0.0", 8766)])
         self.assertEqual(self.all_serve_options[1],
-                         {"max_size": 2 ** 22, "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
+                         {"max_size": 2 ** 22, "compression": None, "max_queue": 1, "server_header": None,
+                          "ping_interval": 10, "ping_timeout": 20, "ssl": "the tls context"})
         with mock.patch.object(S, "handle") as handle:
             self.served[1][0]("phone")
         self.assertEqual(handle.call_args.args[0], "phone")
@@ -3054,6 +3127,18 @@ class LogFileRotation(unittest.TestCase):
 
 
 class LaunchScripts(unittest.TestCase):
+    def test_new_pairing_codes_need_sixteen_characters(self):
+        text = self.script("setup.sh")
+        start = text.index('code_file="$home_dir/pairing-code"')
+        snippet = text[start:text.index('chmod 600 "$code_file"', start)]
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(["bash", "-c", "set -euo pipefail\nshort() { echo abcd; }\n" + snippet],
+                                    env=dict(os.environ, home_dir=home, token_python="short"),
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("16", result.stderr)
+            self.assertFalse(os.path.exists(os.path.join(home, "pairing-code")))
+
     def script(self, name):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
             return f.read()
@@ -3239,6 +3324,17 @@ class Logging(unittest.TestCase):
 
 
 class Reports(unittest.TestCase):
+    def test_the_report_just_saved_survives_a_clock_change_backwards(self):
+        stamps = [f"20261004-0159{i:02d}" for i in range(50)] + ["20261004-010000"]
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(S, "REPORTS_DIR", folder), mock.patch.object(S.time, "strftime", side_effect=stamps):
+                earlier = [S.save_report(f"report {i}", "Ozen") for i in range(50)]
+                name = S.save_report("after the clock changed", "Ozen")
+            self.assertEqual(len(os.listdir(folder)), 50)
+            self.assertIn(name, os.listdir(folder))
+            self.assertIn("after the clock changed", Path(folder, name).read_text(encoding="utf-8"))
+            self.assertNotIn(earlier[0], os.listdir(folder))
+
     def test_a_report_the_phone_sent_is_readable_only_by_the_servers_owner(self):
         import os
         import tempfile
@@ -3396,6 +3492,7 @@ class PhoneContract(unittest.TestCase):
                 return "shalom", 0.9, [{"text": "shalom", "no_speech": 0.01, "logprob": -0.2, "compression": 1.1}]
 
         frames, segment_keys = self.phone_reads()
+        frames["text"].update(("start_s", "end_s"))
         hello = {"type": "hello", "token": "example-code-123"}
         session = PhoneSocket(hello, [*speech_frames(1.5), json.dumps({"type": "report", "text": "the diagnostics"}),
                                       json.dumps({"type": "end"})])
@@ -3407,9 +3504,18 @@ class PhoneContract(unittest.TestCase):
             asyncio.run(S.handle(wrong, Words(), "example-code-123", 1.0))
             asyncio.run(S.handle(garbled, Words(), "example-code-123", 1.0))
         sent = [json.loads(text) for ws in (session, wrong, garbled) for text in ws.sent]
+        backlog = Backlog().after_a_live_line(125)
+        at = next(i for i, frame in enumerate(backlog) if frame["type"] == "skipped")
+        interrupted = backlog[at + 1]
+        sent.extend((backlog[at], interrupted))
         self.assertEqual({frame["type"] for frame in sent}, set(frames))
         for frame in sent:
-            self.assertLessEqual(frames[frame["type"]], set(frame), frame)
+            required = frames[frame["type"]]
+            if frame["type"] == "text":
+                self.assertIs(frame.get("cut_off", False), frame is interrupted)
+                if frame is not interrupted:
+                    required = required - {"cut_off"}
+            self.assertLessEqual(required, set(frame), frame)
             for piece in frame.get("segments") or []:
                 self.assertLessEqual(segment_keys, set(piece), piece)
         refused = [frame["code"] for frame in sent if frame["type"] == "error"]
@@ -3470,8 +3576,13 @@ class LanguageCheck(unittest.TestCase):
         self.assertEqual((sent[0]["type"], made[0].language), ("ready", "he"))
 
     def test_every_language_code_faster_whisper_accepts_is_accepted(self):
-        self.assertEqual(len(S.WHISPER_LANGUAGES), 100)
-        for code in S.WHISPER_LANGUAGES:
+        expected = set(
+            "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy "
+            "id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru "
+            "sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh yue".split())
+        self.assertEqual(len(expected), 100)
+        self.assertEqual(S.WHISPER_LANGUAGES, expected)
+        for code in expected:
             self.assertEqual(S.whisper_language(code), code)
 
 
@@ -3677,6 +3788,47 @@ class OtherLanguages(unittest.TestCase):
 
 
 class SessionAfterHello(unittest.TestCase):
+    def test_session_labels_stay_on_one_line(self):
+        hello = {"type": "hello", "token": "example-code-123", "client": "Test\nPhone", "purpose": "Test\rRun"}
+        ws = PhoneSocket(hello, [json.dumps({"type": "end"})])
+        with self.assertLogs(S.log, "INFO") as logged:
+            asyncio.run(asyncio.wait_for(S.handle(ws, NamesGPU(), "example-code-123", 1.0), 5))
+        self.assertIn("Test Run, Test Phone", logged.output[0])
+        self.assertEqual(len(logged.output[0].splitlines()), 1)
+
+    def test_sound_waits_for_space_during_a_pass(self):
+        async def check():
+            started, release = asyncio.Event(), asyncio.Event()
+            class Held(NamesGPU):
+                async def transcribe(self, *args, **kwargs):
+                    started.set()
+                    await release.wait()
+                    return await super().transcribe(*args, **kwargs)
+
+            class Phone(PhoneSocket):
+                async def _messages(self):
+                    yield pcm(2, 0.3)
+                    await started.wait()
+                    for _ in range(10):
+                        yield pcm(60, 0)
+                    yield json.dumps({"type": "end"})
+
+            phone = Phone({"type": "hello", "token": "example-code-123"}, [])
+            sizes = []
+            add = S.Session.add_chunk
+            def record(session, chunk):
+                add(session, chunk)
+                sizes.append(len(session.buf))
+                if sizes[-1] >= 120 * S.RATE:
+                    asyncio.get_running_loop().call_soon(release.set)
+
+            with mock.patch.object(S.Session, "add_chunk", record):
+                await S.handle(phone, Held(), "example-code-123", 1.0)
+            self.assertEqual(max(sizes), 120 * S.RATE)
+            self.assertTrue(release.is_set())
+            self.assertEqual(json.loads(phone.sent[0])["type"], "ready")
+        asyncio.run(asyncio.wait_for(check(), 20))
+
     def test_new_names_reach_the_next_pass_a_report_is_kept_junk_is_skipped_and_end_finishes_the_line(self):
         import os
         import tempfile
@@ -4400,6 +4552,28 @@ class Backlog(unittest.TestCase):
             logging.disable(logging.NOTSET)
         return [json.loads(text) for text in session.ws.sent]
 
+    def test_first_live_and_late_final_report_the_same_private_window(self):
+        frames = [f for f in self.after_a_live_line() if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"], f["final"]) for f in frames],
+                         [(0, 7, False), (0, 7, True)])
+
+    def test_only_sentence_after_quiet_starts_at_the_retained_audio(self):
+        session = self.session()
+
+        async def go():
+            session.add_audio(pcm(7, 0))
+            worker = asyncio.create_task(session.run())
+            while session.offset == 0:
+                await asyncio.sleep(0.01)
+            session.add_audio(pcm(2, 0.3))
+            session.finished = True
+            session.changed.set()
+            await worker
+
+        asyncio.run(asyncio.wait_for(go(), 10))
+        lines = [f for f in map(json.loads, session.ws.sent) if f["type"] == "text"]
+        self.assertEqual([(f.get("start_s"), f["end_s"]) for f in lines], [(6.5, 9)])
+
     def test_a_line_on_screen_is_ended_at_a_skip_and_the_next_words_get_a_new_number(self):
         frames = self.after_a_live_line(125)
         kinds = [frame["type"] for frame in frames]
@@ -4408,7 +4582,7 @@ class Backlog(unittest.TestCase):
         shown = [frame for frame in frames[:at] if frame["type"] == "text"]
         # 132 s waited and the newest 30 are kept; the first 7 were read.
         self.assertEqual(frames[at], {"type": "skipped", "seconds": 95, "end_s": 102.0})
-        self.assertEqual(frames[at + 1], {**shown[-1], "final": True})
+        self.assertEqual(frames[at + 1], {**shown[-1], "final": True, "cut_off": True})
         after = [frame for frame in frames[at + 2:] if frame["type"] == "text"]
         self.assertEqual(after[0]["utterance"], shown[-1]["utterance"] + 1)
         self.assertGreater(after[0]["end_s"], 102)
@@ -4642,6 +4816,7 @@ class GuessingTheCode(unittest.TestCase):
             asyncio.run(run())
         self.assertIn("unsupported_language", right.sent[0])
         self.assertEqual(wrong.sent, [])
+        self.assertEqual(wrong.close_timeout, S.REFUSED_GOODBYE_WAIT)
 
 
 class SessionLimit(unittest.TestCase):

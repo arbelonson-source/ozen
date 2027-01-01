@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {"phase": "listening", "speech": false, "sounds": false, "callStatus": true},
+    {"phase": "starting", "speech": false, "sounds": false, "callStatus": true},
+    {"phase": "paused", "speech": true, "sounds": false, "callStatus": true},
+    {"phase": "paused", "speech": false, "sounds": true, "callStatus": true},
+    {"phase": "idle", "speech": false, "sounds": true, "callStatus": true},
+    {"phase": "paused", "speech": false, "sounds": false, "callStatus": false},
+    {"phase": "idle", "speech": false, "sounds": false, "callStatus": false}
+  ]
+}

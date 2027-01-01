@@ -18,6 +18,9 @@ sys.modules.setdefault("websockets", types.ModuleType("websockets"))
 
 import try_server as T
 
+if not hasattr(T.wait_ready.websockets, "__version__"):
+    T.wait_ready.websockets.__version__ = "15"
+
 
 def line(number, text, final=True):
     return {"type": "text", "utterance": number, "final": final, "text": text, "end_s": 0}
@@ -53,7 +56,7 @@ def run(replies, reference=None):
     out = io.StringIO()
     with mock.patch.dict(sys.modules, {"jiwer": None}), \
             mock.patch.object(T.sf, "read", return_value=(np.zeros(1600, np.float32), 16000), create=True), \
-            mock.patch.object(T.websockets, "connect", return_value=Socket(replies), create=True), \
+            mock.patch.object(T.wait_ready.websockets, "connect", return_value=Socket(replies), create=True), \
             mock.patch("sys.stdout", out):
         asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", reference))
     return out.getvalue()
@@ -88,7 +91,7 @@ class Sending(unittest.TestCase):
         socket = Socket([])
         with mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(audio, 16000), create=True), \
-                mock.patch.object(T.websockets, "connect", return_value=socket, create=True), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=socket, create=True), \
                 mock.patch("sys.stdout", io.StringIO()):
             started = time.monotonic()
             asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", None))
@@ -107,7 +110,7 @@ class Stereo(unittest.TestCase):
         socket = Socket([])
         with mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(stereo, 16000), create=True), \
-                mock.patch.object(T.websockets, "connect", return_value=socket, create=True), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=socket, create=True), \
                 mock.patch("sys.stdout", io.StringIO()):
             asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", None))
         sent = np.frombuffer(b"".join(m for m in socket.sent if isinstance(m, bytes)), dtype="<i2")
@@ -121,7 +124,7 @@ class Overs(unittest.TestCase):
         socket = Socket([])
         with mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(audio, 16000), create=True), \
-                mock.patch.object(T.websockets, "connect", return_value=socket, create=True), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=socket, create=True), \
                 mock.patch("sys.stdout", io.StringIO()):
             asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", None))
         sent = np.frombuffer(b"".join(m for m in socket.sent if isinstance(m, bytes)), dtype="<i2")
@@ -132,7 +135,7 @@ class Reading(unittest.TestCase):
     def test_the_recording_is_read_as_floats_the_sending_scales_to_16_bits(self):
         with mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(np.zeros(1600, np.float32), 16000), create=True) as read, \
-                mock.patch.object(T.websockets, "connect", return_value=Socket([]), create=True), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=Socket([]), create=True), \
                 mock.patch("sys.stdout", io.StringIO()):
             asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", None))
         self.assertEqual(read.call_args.args, ("speech.wav",))
@@ -144,7 +147,7 @@ class Hello(unittest.TestCase):
         socket = Socket([])
         with mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(np.zeros(1600, np.float32), 16000), create=True), \
-                mock.patch.object(T.websockets, "connect", return_value=socket, create=True), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=socket, create=True), \
                 mock.patch("sys.stdout", io.StringIO()):
             asyncio.run(T.main("ws://localhost:8765", "example-code-123", "speech.wav", None))
         hello = json.loads(socket.sent[0])
@@ -154,12 +157,19 @@ class Hello(unittest.TestCase):
 class Command(unittest.TestCase):
     def test_running_the_file_runs_a_session(self):
         out = io.StringIO()
-        with mock.patch.dict(sys.modules, {"jiwer": None}), \
+        socket = Socket([])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://localhost:1"}), \
+                mock.patch.object(T.wait_ready.websockets, "__version__", "15"), \
+                mock.patch.dict(sys.modules, {"jiwer": None}), \
                 mock.patch.object(T.sf, "read", return_value=(np.zeros(1600, np.float32), 16000), create=True), \
-                mock.patch.object(T.websockets, "connect", return_value=Socket([]), create=True), \
-                mock.patch.object(sys, "argv", ["try_server.py", "ws://localhost:8765", "example-code-123", "speech.wav"]), \
+                mock.patch.object(T.wait_ready.websockets, "connect", return_value=socket, create=True) as connect, \
+                mock.patch.object(sys, "argv", ["try_server.py", "ws://localhost:8765", os.path.join(folder, "code"), "speech.wav"]), \
                 mock.patch("sys.stdout", out):
+            with open(sys.argv[2], "w", encoding="utf-8-sig") as f:
+                f.write("example-code-123\n")
             runpy.run_path(T.__file__, run_name="__main__")
+            self.assertIsNone(connect.call_args.kwargs.get("proxy", "default"))
+            self.assertEqual(json.loads(socket.sent[0])["token"], "example-code-123")
         self.assertIn("connected: fake", out.getvalue())
 
 

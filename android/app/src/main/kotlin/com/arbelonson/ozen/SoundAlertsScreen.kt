@@ -90,6 +90,7 @@ internal fun SoundAlertsScreen(
     SettingsPageFrame(tr("צלילים בבית", "Sounds at home"), onClose = onClose, closeLabel = tr("חזרה", "Back")) {
         SettingsGroup(dividerInset = 56.dp) {
             item {
+                ChannelSettings(preferences.isEnabled, includeAway = true)
                 SettingSwitchRow(tr("התראות על צלילים", "Sound alerts"), preferences.isEnabled, { on -> onChange(preferences.copy(isEnabled = on)) }, icon = Icons.Rounded.NotificationsActive)
             }
             if (preferences.isEnabled) {
@@ -299,6 +300,7 @@ private fun SettingsGroupScope.soundRows(
     val offered = on && (nearMiss != null || sensitive)
     item {
         SettingSwitchRow(event.name, on, { onChange(preferences.withMuted(event.identifier, !it)) }, icon = soundIcon(event.systemImage), enabled = enabled)
+        if (event.identifier == "gunshot_gunfire") Text(tr("כשאין ודאות, ירי ופיצוץ מוצגים כ״רעש חזק״.", "Uncertain shots and explosions appear as “Loud bang”."))
         if (offered) {
             val label = tr("להתריע גם על צליל חלש יותר", "Alert on a fainter sound too")
             val reason = if (nearMiss != null) {

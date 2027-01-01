@@ -55,7 +55,7 @@ import com.arbelonson.ozen.ui.OzenColors
 import com.arbelonson.ozen.ui.OzenSpacing
 
 @Composable
-internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, onTap: () -> Unit) {
+internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boolean, destination: String? = null, onTap: () -> Unit) {
     onScreenPartComposed?.invoke("status line")
     val colors = MaterialTheme.colorScheme
     // As on the iPhone: paused, off or stopped shows its own icon and colour.
@@ -72,7 +72,7 @@ internal fun StatusLine(status: PhasePresentation, look: CaptionTheme, live: Boo
     // a green "Listening" with "Tap to pause" in small print didn't look
     // like a button, and the hint went away with large text.
     val button = statusAction(status.action)
-    val detail = status.stateDetail
+    val detail = listOfNotNull(status.stateDetail, destination.takeIf { live }).joinToString(" · ").ifEmpty { null }
     val largeText = LocalDensity.current.fontScale > 1.3f
     val titleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineBreak = LineBreak.Heading)
     val actionStyle = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading)

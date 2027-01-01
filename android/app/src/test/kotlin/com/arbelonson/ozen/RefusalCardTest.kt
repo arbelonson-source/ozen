@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 class RefusalCardTest {
     @Test
-    fun aRefusalWhileOzenIsInFrontShowsTheCardAndItStaysUntilCaptionsStartEvenIfSheLeavesAndComesBack() {
+    fun aForegroundRefusalShowsTheCardAndStartingCaptionsClearsIt() {
         val card = RefusalCard()
         card.refused(appIsActive = true, microphoneGranted = true)
         assertEquals(true, card.shown)

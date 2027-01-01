@@ -152,7 +152,7 @@ A copy signed with a free Apple ID usually needs weekly renewal.
 
 ## Status
 
-[Ozen 0.4.1](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
+[Ozen 0.4.4](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
 The latest GitHub release, [build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132),
 includes Ozen 0.4.3 for iPhone and iPad and 0.4.132 for Android.
 Ozen 0.4.3 is also on TestFlight.
@@ -207,6 +207,11 @@ Using Ozen, reporting a problem or telling someone about it helps.
 [Meet the people and organizations who helped](docs/thanks.md#supporters).
 
 ## License
+
+Open **Open source licenses** at the end of About in Settings, or read
+the notices for [iPhone and iPad](notices/ios/THIRD-PARTY-NOTICES.txt),
+[Android](notices/android/THIRD-PARTY-NOTICES.txt) and the
+[home server](notices/server/THIRD-PARTY-NOTICES.txt).
 
 GNU Affero General Public License v3.0 — see [LICENSE](LICENSE).
 

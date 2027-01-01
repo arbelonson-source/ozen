@@ -408,7 +408,7 @@ struct StoppedCaptionsNoticeTests {
         #expect(update(nil, at: 61) == nil)
         #expect(update(.soundAlertsNotWorking, at: 65) == nil)
         #expect(update(nil, at: 66) == nil)
-        #expect(update(.soundAlertsMicrophoneSilent, at: 70) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsMicrophoneSilent)))
+        #expect(update(.soundAlertsMicrophoneSilent, at: 70) == .realert(StoppedCaptionsNotice.content(for: .soundAlertsMicrophoneSilent)))
         #expect(update(.soundAlertsMicrophoneSilent, at: 71) == nil)
         #expect(update(nil, at: 72) == nil)
         #expect(update(.soundAlertsNotWorking, at: 73) == .revise(StoppedCaptionsNotice.content(for: .soundAlertsNotWorking)))

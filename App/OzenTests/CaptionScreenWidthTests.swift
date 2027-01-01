@@ -136,3 +136,38 @@ extension CaptionScreenWidthTests {
         }
     }
 }
+
+extension CaptionScreenWidthTests {
+    @Test("Resume stays in one piece even in the narrow action column at twice normal text", arguments: UILanguage.allCases)
+    func resumeWord(_ language: UILanguage) {
+        Localization.$override.withValue(language) {
+            let current = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: true)
+            #expect(current.action == .resume)
+            for sideways in [false, true] {
+                let label = CaptionActionText(current: current, sideways: sideways)
+                    .fontWeight(.bold)
+                    .environment(\.dynamicTypeSize, .accessibility3)
+                let host = UIHostingController(rootView: label)
+                let width: CGFloat = (sideways ? 156 : 320 - 24) - 24
+                let fit = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.infinity))
+                let line = host.sizeThatFits(in: CGSize(width: 1000, height: CGFloat.infinity))
+                #expect(fit.width <= width + pixelRounding)
+                #expect(fit.height <= line.height + pixelRounding, "\(language) \(fit) \(current.actionWord)")
+            }
+        }
+    }
+
+    @Test("Jump to latest reserves its own space above the controls")
+    func jumpClearOfCaptions() {
+        for height in [CGFloat(48), 96] {
+            let readback = CaptionReadback {
+                Text("Caption").frame(height: 52)
+            } jump: {
+                Color.gray.frame(height: height).padding(.bottom, 80)
+            }
+            let host = UIHostingController(rootView: readback)
+            let size = host.sizeThatFits(in: CGSize(width: 375, height: CGFloat.infinity))
+            #expect(size.height >= 52 + height + 80)
+        }
+    }
+}

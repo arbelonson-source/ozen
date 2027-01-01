@@ -96,6 +96,8 @@ class PhasePresentation private constructor(
     val isBusy: Boolean = false,
     val action: Action = Action.None,
 ) {
+    enum class MicrophoneReply { Trying, Busy, Stuck }
+
     fun withSoundWarning(stopped: Boolean): PhasePresentation =
         if (!stopped) this else PhasePresentation(
             title, StoppedCaptionsNotice.withSoundWarning(detail), systemImage, tint, progress, isBusy, action,
@@ -226,7 +228,31 @@ class PhasePresentation private constructor(
             coveredByStarterModel: Boolean = false,
             soundAlertsNotWorking: Boolean = false,
             soundsOnlyStartingAgain: Boolean = false,
+            canRetrySounds: Boolean = false,
+            microphoneReply: MicrophoneReply? = null,
         ): PhasePresentation {
+            val audioFailed = phase.failure?.kind == PipelineFailure.Kind.AudioSessionFailed
+            if ((interruptedBySystem && microphoneReply != null) ||
+                (audioFailed && microphoneReply == MicrophoneReply.Stuck)
+            ) {
+                if (microphoneReply == MicrophoneReply.Stuck) {
+                    return PhasePresentation(
+                        title = tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
+                        detail = tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."),
+                        systemImage = "phone.fill",
+                        tint = PhaseTint.Attention,
+                        action = Action.Retry,
+                    )
+                }
+                val trying = microphoneReply == MicrophoneReply.Trying
+                return PhasePresentation(
+                    title = if (trying) tr("מפעילים את המיקרופון", "Starting the microphone") else tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
+                    detail = if (trying) null else tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again."),
+                    systemImage = "phone.fill",
+                    tint = PhaseTint.Attention,
+                    action = Action.Retry,
+                )
+            }
             // Only captions the call interrupted come back when it ends: ones
             // paused or stopped by hand stay that way, and saying they would
             // continue on their own was false. So was it over a failure nothing
@@ -240,6 +266,7 @@ class PhasePresentation private constructor(
                     detail = tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
+                    action = if (canRetrySounds) Action.Retry else Action.None,
                 )
             }
             if (onlySounds && !pausedForRecording) {
@@ -494,6 +521,7 @@ class PhasePresentation private constructor(
                 )
             }
             if (offerBackup && failure.engineUnavailability?.kind == EngineUnavailability.Kind.HomeServerUnreachable &&
+                failure.engineUnavailability?.detail != HomeServer.WAITING_APPROVAL &&
                 !HomeServer.refusedPlainAddress(failure.engineUnavailability) &&
                 !HomeServer.missingAddress(failure.engineUnavailability)
             ) {
@@ -777,7 +805,9 @@ class PhasePresentation private constructor(
                 // The phone itself refuses a plain ws:// address out on the
                 // internet, before asking: the computer may well be on, and
                 // only the address in Settings can change that.
-                EngineUnavailability.Kind.HomeServerUnreachable -> if (HomeServer.missingAddress(engineFailure)) {
+                EngineUnavailability.Kind.HomeServerUnreachable -> if (engineFailure.detail == HomeServer.WAITING_APPROVAL) {
+                    PhasePresentation(title = HomeServer.waitingText(), detail = null, systemImage = "desktopcomputer", tint = PhaseTint.Attention, action = Action.OpenEngineSettings)
+                } else if (HomeServer.missingAddress(engineFailure)) {
                     PhasePresentation(
                         title = HomeServer.rejectionTitle(engineFailure.detail),
                         detail = tr("בקשו ממי שהגדיר את הטלפון לסרוק שוב את קוד ה־QR · הקישו כדי לפתוח את ההגדרות", "Ask whoever set up the phone to scan the QR code again · Tap for Settings"),

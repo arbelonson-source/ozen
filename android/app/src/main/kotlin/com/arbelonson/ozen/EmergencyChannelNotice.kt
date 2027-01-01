@@ -4,7 +4,12 @@ import android.app.NotificationManager
 import com.arbelonson.ozen.core.tr
 
 object EmergencyChannelNotice {
-    enum class Warning { None, Off, Silent, NoBuzz }
+    enum class Warning(val severity: Int) { None(0), Off(3), Silent(2), NoBuzz(1) }
+
+    fun keepClosed(saved: String?, current: Warning): Boolean {
+        val closed = Warning.entries.firstOrNull { it.name == saved } ?: return false
+        return current != Warning.None && current.severity <= closed.severity
+    }
 
     /** Quiet by importance, or with both sound and buzz off, which a sleeping person cannot notice. */
     fun loud(importance: Int?, hasSound: Boolean = true, vibrates: Boolean = true): Boolean =

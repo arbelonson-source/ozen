@@ -377,9 +377,9 @@ struct HistoryView: View {
         }
     }
 
-    private func delete(_ session: TranscriptSessionSummary) {
+    private func delete(_ session: TranscriptSessionSummary) async {
         do {
-            try viewModel.deleteConversation(id: session.id)
+            try await viewModel.deleteConversation(id: session.id)
         } catch {
             viewModel.noteDeleteFailure(error)
             deleteFailed = true
@@ -515,7 +515,7 @@ struct HistoryView: View {
             presenting: pendingDeletion
         ) { session in
             Button(tr("מחיקה", "Delete"), role: .destructive) {
-                delete(session)
+                Task { await delete(session) }
             }
             Button(tr("ביטול", "Cancel"), role: .cancel) {}
         } message: { session in

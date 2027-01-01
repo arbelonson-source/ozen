@@ -88,6 +88,7 @@ data class DiagnosticsFacts(
     val lockScreenShowing: Boolean = false,
     /** The app's last exits as Android recorded them, newest first, as report lines. */
     val recentExits: List<String> = emptyList(),
+    val lastInterruption: String = "-",
 )
 
 /**
@@ -189,6 +190,7 @@ object DiagnosticsReport {
             "built-in recognition: ${facts.builtInRecognition}",
             "device: ${facts.device} app ${facts.appVersion}",
             "finished lines dropped, by reason: ${DroppedLines.shared.summary}",
+            "last interruption: ${facts.lastInterruption}",
         )
         val exits = if (facts.recentExits.isEmpty()) emptyList() else listOf("recent app exits (newest first):") + facts.recentExits
         val journal = listOf("journal, previous runs included (oldest first):") + facts.journal.ifEmpty { listOf("-") }
@@ -202,7 +204,7 @@ object DiagnosticsReport {
      */
     fun nearMisses(misses: SoundNearMisses, zone: ZoneId = ZoneId.systemDefault()): List<Pair<String, String>> =
         misses.recentFirst.map { miss ->
-            (SoundEventCatalog.event(miss.identifier)?.name ?: miss.identifier) to "${(miss.bestConfidence * 100).roundToInt()}% · ${clockTime(miss.lastHeardAt, zone)}"
+            (SoundEventCatalog.event(miss.identifier)?.let { com.arbelonson.ozen.core.SoundAlert(event = it, confidence = miss.bestConfidence, timestamp = miss.lastHeardAt).spokenName } ?: miss.identifier) to "${(miss.bestConfidence * 100).roundToInt()}% · ${clockTime(miss.lastHeardAt, zone)}"
         }
 
     fun nearMissNote(alertConfidence: Double): String =

@@ -43,12 +43,23 @@ public final class CarbonMonoxideAlarmPattern {
     private var sounds: [Sound] = []
     private var confirmed: Confirmation?
 
-    private struct Confirmation {
+    // Only the confirmed pitches and time cross a stream boundary. A cancelled
+    // listener can still be finishing a chunk when its replacement starts.
+    public final class History: @unchecked Sendable {
+        fileprivate let lock = NSLock()
+        fileprivate var latest: Confirmation?
+        public init() {}
+    }
+
+    private let history: History
+    private static let origin = ContinuousClock.now
+
+    fileprivate struct Confirmation {
         let beeps: [Sound]
         var lastStart: Double
     }
 
-    private struct Sound {
+    fileprivate struct Sound {
         let start: Double
         let end: Double
         let pitches: [Int]
@@ -93,7 +104,8 @@ public final class CarbonMonoxideAlarmPattern {
         }
     }
 
-    public init() {
+    public init(history: History = History()) {
+        self.history = history
         let n = Self.frame
         window = (0..<n).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n)) }
         cosines = (0..<n / 2).map { cos(-2 * Double.pi * Double($0) / Double(n)) }
@@ -112,10 +124,30 @@ public final class CarbonMonoxideAlarmPattern {
     }
 
     public func add(_ chunk: [Float]) -> Bool {
+        let elapsed = (ContinuousClock.now - Self.origin).components
+        return add(chunk, endingAt: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+    }
+
+    func add(_ chunk: [Float], endingAt time: Double) -> Bool {
         if chunk.isEmpty {
             reset()
             return false
         }
+        let duration = Double(chunk.count) / Double(Self.rate)
+        if frameNumber == 0 && filled == 0 {
+            // Translate the real start time to this stream's sample timeline.
+            confirmed = history.lock.withLock { history.latest }
+            if let match = confirmed, time - duration - match.lastStart <= Self.expirySeconds {
+                // A beep starting immediately needs the same overlapping window
+                // as one after silence. Never reuse samples from before the gap.
+                filled = Self.frame - Self.hop
+                for i in 0..<filled { pending[i] = 0 }
+                confirmed?.lastStart -= time - duration - Double(filled) / Double(Self.rate)
+            } else {
+                confirmed = nil
+            }
+        }
+        let previous = confirmed?.lastStart
         var heard = false
         for sample in chunk {
             pending[filled] = sample
@@ -124,6 +156,13 @@ public final class CarbonMonoxideAlarmPattern {
                 if step() { heard = true }
                 for i in 0..<(Self.frame - Self.hop) { pending[i] = pending[i + Self.hop] }
                 filled = Self.frame - Self.hop
+            }
+        }
+        if var match = confirmed, match.lastStart != previous {
+            let audioEnd = Double(frameNumber * Self.hop + filled) / Double(Self.rate)
+            match.lastStart += time - audioEnd
+            history.lock.withLock {
+                if match.lastStart > (history.latest?.lastStart ?? -Double.infinity) { history.latest = match }
             }
         }
         return heard

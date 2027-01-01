@@ -9,7 +9,7 @@ struct ModelFitWatchTests {
     static func check(
         device: String = "iPhone-test",
         measuring variant: String? = turbo,
-        seconds: Double = 1.5,
+        seconds: Double = 1.6,
         passes: Int = 25,
         eligible: Bool? = true,
         supported: [String] = DeviceModelAdvisorTests.a15
@@ -65,12 +65,12 @@ struct ModelFitWatchTests {
 
     @Test("a model that is a little behind is offered the lighter one that fits")
     func behindOffersLighter() {
-        #expect(Self.offer(Self.check(seconds: 0.9)) == "small")
+        #expect(Self.offer(Self.check(seconds: 1.6)) == "small")
     }
 
     @Test("a model that is too slow is offered the lighter one that fits")
     func tooSlowOffersLighter() {
-        #expect(Self.offer(Self.check(seconds: 2.5)) == "small")
+        #expect(Self.offer(Self.check(seconds: 3.1)) == "small")
     }
 
     @Test("behind with nothing lighter on the phone's list offers nothing")
@@ -131,8 +131,8 @@ struct ModelFitWatchTests {
     @Test("a model picked by hand against the warning, on this phone, never gets the card")
     func handPickedRunningModel() {
         let picked = [ModelFitDismissal(variant: Self.turbo, deviceName: "iPhone-test")]
-        #expect(Self.offer(Self.check(seconds: 0.9), dismissed: picked) == nil)
-        #expect(Self.offer(Self.check(seconds: 2.5), dismissed: picked) == nil)
+        #expect(Self.offer(Self.check(seconds: 1.6), dismissed: picked) == nil)
+        #expect(Self.offer(Self.check(seconds: 3.1), dismissed: picked) == nil)
     }
 
     @Test("a lighter model the person already put away on this phone is not offered again")
@@ -151,9 +151,9 @@ struct ModelFitWatchTests {
 
     @Test("a model the advisor recommends anyway is not offered as a switch")
     func alreadyRecommended() {
-        let check = Self.check(measuring: "small", seconds: 0.9, supported: DeviceModelAdvisorTests.a14)
+        let check = Self.check(measuring: "small", seconds: 1.6, supported: DeviceModelAdvisorTests.a14)
         #expect(DeviceModelAdvisor.recommendedVariant(for: .hebrew, on: check) == "base")
-        let onlyBase = Self.check(measuring: "base", seconds: 0.9, supported: DeviceModelAdvisorTests.base)
+        let onlyBase = Self.check(measuring: "base", seconds: 1.6, supported: DeviceModelAdvisorTests.base)
         #expect(Self.offer(onlyBase, current: "base") == nil)
     }
 

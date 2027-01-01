@@ -494,12 +494,12 @@ struct LiveCaptionViewModelTests {
         let second = try #require(viewModel.savedConversationID(holdingLineAt: 1))
         #expect(clips.clips().count == 3)
 
-        try viewModel.deleteConversation(id: first)
+        try await viewModel.deleteConversation(id: first)
         #expect(clips.clips().count == 2)
         #expect(clips.clips().last == older)
         #expect(try clips.clips().first.map { try Data(contentsOf: $0).count } == 44 + 2)
 
-        try viewModel.deleteConversation(id: second)
+        try await viewModel.deleteConversation(id: second)
         #expect(clips.clips() == [older])
         viewModel.markProblem()
         #expect(!viewModel.problemKeptSound)
@@ -548,7 +548,7 @@ struct LiveCaptionViewModelTests {
         if deletingAll {
             #expect(throws: (any Error).self) { try viewModel.deleteAllConversations() }
         } else {
-            try viewModel.deleteConversation(id: id)
+            try await viewModel.deleteConversation(id: id)
         }
         #expect(viewModel.historyStore.listSummaries().isEmpty)
         #expect(!viewModel.isCurrentConversation(id))
@@ -2464,6 +2464,47 @@ struct LiveCaptionViewModelBackgroundAlertTests {
         #expect(viewModel.claimAttentionForNewKeywordHits() != nil)
     }
 
+    @Test("Closing the note leaves settings accurate until permission or the switch changes")
+    func closeAwayNote() async {
+        @MainActor final class Permission { var reach = NotificationReach.off }
+        let permission = Permission()
+        let store = SettingsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID()).json"))
+        let model = LiveCaptionViewModel(
+            settingsStore: store,
+            pipeline: CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in FakeEngine() }, embedder: FakeEmbedder()),
+            readNotificationReach: { permission.reach }
+        )
+        model.notifyWhenInBackground = true
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        #expect(model.awayAlertsBlocked)
+        #expect(!model.showsAwayAlertsWarning)
+        permission.reach = .hidden
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .hidden })
+        #expect(!model.showsAwayAlertsWarning)
+        #expect(store.load().awayNoteDismissed)
+        permission.reach = .quiet
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .quiet })
+        #expect(!model.showsAwayAlertsWarning)
+        permission.reach = .off
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        permission.reach = .full
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.notificationReach == .full })
+        permission.reach = .off
+        model.refreshNotificationsAllowed()
+        #expect(await eventually { model.showsAwayAlertsWarning })
+        model.dismissAwayAlertsWarning()
+        model.notifyWhenInBackground = false
+        model.notifyWhenInBackground = true
+        #expect(model.showsAwayAlertsWarning)
+    }
+
     @Test("Quiet alerts stay visible and warn once until notification sound returns")
     func quietAwayAlerts() async {
         var reach = NotificationReach.quiet
@@ -2690,7 +2731,7 @@ struct LiveCaptionViewModelConversationBreakTests {
         #expect(!viewModel.isCurrentConversation(morning))
         #expect(viewModel.isCurrentConversation(evening))
 
-        try viewModel.deleteConversation(id: morning)
+        try await viewModel.deleteConversation(id: morning)
         #expect(viewModel.savedConversationID(holdingLineAt: 0) == nil)
         #expect(viewModel.savedConversationID(holdingLineAt: 1) == evening)
 
@@ -2805,7 +2846,142 @@ struct LiveCaptionViewModelMissedInterruptionEndTests {
 @Suite("LiveCaptionViewModel captions that stop while the phone is put away")
 @MainActor
 struct LiveCaptionViewModelStoppedCaptionsTests {
+    @Test("Retry keeps the caption on screen and in the same History entry")
+    func keepsConversationAcrossRetry() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let engine = FakeEngine()
+        let model = makeViewModel(phone: phone, engine: engine)
+        await model.start()
+        defer { model.pipeline.stop() }
+        engine.emit(TranscriptToken(utteranceID: UUID(), text: "Before the call", isFinal: true, timestamp: Date().timeIntervalSince1970))
+        try #require(await eventually { model.segments.count == 1 })
+        model.persistHistory(ended: false)
+        let saved = try #require(model.historyStore.listSummaries().first)
+        model.systemInterruptionChanged(began: true)
+        await model.reclaimMicrophone()
+        phone.reclaimAnswer = true
+        model.reclaimMicrophoneAfterCall()
+        try #require(await eventually { !model.isInterruptedBySystem })
+        #expect(model.segments.first?.text == "Before the call")
+        model.persistHistory(ended: false)
+        #expect(model.historyStore.listSummaries().map(\.id) == [saved.id])
+        #expect(model.historyStore.listSummaries().first?.preview == "Before the call")
+    }
+
+    @Test("A call during audio setup or loading can be retried without losing the start", arguments: [true, false])
+    func callDuringStart(loading: Bool) async throws {
+        let audio = FakeAudioCapturer()
+        let engine = FakeEngine()
+        let gate = PrepareGate()
+        if loading { engine.prepareGate = gate } else { audio.holdPrepare = true }
+        let model = makeViewModel(phone: Phone(reclaimAnswer: true), engine: engine, audio: audio)
+        let start = Task { await model.start() }
+        defer {
+            audio.releasePrepare()
+            Task { await gate.open() }
+            model.pipeline.stop()
+        }
+        try #require(await eventually { loading ? engine.heldPrepares > 0 : audio.isHoldingPrepare })
+        model.systemInterruptionChanged(began: true)
+        let screen = LiveCaptionView(viewModel: model)
+        let before = screen.presentation.title
+        screen.perform(screen.presentation.action)
+        #expect(screen.presentation.title != before)
+        audio.releasePrepare()
+        await gate.open()
+        await start.value
+        #expect(await eventually { !model.isInterruptedBySystem && model.phase.isListening && audio.isCapturing })
+    }
+
+    @Test("A stuck request stops showing progress and the next tap can recover")
+    func stuckRequest() async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let gate = PrepareGate()
+        phone.gate = gate
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop(); Task { await gate.open() } }
+        model.systemInterruptionChanged(began: true)
+        let screen = LiveCaptionView(viewModel: model)
+        let original = screen.presentation.title
+        model.reclaimMicrophoneAfterCall()
+        let trying = screen.presentation.title
+        try #require(await eventually { phone.reclaims == 1 })
+        try await Task.sleep(for: .seconds(4))
+        #expect(screen.presentation.title != original)
+        #expect(screen.presentation.title != trying)
+        phone.gate = nil
+        model.reclaimMicrophoneAfterCall()
+        #expect(await eventually { !model.isInterruptedBySystem })
+    }
+
+    @Test("A late success from the first call cannot end a second call")
+    func lateReclaimDuringNextCall() async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let gate = PrepareGate()
+        phone.gate = gate
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop(); Task { await gate.open() } }
+        model.systemInterruptionChanged(began: true)
+        let reclaim = Task { await model.reclaimMicrophone() }
+        try #require(await eventually { phone.reclaims == 1 })
+        model.phoneCallsChanged(inProgress: true)
+        await gate.open()
+        await reclaim.value
+        #expect(model.isInterruptedBySystem)
+    }
+
+    @Test("A refused tap changes the visible status immediately", arguments: ["missing end", "duplicate begin", "active call", "late begin"])
+    func visibleCallRetry(sequence: String) async {
+        let phone = Phone(reclaimAnswer: false)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        if sequence == "late begin" { model.systemInterruptionChanged(began: false) }
+        model.systemInterruptionChanged(began: true)
+        if sequence == "duplicate begin" { model.systemInterruptionChanged(began: true) }
+        if sequence == "active call" { model.phoneCallsChanged(inProgress: true) }
+        let screen = LiveCaptionView(viewModel: model)
+        let before = screen.presentation.title
+        model.reclaimMicrophoneAfterCall()
+        #expect(screen.presentation.title != before)
+        await Task.yield()
+        if sequence == "active call" { #expect(phone.reclaims == 0) }
+    }
+
+    @Test("An app that records without a call keeps the microphone until a tap", arguments: [true, false])
+    func otherAppKeepsMicrophone(onScreen: Bool) async throws {
+        let phone = Phone(reclaimAnswer: true)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        if !onScreen { model.sceneActivityChanged(isActive: false) }
+        model.systemInterruptionChanged(began: true)
+        try await Task.sleep(for: .seconds(5))
+        #expect(phone.reclaims == 0)
+        #expect(model.isInterruptedBySystem)
+        model.reclaimMicrophoneAfterCall()
+        #expect(await eventually { !model.isInterruptedBySystem })
+    }
+
+    @Test("After a call the microphone is asked for again with the app out of sight")
+    func callEndsOutOfSight() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let model = makeViewModel(phone: phone)
+        await model.start()
+        defer { model.pipeline.stop() }
+        model.phoneCallsChanged(inProgress: true)
+        model.systemInterruptionChanged(began: true)
+        model.sceneActivityChanged(isActive: false)
+        model.phoneCallsChanged(inProgress: false)
+        try #require(await eventually(within: .seconds(30)) { phone.reclaims > 0 })
+        phone.reclaimAnswer = true
+        #expect(await eventually(within: .seconds(30)) { !model.isInterruptedBySystem })
+    }
+
     private final class Phone {
+        var gate: PrepareGate?
         var reclaimAnswer: Bool
         var reclaimWorksFromTry: Int?
         var reclaims = 0
@@ -2820,12 +2996,13 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
     private func makeViewModel(
         phone: Phone,
         engine: FakeEngine = FakeEngine(),
+        audio: FakeAudioCapturer = FakeAudioCapturer(),
         recovery: AutoRecoveryPolicy = .disabled,
         soundDetector: FakeSoundDetector? = nil
     ) -> LiveCaptionViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ozen-stopped-\(UUID())", isDirectory: true)
         let pipeline = CaptionPipeline(
-            audio: FakeAudioCapturer(),
+            audio: audio,
             engineFactory: { _ in engine },
             embedder: FakeEmbedder(),
             soundDetector: soundDetector,
@@ -2843,6 +3020,7 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
             withdrawDeliveredAlerts: { phone.sweeps += 1 },
             reclaimAudioSession: {
                 phone.reclaims += 1
+                await phone.gate?.wait()
                 if let first = phone.reclaimWorksFromTry { return phone.reclaims >= first }
                 return phone.reclaimAnswer
             }
@@ -3176,6 +3354,31 @@ struct LiveCaptionViewModelStoppedCaptionsTests {
 
         #expect(phone.scheduled.map(\.content) == [StoppedCaptionsNotice.content(for: .soundAlertsPausedByAnotherApp)])
         #expect(phone.posted.isEmpty)
+    }
+
+    @Test("coming back while another app still records keeps sound alerts waiting, and doesn't call it a phone call")
+    func soundsWaitForARecordingApp() async throws {
+        let phone = Phone(reclaimAnswer: false)
+        let viewModel = makeViewModel(phone: phone, soundDetector: FakeSoundDetector())
+        defer { viewModel.pipeline.stop() }
+        viewModel.soundAlertPreferences.isEnabled = true
+        viewModel.notifyWhenInBackground = true
+        await viewModel.start()
+        await viewModel.listenForSoundsOnly()
+        try #require(viewModel.isListeningForSoundsOnly && viewModel.phase == .paused)
+        viewModel.sceneActivityChanged(isActive: false)
+        viewModel.systemInterruptionChanged(began: true)
+        viewModel.sceneActivityChanged(isActive: true)
+        try #require(await eventually { phone.reclaims == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(viewModel.isInterruptedBySystem)
+        viewModel.sceneActivityChanged(isActive: false)
+        #expect(phone.posted.isEmpty)
+        #expect(Set(phone.scheduled.map(\.content.identifier)).count <= 1)
+
+        phone.reclaimAnswer = true
+        viewModel.sceneActivityChanged(isActive: true)
+        #expect(await eventually { !viewModel.isInterruptedBySystem })
     }
 
     @Test("another app taking the microphone with the phone put away schedules one notice for a minute later, and the microphone coming back cancels it")
@@ -3614,7 +3817,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         await say("Deleted", at: now - 20, into: engine, until: viewModel, count: 1)
         viewModel.persistHistory(ended: false)
         let deleted = try #require(history.listSummaries().first)
-        try viewModel.deleteConversation(id: deleted.id)
+        try await viewModel.deleteConversation(id: deleted.id)
         viewModel.saveHistory = false
         await say("Private", at: now - 10, into: engine, until: viewModel, count: 2)
         viewModel.saveHistory = true
@@ -3649,7 +3852,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.persistHistory(ended: false)
         let saved = try #require(history.listSummaries().first)
 
-        try viewModel.deleteConversation(id: saved.id)
+        try await viewModel.deleteConversation(id: saved.id)
         viewModel.persistHistory(ended: false, inBackground: true)
         await viewModel.togglePause()
         #expect(history.listSummaries().isEmpty)
@@ -3676,7 +3879,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         viewModel.persistHistory(ended: false)
         let earlier = try #require(history.listSummaries().first(where: { $0.preview == "הרופא אמר כדור אחד" }))
 
-        try viewModel.deleteConversation(id: earlier.id)
+        try await viewModel.deleteConversation(id: earlier.id)
         viewModel.toggleStar(viewModel.segments[0])
         viewModel.persistHistory(ended: false)
 
@@ -4121,7 +4324,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(try read(UUID()) == nil, "no file at all is a conversation that is gone")
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         #expect(try read(conversation.id)?.segments.first?.text == "I saw aval today")
-        try viewModel.deleteConversation(id: conversation.id)
+        try await viewModel.deleteConversation(id: conversation.id)
         #expect(try read(conversation.id) == nil)
     }
 
@@ -4156,7 +4359,7 @@ struct LiveCaptionViewModelDeleteConversationTests {
         #expect(unreadable == 2)
         #expect(waits == [.seconds(3), .seconds(3)])
 
-        try viewModel.deleteConversation(id: saved.id)
+        try await viewModel.deleteConversation(id: saved.id)
         let gone = try await HistoryReadRetry.untilRead(sleep: { waits.append($0) }, unreadable: { unreadable += 1 }) {
             try read(saved.id)
         }
@@ -4706,7 +4909,7 @@ struct LiveCaptionViewModelRecentConversationTests {
         // A deleted conversation isn't offered to pick up again.
         await viewModel.loadRecentConversation(now: now)
         #expect(viewModel.recentConversation != nil)
-        try viewModel.deleteConversation(id: cutOff.id)
+        try await viewModel.deleteConversation(id: cutOff.id)
         #expect(viewModel.recentConversation == nil)
         try history.save(cutOff)
         await viewModel.loadRecentConversation(now: now)
@@ -5738,7 +5941,7 @@ struct LiveCaptionViewModelModelLoadCrashTests {
     @Test("a timing saved on another phone doesn't decide the lighter model offered on this one")
     func timingFromAnotherPhone() async throws {
         let mid = "large-v3-v20240930_626MB"
-        let slow = LivePassMeasurement(variant: mid, averageSeconds: InferenceCadence.baseSeconds * 3, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
+        let slow = LivePassMeasurement(variant: mid, averageSeconds: 5, passes: DeviceModelAdvisor.minimumMeasuredPasses + 5, fitEligible: true)
         let elsewhere = DeviceModelCheck(deviceName: "another phone", supported: DeviceModelTable.check(measurement: nil).supported, measurement: slow, checkedAt: 1)
         let (viewModel, _) = try makeViewModel(check: elsewhere)
         let language = viewModel.settings.spokenLanguage

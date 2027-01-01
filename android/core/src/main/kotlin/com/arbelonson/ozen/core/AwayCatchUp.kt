@@ -23,8 +23,10 @@ class AwayCatchUp(
     fun screenReturned(time: Double) {
         val left = leftAt ?: return
         leftAt = null
-        if (time - left < minimumAwaySeconds) return
-        away = left..time
+        if (!(time >= left && time - left >= minimumAwaySeconds)) return
+        val previous = away
+        val start = if (!isAcknowledged && previous != null && previous.start < left) previous.start else left
+        away = start..time
         isAcknowledged = false
     }
 

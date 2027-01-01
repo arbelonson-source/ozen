@@ -324,19 +324,24 @@ struct CaptionPipelineLongRunTests {
     @Test("an update to the newest line lands on it, however many lines came before")
     func manyLines() async {
         let engine = FakeEngine()
-        // The microphone here never sends a sound, which the stall check
-        // rightly calls a failure after 6 s. On two busy threads the lines
-        // had not all been read by then (200 of the 2,001), and captions
-        // failed with the rest unread.
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled)
         await pipeline.start(settings: .default)
+        defer { pipeline.stop() }
+        var changes = 0
+        pipeline.onCaptionsChanged = { changes += 1 }
         for index in 0..<2_000 {
-            engine.emit(TranscriptToken(utteranceID: UUID(), text: "שורה \(index)", isFinal: true, timestamp: 1_000 + Double(index)))
+            pipeline.handle(token: TranscriptToken(utteranceID: UUID(), text: "שורה \(index)", isFinal: true, timestamp: 1_000 + Double(index)))
         }
         let open = UUID()
-        engine.emit(TranscriptToken(utteranceID: open, text: "עוד", isFinal: false, timestamp: 3_000))
-        engine.emit(TranscriptToken(utteranceID: open, text: "עוד מעט", isFinal: true, timestamp: 3_001))
-        #expect(await eventually { pipeline.segments.count == 2_001 && pipeline.segments.last?.text == "עוד מעט" })
+        pipeline.handle(token: TranscriptToken(utteranceID: open, text: "עוד", isFinal: false, timestamp: 3_000))
+        #expect(changes == 2_001)
+        #expect(pipeline.segments.last?.id == open)
+        #expect(pipeline.segments.last?.isCommitted == false)
+        pipeline.handle(token: TranscriptToken(utteranceID: open, text: "עוד מעט", isFinal: true, timestamp: 3_001))
+        #expect(changes == 2_002)
+        #expect(pipeline.segments.count == 2_001)
+        #expect(pipeline.segments.last?.id == open)
+        #expect(pipeline.segments.last?.text == "עוד מעט")
         #expect(pipeline.segments.last?.isCommitted == true)
         #expect(pipeline.segments.first?.text == "שורה 0")
     }

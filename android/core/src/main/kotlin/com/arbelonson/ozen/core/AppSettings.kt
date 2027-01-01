@@ -400,8 +400,9 @@ class AppSettings(
     /** How the running model's live passes went in use; see `ModelFitWatch`. */
     var phoneLiveMeasurement: LiveMeasurement? = null,
     /**
-     * Model-and-phone keys (see `ModelFitWatch.dismissalKey`) of two kinds: a lighter model she said "Not now" to,
-     * and a model she chose by hand against the warning, which is then never offered a swap.
+     * Older keys cannot tell a declined suggestion from a manual choice.
+     * Keep them as declines. Only a recorded choice against a warning
+     * prevents offering a different model when the chosen one falls behind.
      */
     var modelFitDismissed: List<String> = emptyList(),
     /**
@@ -521,14 +522,14 @@ class AppSettings(
         return ModelFitWatch.offer(measurement, phoneModel, spokenLanguage, totalMemoryBytes, modelFitDismissed, device)?.takeIf(available)
     }
 
-    fun dismissModelFit(variant: String, device: String) {
-        val key = ModelFitWatch.dismissalKey(variant, device)
+    fun dismissModelFit(variant: String, device: String, chosen: Boolean = variant == phoneModel.variant) {
+        val key = if (chosen) ModelFitWatch.choiceKey(variant, device) else ModelFitWatch.dismissalKey(variant, device)
         if (key !in modelFitDismissed) modelFitDismissed = modelFitDismissed + key
     }
 
     /** "Not now" on the offer: remembered only when the timing it rests on was taken on this phone. */
     fun dismissModelFitOffer(variant: String, device: String) {
-        if (phoneLiveMeasurement?.device == device) dismissModelFit(variant, device)
+        if (phoneLiveMeasurement?.device == device) dismissModelFit(variant, device, chosen = false)
     }
 
     /**

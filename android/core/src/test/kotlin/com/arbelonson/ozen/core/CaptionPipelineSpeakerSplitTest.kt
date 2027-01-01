@@ -1,6 +1,8 @@
 package com.arbelonson.ozen.core
 
+import java.io.File
 import java.util.UUID
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -34,6 +36,287 @@ class CaptionPipelineSpeakerSplitTest {
         val engine = FakeEngine()
         val (pipeline, audio, _) = makePipeline(engines = mapOf(whisper to engine))
         return Triple(pipeline, audio, engine)
+    }
+
+    @Test
+    fun revisedReply() = runTest {
+        for (reply in listOf("yes please", "yes", "of course", "")) {
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.say(id, "the price is 15 dollars")
+            audio.window(voiceA)
+            engine.say(id, "the price is 15 dollars")
+            engine.say(id, "the price is 50 dollars yes")
+            audio.window(voiceB)
+            audio.window(voiceB)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            val texts = listOf("the price is 50 dollars", reply).filter { it.isNotEmpty() }
+            engine.say(id, texts.joinToString(" "), final = true)
+            assertEquals(texts, pipeline.segments.map { it.text })
+            assertEquals(speakers.take(texts.size), pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun twoCutsWithLongerReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 yes")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "the price is 15 yes call me")
+        audio.window(voiceA)
+        audio.window(voiceA)
+        val speakers = pipeline.segments.map { it.speakerClusterID }
+        assertEquals(3, speakers.size)
+        val texts = listOf("The price is 50.", "Yes please.", "Call me later.")
+        engine.say(id, texts.joinToString(" "), final = true)
+        assertEquals(texts, pipeline.segments.map { it.text })
+        assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+        pipeline.stop()
+    }
+
+    @Test
+    fun insertedAnswers() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/split-answers.json")
+        for (row in Json.decodeFromString<List<List<String>>>(file.readText())) for (three in listOf(false, true)) {
+            val engine = FakeEngine()
+            val audio = FakeAudioCapturer()
+            val pipeline = captionPipeline(
+                audio = audio,
+                engineFactory = { engine },
+                now = { 1_000.0 },
+                embedder = object : SpeakerEmbedding {
+                    override val recommendedSimilarityThreshold = 0.75f
+                    override fun embed(samples: FloatArray, sampleRate: Double): FloatArray? = when {
+                        samples[0] > 0.4f -> floatArrayOf(1f, 0f, 0f)
+                        samples[0] < -0.4f -> floatArrayOf(0f, 1f, 0f)
+                        else -> floatArrayOf(0f, 0f, 1f)
+                    }
+                },
+            )
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.say(id, if (three) "Hello" else row[0])
+            audio.window(voiceA)
+            val first = (if (three) "Hello " else "") + row[0]
+            if (three) {
+                engine.say(id, first)
+                repeat(2) { audio.window(voiceB) }
+            }
+            engine.say(id, first + " " + row[1])
+            repeat(2) { audio.window(if (three) 0.25f else voiceB) }
+            val expected = (if (three) listOf("Hello.") else emptyList()) + row.drop(2)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            assertEquals(expected.size, speakers.filterNotNull().distinct().size)
+            engine.say(id, expected.joinToString(" "), final = true)
+            assertEquals(expected, pipeline.segments.map { it.text })
+            assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun addedReplyWords() = runTest {
+        repeat(64) { seed ->
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            val question = listOf(
+                "Can you come", "Ready", "Need help", "Is the train here", "Can you come on Friday",
+                "Will it rain", "Did Jo call", "Is it 50",
+            )[seed / 8]
+            engine.say(id, question)
+            audio.window(voiceA)
+            engine.say(id, "$question sorry")
+            audio.window(voiceB)
+            audio.window(voiceB)
+            assertEquals(2, pipeline.segments.size)
+            val speakers = pipeline.segments.map { it.speakerClusterID }
+            assertNotEquals(speakers[0], speakers[1])
+            val head = question + if (seed % 2 == 0) "?" else ""
+            val reply = listOf("No,", "No thanks,", "Not today,", "Well,")[seed / 2 % 4] + " sorry."
+            engine.say(id, "$head $reply", final = true)
+            assertEquals(listOf(head, reply), pipeline.segments.map { it.text })
+            assertEquals(speakers, pipeline.segments.map { it.speakerClusterID })
+            pipeline.stop()
+        }
+    }
+
+    @Test
+    fun removedBeforeForcedCut() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })
+        val id = UUID.randomUUID()
+        engine.say(id, "show your boarding")
+        audio.window(voiceA)
+        val words = "show your boarding yes"
+        engine.say(id, words)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "show your boarding", final = true)
+        val next = UUID.randomUUID()
+        engine.emit(token(next, "pass please", true).copy(speakerClusterID = pipeline.segments.last().speakerClusterID, continuesAfterCut = id))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.keywordHits.map { it.segmentID })
+    }
+
+    @Test
+    fun splitThenForcedCut() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default.apply { keywordAlerts = listOf(KeywordAlert(phrase = "boarding pass")) })
+        val id = UUID.randomUUID()
+        engine.say(id, "at the gate")
+        audio.window(voiceA)
+        val words = "at the gate show your boarding"
+        engine.say(id, words)
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, words, final = true)
+        val next = UUID.randomUUID()
+        engine.emit(token(next, "pass please", true).copy(speakerClusterID = pipeline.segments.last().speakerClusterID, continuesAfterCut = id))
+        testScheduler.runCurrent()
+        assertEquals(listOf(next), pipeline.keywordHits.map { it.segmentID })
+    }
+
+    @Test
+    fun correctedPriceWithKnownReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        for ((voice, text) in listOf(voiceA to "hello", voiceB to "hi")) {
+            val id = UUID.randomUUID()
+            engine.say(id, text)
+            audio.window(voice)
+            engine.say(id, text, final = true)
+        }
+        val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15")
+        audio.window(voiceB)
+        engine.say(id, "the price is 50 yes", final = true)
+        assertEquals(listOf("hello", "hi", "the price is 50", "yes"), pipeline.segments.map { it.text })
+        assertEquals(speakers + speakers, pipeline.segments.map { it.speakerClusterID })
+    }
+
+    @Test
+    fun correctionBeforeReply() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        for ((voice, text) in listOf(voiceA to "hello", voiceB to "hi")) {
+            val id = UUID.randomUUID()
+            engine.say(id, text)
+            audio.window(voice)
+            engine.say(id, text, final = true)
+        }
+        val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15")
+        engine.say(id, "the price is 50")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        assertEquals(3, pipeline.segments.size)
+        engine.say(id, "the price is 50 yes", final = true)
+        assertEquals(listOf("hello", "hi", "the price is 50", "yes"), pipeline.segments.map { it.text })
+        assertEquals(speakers + speakers, pipeline.segments.map { it.speakerClusterID })
+    }
+
+    @Test
+    fun confirmedSplitUsesTheFinalPrice() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        engine.say(id, "the price is 50 dollars yes", final = true)
+        assertEquals(listOf("the price is 50 dollars", "yes"), pipeline.segments.map { it.text })
+        assertNotEquals(pipeline.segments.first().speakerClusterID, pipeline.segments.last().speakerClusterID)
+    }
+
+    @Test
+    fun heldPriceAtSplit() = runTest {
+        val (pipeline, audio, engine) = start()
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.say(id, "the price is 15 dollars")
+        audio.window(voiceA)
+        engine.say(id, "the price is 15 dollars")
+        engine.say(id, "the price is 50 dollars yes")
+        audio.window(voiceB)
+        audio.window(voiceB)
+        assertEquals(2, pipeline.segments.size)
+        engine.say(id, "the price is 50 dollars yes", final = true)
+        assertEquals(listOf("the price is 50 dollars", "yes"), pipeline.segments.map { it.text })
+        assertNotEquals(pipeline.segments.first().speakerClusterID, pipeline.segments.last().speakerClusterID)
+    }
+
+    @Test
+    fun markedPrice() = runTest {
+        val (pipeline, _, engine) = start()
+        pipeline.start(AppSettings.default)
+        val price = "the ticket costs 50 dollars"
+        val result = WhisperSegmentSummary(text = "$price the ticket costs \u200F50 dollars",
+            noSpeechProb = 0f, avgLogprob = -0.1f, compressionRatio = 3f)
+        engine.say(UUID.randomUUID(), WhisperResultFilter().acceptedText(listOf(result)), final = true)
+        assertEquals(listOf(price), pipeline.segments.map { it.text })
+    }
+
+    @Test
+    fun `a corrected word stays with the first speaker after a split`() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/split-replies.json")
+        val failures = mutableListOf<String>()
+        for ((preview, corrected, answer) in Json.decodeFromString<List<List<String>>>(file.readText())) {
+            for ((finalHead, edit) in listOf(preview to false, corrected to false, corrected to true)) {
+                for (reply in listOf(answer, "$answer thanks")) {
+                    val (pipeline, audio, engine) = start()
+                    pipeline.start(AppSettings.default)
+                    val id = UUID.randomUUID()
+                    engine.say(id, preview)
+                    audio.window(voiceA)
+                    engine.say(id, "$preview $reply")
+                    audio.window(voiceB)
+                    audio.window(voiceB)
+                    val speakers = pipeline.segments.map { assertNotNull(it.speakerClusterID) }
+                    assertNotEquals(speakers[0], speakers[1])
+                    if (edit) assertEquals("my wording", pipeline.correctWord(id, WordFix(preview, "my wording")))
+                    engine.say(id, "$finalHead $reply", final = true)
+                    val lines = pipeline.segments
+                    val dir = File(System.getProperty("java.io.tmpdir"), "split-$id")
+                    try {
+                        val store = TranscriptHistoryStore(dir)
+                        val record = TranscriptSessionRecord(
+                            id = id, startedAt = 100.0, endedAt = 200.0, engine = whisper, modelVariant = null,
+                            inputName = "Mic", segments = lines.map {
+                                SavedSegment(it.id, it.text, null, it.speakerClusterID, it.startTimestamp, it.isCommitted)
+                            },
+                        )
+                        assertTrue(store.save(record))
+                        val saved = assertNotNull(store.load(id)).segments
+                        val expected = listOf(if (edit) "my wording" else finalHead, reply)
+                        if (lines.map { it.text } != expected || saved.map { it.text } != expected) {
+                            failures += "Expected $expected, saw ${lines.map { it.text }}, saved ${saved.map { it.text }}"
+                        }
+                        assertEquals(speakers, lines.map { it.speakerClusterID })
+                        assertEquals(speakers, saved.map { it.speakerClusterID })
+                    } finally {
+                        dir.deleteRecursively()
+                        pipeline.stop()
+                    }
+                }
+            }
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString())
     }
 
     @Test
@@ -256,7 +539,7 @@ class CaptionPipelineSpeakerSplitTest {
         engine.say(id, "I was going to tell you the wait stop that is wrong", final = true)
 
         val lines = pipeline.segments
-        assertEquals(listOf("I was going to tell you that the", "wait stop that is wrong"), lines.map { it.text })
+        assertEquals(listOf("I was going to tell you the", "wait stop that is wrong"), lines.map { it.text })
     }
 
     @Test
@@ -397,7 +680,7 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
-    fun `a revision that matches only the words already said leaves the second line alone`() = runTest {
+    fun `a final without a reply removes the draft reply`() = runTest {
         val (pipeline, audio, engine) = start()
         pipeline.start(AppSettings.default)
         val id = UUID.randomUUID()
@@ -409,7 +692,7 @@ class CaptionPipelineSpeakerSplitTest {
         audio.window(voiceB)
         engine.say(id, "are you still coming tonight", final = true)
 
-        assertEquals(listOf("are you coming tonight", "yes I will"), pipeline.segments.map { it.text })
+        assertEquals(listOf("are you still coming tonight"), pipeline.segments.map { it.text })
     }
 
     @Test

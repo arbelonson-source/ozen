@@ -18,6 +18,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
     /// its own, higher floor on top.
     private let forwardingConfidence: Double
     private let windowSeconds: Double
+    private let alarmHistory = CarbonMonoxideAlarmPattern.History()
 
     public init(forwardingConfidence: Double = 0.3, windowSeconds: Double = 1.5) {
         self.forwardingConfidence = forwardingConfidence
@@ -68,7 +69,7 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                 var supervisor = SoundClassifierSupervisor(budget: RestartBudget(limit: Self.maximumRestarts, windowSeconds: Self.restartWindowSeconds, minimumSpacingSeconds: Self.restartSpacingSeconds), firstLoadIsFree: false)
                 var framePosition: AVAudioFramePosition = 0
                 let smokeAlarmBeat = SmokeAlarmPattern()
-                let carbonMonoxideBeat = CarbonMonoxideAlarmPattern()
+                let carbonMonoxideBeat = CarbonMonoxideAlarmPattern(history: self.alarmHistory)
                 for await chunk in audio {
                     if Task.isCancelled { break }
                     // The beat of a smoke alarm's three-beep signal, heard
@@ -80,8 +81,8 @@ public struct SoundAnalysisDetector: SoundEventDetecting {
                         continuation.yield([SoundObservation(identifier: Self.smokeDetector, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970)])
                     }
                     // The four short beeps of a carbon monoxide alarm, heard
-                    // the same way, as its own critical sound. An empty chunk
-                    // resets it too.
+                    // the same way, as its own critical sound. A gap drops unfinished beeps but
+                    // keeps a recent confirmation for the minute rhythm.
                     if carbonMonoxideBeat.add(chunk) {
                         continuation.yield([SoundObservation(identifier: Self.carbonMonoxideAlarm, confidence: Self.smokeAlarmBeatConfidence, timestamp: Date().timeIntervalSince1970)])
                     }

@@ -139,6 +139,7 @@ struct OzenApp: App {
             } message: { pairing in
                 Text(pairing.confirmationText())
             }
+            .modifier(HomeConnectionDialog(access: viewModel.homeAccess))
             .modifier(BackupQuestion(viewModel: viewModel))
             .alert(
                 tr("הגיבוי לא יורד", "The backup isn’t downloading"),

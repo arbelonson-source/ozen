@@ -23,6 +23,59 @@ struct DeviceModelAdvisorTests {
         WhisperModelCatalog.option(for: variant)!
     }
 
+    @Test("the first check, list, caption offer and backup agree about Turbo timing")
+    func turboPasses() throws {
+        struct Row: Decodable {
+            let seconds: Double
+            let keep: Bool
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/logic/turbo-pass.json"))
+        for language in [UILanguage.hebrew, .arabic, .english] {
+            let turbo = WhisperModelCatalog.recommendedVariant(for: language)
+            #expect(DeviceModelAdvisor.variantAfterFirstCheck(current: turbo, language: language, check: Self.check(Self.a15)) == nil)
+            for row in try JSONDecoder().decode([Row].self, from: data) {
+                let timing = LivePassMeasurement(variant: turbo, averageSeconds: row.seconds, passes: 25, fitEligible: true)
+                let check = Self.check(Self.a15, measured: timing)
+                let change = DeviceModelAdvisor.variantAfterFirstCheck(current: turbo, language: language, check: check)
+                let chosen = change ?? turbo
+                let listed = DeviceModelAdvisor.ordered(for: language, on: check).first?.variant
+                let offered = ModelFitWatch.offer(check: check, current: turbo, language: language, dismissed: [], device: "test")
+                let backup = BackupModel.variantToOffer(wanted: chosen, language: language, memoryBytes: nil)?.variant
+                let expected = row.keep ? turbo : "small"
+                let context = Comment(rawValue: "\(language) \(row.seconds)s")
+                #expect(chosen == expected, context)
+                #expect(listed == expected, context)
+                #expect(offered == (row.keep ? nil : "small"), context)
+                #expect(backup == expected, context)
+                #expect(BackupModel.selectionForBackup(selected: turbo, language: language, memoryBytes: nil) == turbo, context)
+                #expect(DeviceModelAdvisor.variantAfterFirstCheck(current: turbo, language: language, check: check, picked: true) == nil)
+            }
+        }
+    }
+
+    @Test("a smaller automatic choice gets one offer and a manual choice stays alone")
+    func returnToTurbo() throws {
+        for language in [UILanguage.hebrew, .arabic, .english] {
+            var settings = AppSettings.default
+            settings.hasCompletedOnboarding = true
+            settings.spokenLanguage = language
+            settings.whisperModelVariant = "small"
+            let turbo = WhisperModelCatalog.recommendedVariant(for: language)
+            settings.deviceModelCheck = Self.check(Self.a15, measured: .init(variant: turbo, averageSeconds: 1, passes: 25, fitEligible: true))
+            #expect(settings.offersBetterModel())
+            #expect(settings.recommendedWhisperVariant == turbo)
+            #expect(Self.option(settings.recommendedWhisperVariant).sizeMB == (language == .hebrew ? 819 : 626))
+            #expect(settings.whisperModelVariant == "small")
+            settings.handPickedWhisperVariant = "small"
+            #expect(!settings.offersBetterModel())
+            settings.handPickedWhisperVariant = nil
+            settings.snoozeBetterModelOffer()
+            let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+            #expect(!saved.offersBetterModel(at: .distantFuture))
+        }
+    }
+
     @Test("a phone that Argmax lists the Turbo class for keeps up with Ozen's Hebrew model, and it is recommended")
     func newPhoneGetsOzenModel() {
         let check = Self.check(Self.a15)
@@ -74,7 +127,7 @@ struct DeviceModelAdvisorTests {
         #expect(DeviceModelAdvisor.recommendedVariant(for: .german, on: nil) == WhisperModelCatalog.generalVariant)
     }
 
-    @Test("passes timed on the phone: under 0.6 s keeps up, up to 1.2 s is a little behind, longer is too slow")
+    @Test("passes timed on the phone: up to 1.5 s keeps up, up to 3 s is a little behind, longer is too slow")
     func measuredThresholds() {
         let turbo = Self.option("ozen-turbo-hebrew-a3-8bit")
         func fit(_ seconds: Double) -> ModelFit {
@@ -83,9 +136,13 @@ struct DeviceModelAdvisorTests {
         }
         #expect(fit(0.4) == .keepsUp)
         #expect(fit(0.6) == .keepsUp)
-        #expect(fit(0.9) == .aLittleBehind)
-        #expect(fit(1.2) == .aLittleBehind)
-        #expect(fit(1.9) == .tooSlow)
+        #expect(fit(0.9) == .keepsUp)
+        #expect(fit(1.2) == .keepsUp)
+        #expect(fit(1.5) == .keepsUp)
+        #expect(fit(1.5001) == .aLittleBehind)
+        #expect(fit(1.9) == .aLittleBehind)
+        #expect(fit(3.0) == .aLittleBehind)
+        #expect(fit(3.0001) == .tooSlow)
     }
 
     @Test("too few timed passes prove nothing")
@@ -97,7 +154,7 @@ struct DeviceModelAdvisorTests {
 
     @Test("a model that fell behind makes models as slow or slower too slow, and the next one down is recommended")
     func slowMeasurementDemotes() {
-        let measured = LivePassMeasurement(variant: "ozen-turbo-hebrew-a3-8bit", averageSeconds: 1.5, passes: 10)
+        let measured = LivePassMeasurement(variant: "ozen-turbo-hebrew-a3-8bit", averageSeconds: 3.1, passes: 10)
         let check = Self.check(Self.a15, measured: measured)
         #expect(DeviceModelAdvisor.fit(of: Self.option("large-v3-v20240930_626MB"), on: check) == .tooSlow)
         #expect(DeviceModelAdvisor.fit(of: Self.option("small"), on: check) == .keepsUp)
@@ -113,7 +170,7 @@ struct DeviceModelAdvisorTests {
 
     @Test("when only slower ones remain, a little behind beats too slow")
     func prefersALittleBehind() {
-        let measured = LivePassMeasurement(variant: "ozen-turbo-hebrew-a3-8bit", averageSeconds: 0.9, passes: 10)
+        let measured = LivePassMeasurement(variant: "ozen-turbo-hebrew-a3-8bit", averageSeconds: 1.6, passes: 10)
         let check = Self.check(Self.a15, measured: measured)
         #expect(DeviceModelAdvisor.recommendedVariant(for: .hebrew, on: check) == "small")
         let onlyTurbo = Self.check(["openai_whisper-large-v3-v20240930_626MB"], measured: measured)
@@ -273,8 +330,7 @@ struct DeviceModelAdvisorTests {
     func firstCheckOtherLanguage() {
         let check = Self.check(Self.base)
         let untouched = WhisperModelCatalog.recommendedVariant(for: .english)
-        let expected = DeviceModelAdvisor.recommendedVariant(for: .english, on: check)
         let got = DeviceModelAdvisor.variantAfterFirstCheck(current: untouched, language: .english, check: check)
-        #expect(got == (expected == untouched ? nil : expected))
+        #expect(got == "base")
     }
 }

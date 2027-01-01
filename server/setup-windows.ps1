@@ -252,7 +252,9 @@ $accurate = $gpu.GB -ge 7.5
 # Python, the NVIDIA libraries and the models, plus room to unpack them.
 # A first install on a nearly full disk otherwise stopped halfway with a
 # raw download error; a second run skips what is already there.
-$neededGB = if ($accurate) { 12 } else { 7 }
+# Leave room for a later model revision even when Windows needs a separate copy.
+$copyGB = if ($accurate) { 5 } else { 2 }
+$neededGB = $copyGB + $(if ($accurate) { 12 } else { 7 })
 $modelDownloadGB = if ($accurate) { '4.6' } else { '1.6' }
 if (-not (Test-Path (Join-Path $Dir 'venv'))) {
     $freeGB = [math]::Round((Get-PSDrive -Name $Dir.Substring(0, 1)).Free / 1GB, 1)
@@ -272,8 +274,68 @@ if (-not $Quiet) {
 }
 
 New-Item -Force -ItemType Directory $Dir | Out-Null
-icacls $Dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "could not limit $Dir to $env:USERNAME" }
+$userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trusted = @($userSid, 'S-1-5-18', 'S-1-5-32-544')
+function CheckOwner($item) {
+    $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $trusted) { throw "The folder or a file in it has a different owner. Choose another folder for Ozen." }
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class OzenPath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+    public static string Final(string path) {
+        using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid) throw new Win32Exception();
+            var result = new StringBuilder(32768);
+            uint length = GetFinalPathNameByHandle(file, result, (uint)result.Capacity, 0);
+            if (length == 0 || length >= result.Capacity) throw new Win32Exception();
+            return result.ToString();
+        }
+    }
+}
+'@
+$root = Get-Item -LiteralPath $Dir -Force
+if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Choose an installation folder that is not a link." }
+$inside = [OzenPath]::Final($root.FullName).TrimEnd('\') + '\'
+function CheckTree($folder) {
+    foreach ($entry in (Get-ChildItem -LiteralPath $folder -Force)) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            $destination = [OzenPath]::Final($entry.FullName)
+            if (!$destination.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "A link leads outside the Ozen folder. Choose another installation folder."
+            }
+            continue
+        }
+        CheckOwner $entry
+        if ($entry.PSIsContainer) { CheckTree $entry.FullName }
+    }
+}
+CheckOwner $root
+$children = @(Get-ChildItem -LiteralPath $Dir -Force)
+if ($children.Count -and !($children.Name -match '^(run\.cmd|\.ozen-install|ozen_server\.py|python-installer\.exe|python|pairing-code)$')) {
+    throw "Please choose an empty folder or an existing Ozen installation."
+}
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($sid in $trusted) {
+    $identity = [Security.Principal.SecurityIdentifier]::new($sid)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+}
+Set-Acl -LiteralPath $Dir -AclObject $acl
+if ($children.Count) {
+    CheckTree $Dir
+    icacls "$Dir\*" /reset /T /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set permissions in $Dir." }
+}
 # SHA-256 of python-3.12.10-amd64.exe, as published by python.org (listed in the file's .spdx.json beside it).
 $pythonInstallerSha256 = '67B5635E80EA51072B87941312D00EC8927C4DB9BA18938F7AD2D27B328B95FB'
 $python = if ($dryRun) { (Get-Command python).Source } else { Join-Path $Dir 'python\python.exe' }
@@ -345,6 +407,7 @@ if (Test-Path -LiteralPath (Join-Path $here 'VERSION')) {
 $codeFile = Join-Path $Dir 'pairing-code'
 if (-not (Test-Path $codeFile)) {
     $code = & $venvPython -c "import secrets; print(secrets.token_urlsafe(12), end='')"
+    if ($LASTEXITCODE -ne 0 -or $code.Length -lt 16) { throw 'A new pairing code needs at least 16 characters. Run setup again.' }
     [IO.File]::WriteAllText($codeFile, $code)
 }
 
@@ -359,7 +422,7 @@ $run = @(
     "set HF_HOME=$Dir\hf"
     "set /p OZEN_TOKEN=<`"$codeFile`""
     ':start'
-    "for %%F in (`"$Dir\server.err`") do if %%~zF GTR 5000000 move /y `"$Dir\server.err`" `"$Dir\server.err.1`" >nul"
+    "if exist `"$Dir\server.err`" for %%F in (`"$Dir\server.err`") do if %%~zF GTR 5000000 move /y `"$Dir\server.err`" `"$Dir\server.err.1`" >nul"
     "`"$venvPython`" `"$Dir\ozen_server.py`"$options @options.txt --log-file `"$Dir\server.log`" >> `"$Dir\server.err`" 2>&1"
     'ping -n 6 127.0.0.1 >nul'
     'goto start'
@@ -379,13 +442,14 @@ if (-not (Get-NetFirewallRule -DisplayName 'Ozen server (encrypted)' -ErrorActio
 # doesn't apply and the phone at home finds nothing.
 $publicNets = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
 if ($publicNets.Count -gt 0) {
-    if (Ask ("Windows treats this computer's network ($($publicNets[0].Name)) as a public one, so the phone on the home Wi-Fi can't reach it.`n`n" +
-            "Is this your home network? Choose Yes to mark it as a home (private) network. Choose No if this is a cafe, office or other shared network.")) {
+    $names = $publicNets.Name -join "`n"
+    if (Ask ("Windows marks these networks as public, so the phone may not reach this computer:`n$names`n`n" +
+            "Choose Yes to mark all of them as private. Choose No if any is a cafe, office or other shared network.")) {
         $publicNets | ForEach-Object { Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private -ErrorAction SilentlyContinue }
     } elseif ($Quiet) {
         # A quiet re-run asks nothing, but a network Windows re-filed as
         # public (after a new router, say) still has to be reported.
-        Tell "Warning: Windows treats the network $($publicNets[0].Name) as public, so a phone on it can't reach this computer. Run the setup without -Quiet to fix it." 'Warning'
+        Tell "Warning: Windows marks these networks as public:`n$names`nA phone on them may not reach this computer. Run the setup without -Quiet to fix it." 'Warning'
     }
 }
 # Asleep, the computer answers nothing, and nothing wakes it for the phone.
@@ -403,7 +467,7 @@ $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -A
 $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 $signInOnly = $existingTask -and "$($existingTask.Principal.LogonType)" -eq 'Interactive'
 $trigger = if ($signInOnly) { New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME } else { New-ScheduledTaskTrigger -AtStartup }
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType $(if ($signInOnly) { 'Interactive' } else { 'S4U' }) -RunLevel Highest
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType $(if ($signInOnly) { 'Interactive' } else { 'S4U' }) -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -424,7 +488,7 @@ if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running' -and $signInOnly
 }
 if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') {
     $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $interactive = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+    $interactive = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $atLogon -Principal $interactive -Settings $settings -Force | Out-Null
     for ($i = 0; $i -lt 5 -and (Get-ScheduledTask -TaskName $TaskName).State -ne 'Running'; $i++) {
         Start-ScheduledTask -TaskName $TaskName

@@ -5,6 +5,9 @@ button on the captions screen. Find the message in the
 [status table](#what-the-status-button-says) below. The words in brackets
 give the pronunciation of common Hebrew messages.
 
+After a call, give captions a few seconds to come back. If they stay paused,
+end the call or close the app using the microphone, then tap the status button in Ozen.
+
 From 0.4.3, if you entered your number in **Settings → Your phone
 number** on their device, ask them to look for **Text whoever set up the
 phone**. It appears for some problems, such as running out of cloud

@@ -219,6 +219,7 @@ import com.arbelonson.ozen.core.SoundEvent
 import com.arbelonson.ozen.core.SavingTroubleNotice
 import com.arbelonson.ozen.core.SoundNearMisses
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.voiceDestination
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.tr
 import kotlin.math.roundToInt
@@ -882,7 +883,7 @@ private fun EngineSection(engineSettings: EngineSettings, current: AppSettings, 
     val chosen = if (current.engine == TranscriptionEngineKind.AppleSpeech) TranscriptionEngineKind.WhisperKit else current.engine
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (kind in engineSettings.engines) {
-            item { ChoiceRow(kind.displayName, engineSummary(kind, current.spokenLanguage), selected = chosen == kind) { engineSettings.chooseEngine(kind) } }
+            item { ChoiceRow(kind.displayName, listOfNotNull(voiceDestination(kind, current.cloudProvider), engineSummary(kind, current.spokenLanguage)).joinToString("\n"), selected = chosen == kind) { engineSettings.chooseEngine(kind) } }
         }
     }
     GroupFootnote(tr("שינוי המנוע מפעיל מחדש את ההאזנה. הכתוביות שכבר על המסך נשארות.", "Changing the engine restarts listening. Captions already on screen stay."))
@@ -1007,7 +1008,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     GroupLabel(tr("שירות", "Service"))
     SettingsGroup(modifier = Modifier.selectableGroup()) {
         for (provider in CloudProvider.entries) {
-            item { ChoiceRow(provider.displayName, null, selected = provider == service) { engineSettings.chooseCloudService(provider) } }
+            item { ChoiceRow(provider.displayName, voiceDestination(TranscriptionEngineKind.Cloud, provider), selected = provider == service) { engineSettings.chooseCloudService(provider) } }
         }
     }
     if (!service.covers(current.languageCode)) {
@@ -1094,6 +1095,7 @@ private fun CloudSection(engineSettings: EngineSettings, current: AppSettings, k
     if (service == CloudProvider.OpenRouter) {
         GroupLabel(tr("מודל", "Model"))
         SettingsGroup(modifier = Modifier.selectableGroup()) {
+            item { Text(voiceDestination(TranscriptionEngineKind.Cloud, service)) }
             for (model in CloudSpeech.models) {
                 item { ChoiceRow(EngineSettings.cloudModelName(model), null, selected = model == current.chosenCloudModel) { engineSettings.chooseCloudModel(model) } }
             }
@@ -1481,6 +1483,7 @@ internal fun HomeComputerCheckLabel(check: HomeServerCheck, address: String, lan
     val (text, color) = when (check) {
         is HomeServerCheck.Connected -> tr("מחובר: המחשב ענה תוך %1 אלפיות שנייה", "Connected: the computer answered in %1 ms", listOf("${check.milliseconds}")) to savedGreen()
         HomeServerCheck.CodeRefused -> tr("המחשב ענה, אבל לא קיבל את הקוד. סרקו שוב את קוד ה־QR או הקלידו את הקוד מחדש.", "The computer answered but didn’t accept the code. Scan the QR code again or retype the code.") to MaterialTheme.colorScheme.error
+        HomeServerCheck.Declined -> HomeServer.declinedText() to MaterialTheme.colorScheme.error
         HomeServerCheck.PairingChanged -> HomeServer.pairingChangedText() to MaterialTheme.colorScheme.error
         HomeServerCheck.Unreachable -> HomeServer.unreachableText(address) to cautionOrange()
         HomeServerCheck.NotSetUp -> tr("הכתובת או הקוד חסרים", "The address or code is missing") to MaterialTheme.colorScheme.onSurfaceVariant
@@ -1579,8 +1582,7 @@ private fun AlertsSection(
         blocked = !AlertNotifier.allowed(context)
         toCheck = nightItemsToCheck(context, sounds.isEnabled)
     }
-    val blockedText = tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
-    AnnounceWhenShown(notifyInBackground && blocked, blockedText)
+    val blockedText = com.arbelonson.ozen.core.AwayAlertsNotice.title()
     // An equal start and end is the whole day, deliberately; two equal hours
     // on screen don't say that, so the note does, and it is read out only
     // when its words change while shown, never on appearing or scrolling in.
@@ -1613,6 +1615,9 @@ private fun AlertsSection(
                 tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"),
                 notifyInBackground,
                 { switching ->
+                    if (!switching) {
+                        for (key in listOf("away", "important", "emergency")) clearChannelNote(context, key)
+                    }
                     onNotifyInBackground(switching)
                     val granted = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                     if (switching && !granted) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1623,10 +1628,11 @@ private fun AlertsSection(
         if (notifyInBackground) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    ChannelSettings(sounds.isEnabled, includeAway = false)
                     if (blocked) {
                         Text(
                             blockedText,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                         TextButton(onClick = { openNotificationSettings(context) }) { Text(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) }
@@ -1952,6 +1958,7 @@ private fun AboutSection(onSupport: () -> Unit) {
                 trailing = { OpensOutside() },
             )
         }
+        item { LicenseRow() }
     }
     GroupFootnote(
         tr(

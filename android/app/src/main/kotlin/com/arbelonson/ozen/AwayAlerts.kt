@@ -9,7 +9,9 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import com.arbelonson.ozen.core.AlertBuzzGuard
 import com.arbelonson.ozen.core.AlertNotificationContent
 import com.arbelonson.ozen.core.AlertVibration
 import com.arbelonson.ozen.core.AppSettings
@@ -71,6 +73,8 @@ class AwayAlerts(private val policy: BackgroundAlertPolicy = BackgroundAlertPoli
 }
 
 class AlertNotifier(private val context: Context) {
+    internal val buzzGuard = AlertBuzzGuard { SystemClock.elapsedRealtime() / 1_000.0 }
+
     fun post(content: AlertNotificationContent): Boolean = deliver(content).posted
 
     /**
@@ -118,15 +122,15 @@ class AlertNotifier(private val context: Context) {
         }
         manager.createNotificationChannel(channel)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        // A sound's name or "captions stopped" holds nothing private, and a
-        // locked phone that hides contents left a smoke alarm looking like a
-        // doorbell. A word alert's line can be private: on such a phone it
-        // shows only "Said: <word>".
+        // The saved word is in the title and the sentence is in the body.
         val words = content.threadIdentifier == KEYWORDS_THREAD
         // The time it was heard, in the header: Android leaves it out unless
         // asked, so a doorbell found on the lock screen an hour later still
         // read "Heard just now", and an old alarm looked like a new one.
         val heard = AwayAlerts.timeToShow(showing, content.identifier, System.currentTimeMillis(), revising = keepTime)
+        // OnlyAlertOnce silences updates, not a new doorbell. These notices
+        // are group children, so Android can show one without alerting.
+        val protectAlarm = !alarm && !buzzGuard.mayBuzz(SoundEvent.Importance.Critical)
         val notification = Notification.Builder(context, channel.id)
             .setWhen(heard)
             .setShowWhen(true)
@@ -136,6 +140,7 @@ class AlertNotifier(private val context: Context) {
             .setContentText(content.body)
             .setStyle(Notification.BigTextStyle().bigText(content.body))
             .setGroup(content.threadIdentifier)
+            .apply { if (protectAlarm) setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY) }
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(quiet)
@@ -147,21 +152,29 @@ class AlertNotifier(private val context: Context) {
                             .setWhen(heard)
                             .setShowWhen(true)
                             .setSmallIcon(R.drawable.ic_listening)
-                            .setContentTitle(content.title)
+                            .setContentTitle(tr("נאמרה מילה מהרשימה שלך", "A word from your list was spoken"))
                             .build(),
                     )
                 }
             }
             .build()
         manager.notify(content.identifier, 0, notification)
-        if (quiet) return Delivery(true)
+        if (quiet || protectAlarm) return Delivery(true)
         val playing = manager.getNotificationChannel(channel.id) ?: channel
-        val silenced = buzzMuted(
-            playing.canBypassDnd(),
-            manager.currentInterruptionFilter,
-            context.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT,
-        )
-        return Delivery(true, channelBuzz(playing.shouldVibrate() && !silenced, playing.vibrationPattern, vibration))
+        val filter = manager.currentInterruptionFilter
+        val silent = context.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT
+        // Android can allow the alarm category independently of channel
+        // bypass. Only the existing vibration lookalikes need filtering.
+        val mayPass = alarm && (filter == NotificationManager.INTERRUPTION_FILTER_ALARMS ||
+            filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        // Priority mode can itself silence the ringer. With an explicit
+        // bypass and a silent ringer, CaptionSession plays its own alarm.
+        val bypass = playing.canBypassDnd()
+        val vibrating = playing.shouldVibrate() && EmergencyChannelNotice.loud(playing.importance) &&
+            ((mayPass && !bypass) || (!silent && !buzzMuted(bypass, filter, silent)))
+        val buzz = channelBuzz(vibrating, playing.vibrationPattern, vibration)
+        if (alarm && buzz != null) buzzGuard.started(SoundEvent.Importance.Critical, buzz)
+        return Delivery(true, buzz)
     }
 
     fun withdraw(identifier: String) {
@@ -314,6 +327,10 @@ class AlertNotifier(private val context: Context) {
         var alarmsPostable: (Context) -> Boolean = { context ->
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.areNotificationsEnabled() && manager.getNotificationChannel(ALARM_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        var importantChannelImportance: (Context) -> Int? = { context ->
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(IMPORTANT_SOUNDS_CHANNEL_ID)?.importance
         }
 
         var emergencyWarning: (Context, Boolean, Boolean) -> EmergencyChannelNotice.Warning = { context, soundAlertsOn, awayBannerShowing ->

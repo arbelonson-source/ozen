@@ -32,6 +32,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -103,7 +104,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
@@ -311,7 +311,19 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Back from the phone's Settings: an answer changed there is picked up.
         if (microphoneAnswer.value == false && hasMicrophone()) microphoneAnswer.value = true
-        if (notificationsAnswer.value == false && AlertNotifier.allowed(this)) notificationsAnswer.value = true
+        val allowed = AlertNotifier.allowed(this)
+        if (notificationsAnswer.value == false && allowed) notificationsAnswer.value = true
+        val notes = closedNotes(this)
+        if (allowed) clearChannelNote(this, "away")
+        if (notes.contains("important") && AlertNotifier.importantChannelImportance(this) != android.app.NotificationManager.IMPORTANCE_NONE) {
+            clearChannelNote(this, "important")
+        }
+        if (notes.contains("emergency")) {
+            val warning = AlertNotifier.emergencyWarning(this, true, false)
+            val saved = notes.all["emergency"] as? String
+            if (!EmergencyChannelNotice.keepClosed(saved, warning)) clearChannelNote(this, "emergency")
+            else if (saved != warning.name) notes.edit().putString("emergency", warning.name).apply()
+        }
     }
 
     override fun onStart() {
@@ -542,6 +554,7 @@ private fun OzenApp(
         val consent = answer.data
         if (answer.resultCode == Activity.RESULT_OK && consent != null) ListeningService.startPhoneSound(context, answer.resultCode, consent)
     }
+    val askToShare = phoneSoundChoice(current.soundAlerts.isEnabled) { sharingAnswer.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) }
     var namingAlert by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(captionsAsked.value) {
         if (!captionsAsked.value) return@LaunchedEffect
@@ -697,15 +710,16 @@ private fun OzenApp(
                         Front.NameAlert -> NameAlertScreen(current, onAddName = app.captions::addNameAlert, onAddAlert = app.captions::addAlert, onClose = { namingAlert = false })
                         Front.Microphones -> MicPickerScreen(
                             inputs = state.inputs,
-                            selected = state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
+                            selected = if (state.needsCaptionSource) null else state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
                             listening = state.phase.isListening,
-                            phoneSoundStopped = state.phoneSoundStopped,
+                            phoneSoundStopped = state.phoneSoundStopped && !state.needsCaptionSource,
                             level = { app.captions.pipeline.inputLevel },
                             onChoose = {
                                 if (!PhoneSound.isPhoneSound(it.uid)) {
-                                    app.captions.selectInput(it.uid)
+                                    val resume = state.needsCaptionSource
+                                    app.captions.selectInput(it.uid).also { if (it && resume) onLaunch() }
                                 } else {
-                                    if (state.selectedInput?.uid != it.uid) sharingAnswer.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                                    if (state.selectedInput?.uid != it.uid) askToShare()
                                     true
                                 }
                             },
@@ -878,6 +892,7 @@ private fun OzenApp(
                     onWait = { confirmingCellular.value = false },
                 )
             }
+            HomeConnectionDialog(app.captions, current, showingSettings.value)
             PairingDialogs(app.pairing, app.captions, current.spokenLanguage, current.phoneModel.variant)
         }
     }
@@ -954,6 +969,7 @@ internal fun CellularDownloadDialog(megabytes: Int?, builtInOffered: Boolean, on
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(CellularDownloadTexts.bodyWithBuiltIn(megabytes))
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.End) {
+                        Text(com.arbelonson.ozen.core.phoneVoiceDestination())
                         TextButton(onClick = onBuiltIn) { Text(CellularDownloadTexts.builtInButton) }
                         TextButton(onClick = onDownload) { Text(CellularDownloadTexts.downloadButtonWithBuiltIn) }
                         TextButton(onClick = onWait) { Text(tr("לחכות ל־Wi‑Fi", "Wait for Wi‑Fi")) }
@@ -1151,7 +1167,12 @@ private fun CaptionScreen(
     // Looked at again on coming back from the phone's settings.
     LifecycleResumeEffect(soundAlertsOn, awayAlertsOn) {
         notificationsAllowed = AlertNotifier.allowed(context)
-        emergencyWarning = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
+        val closed = closedNotes(context).getBoolean("away", false)
+        if (!awayAlertsOn || (closed && !AwayAlertsNotice.keepDismissed(closed, awayAlertsOn, notificationsAllowed))) clearChannelNote(context, "away")
+        val next = AlertNotifier.emergencyWarning(context, soundAlertsOn, AwayAlertsNotice.blocked(awayAlertsOn, notificationsAllowed))
+        if (emergencyWarning != EmergencyChannelNotice.Warning.None && next.severity > emergencyWarning.severity) ScreenReader.forgetSaid("channel-emergency")
+        emergencyWarning = next
+        if (emergencyWarning == EmergencyChannelNotice.Warning.None && notificationsAllowed) clearChannelNote(context, "emergency")
         onPauseOrDispose { }
     }
     val list = rememberLazyListState()
@@ -1221,7 +1242,7 @@ private fun CaptionScreen(
     // The banner keeps what is left of its time: back from Settings within
     // it, the banner is there again, and one whose time is up is not.
     var shownSound by remember { mutableStateOf<SoundAlert?>(null) }
-    LaunchedEffect(state.sound?.id, talkBack) {
+    LaunchedEffect(state.sound, talkBack) {
         val alert = state.sound?.takeIf { soundSecondsLeft(it) > 0 || (talkBack && shownSound?.id == it.id) }
         shownSound = alert
         if (alert == null || talkBack) return@LaunchedEffect
@@ -1424,12 +1445,8 @@ private fun CaptionScreen(
             // Once Pause has its minimum height, let the alarm scroll above the newest line.
             val limit = if (alarmLine == null) Dp.Infinity else maxOf(OzenSpacing.MinTouch, maxHeight - alarmLine)
             val bannerRoom = minOf(maxHeight * BANNER_SHARE, limit)
-            val bannerRoomPixels = with(density) { bannerRoom.toPx() }
             val bannerFade = if (criticalAlarm && shortWindow) OzenSpacing.Unit else DefaultScrollFade
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
-            // Only while they overflow: an empty strip that could scroll was a
-            // second list on the screen, for a screen reader and for tests.
-            var bannersOverflow by remember { mutableStateOf(false) }
             val bannerScroll = rememberScrollState()
             LaunchedEffect(shownSound?.id) {
                 if (shownSound != null) bannerScroll.scrollTo(0)
@@ -1442,8 +1459,7 @@ private fun CaptionScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = bannerRoom)
-                        .then(if (bannersOverflow) Modifier.fadeWhenMoreBelow(bannerScroll, bannerFade).verticalScroll(bannerScroll) else Modifier)
-                        .onSizeChanged { bannersOverflow = it.height >= bannerRoomPixels - 1 },
+                        .scrollWhenNeeded(bannerScroll, bannerFade),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     onScreenPartComposed?.invoke("banners")
@@ -1461,6 +1477,7 @@ private fun CaptionScreen(
                     // before what was heard while away (which stays until closed),
                     // so at the largest text it is never below the scrolled-off part.
                     ArrivingBanner(Unit.takeIf { state.soundAlertsNotWorking }) { SoundAlertsNotWorkingBanner(state.soundAlertsMicrophoneSilent) }
+                    ArrivingBanner(Unit.takeIf { state.needsCaptionSource }) { CaptionSourceBanner(onMicrophone) }
                     // Each different sound heard while away has its own
                     // banner, the most important first, so a baby crying
                     // isn't lost behind the doorbell that came after it.
@@ -1477,6 +1494,7 @@ private fun CaptionScreen(
                     }
                     ArrivingBanner(Unit.takeIf { state.startRefused }) { StartRefusedBanner() }
                     ArrivingBanner(emergencyWarning.takeIf { it != EmergencyChannelNotice.Warning.None }) { EmergencyChannelBanner(it) { AlertNotifier.openAlarmSettings(context) } }
+                    ImportantChannelBanner(awayAlertsOn && notificationsAllowed && soundAlertsOn)
                     ArrivingBanner(Unit.takeIf { awayAlertsBlocked }) { AwayAlertsBlockedBanner { openNotificationSettings(context) } }
                     NightStartCard(NightStartCheck.isNightStart(state.soundsOnly, state.pausedForRecording))
                     ArrivingBanner(shownWord) { word ->
@@ -1532,7 +1550,7 @@ private fun CaptionScreen(
                         )
                     }
                     ArrivingBanner(repeatSilentNotice) { SilentRepeatBanner(it, onDismissRepeatSilent) }
-                    ArrivingBanner(Unit.takeIf { state.phoneSoundStopped }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
+                    ArrivingBanner(Unit.takeIf { state.phoneSoundStopped && !state.needsCaptionSource }) { PhoneSoundStoppedBanner(onDismissPhoneSoundStopped) }
                     ArrivingBanner(state.battery) { warning ->
                         val id = state.batteryAnnouncement
                         key(id) {
@@ -1643,20 +1661,23 @@ private fun CaptionScreen(
                 val preparing = !hasLines && state.status.isBusy && !shortWindow
                 val limit = windowHeight * if (preparing) 0.6f else 0.5f
                 val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
-                val barRoomPixels = with(density) { barRoom.toPx() }
-                var barOverflows by remember { mutableStateOf(false) }
                 val barScroll = rememberScrollState()
                 Surface(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = barRoom)
-                        .onSizeChanged { barOverflows = it.height >= barRoomPixels - 1 },
+                        .heightIn(max = barRoom),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     CompositionLocalProvider(LocalDensity provides if (shortWindow) Density(density.density, minOf(density.fontScale, TOOLBAR_FONT_SCALE)) else density) {
-                        Column(if (barOverflows) Modifier.fadeWhenMoreBelow(barScroll, fadeHeight = 8.dp).verticalScroll(barScroll) else Modifier) {
-                            StatusLine(state.status, look, live = state.captionsRunning, onTap = onStatusTap)
+                        Column(Modifier.scrollWhenNeeded(barScroll, fadeHeight = 8.dp)) {
+                            StatusLine(state.status, look, live = state.captionsRunning, destination = state.voiceDestination) {
+                                when (state.status.action) {
+                                    PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->
+                                        if (state.needsCaptionSource) onMicrophone() else onStatusTap()
+                                    else -> onStatusTap()
+                                }
+                            }
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = OzenSpacing.Page),
                                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -1717,6 +1738,15 @@ private fun CaptionScreen(
             )
         }
     }
+}
+
+// Measure the full content from the first frame. Changing the measuring
+// constraints when a notice reaches the limit makes it jump as it opens.
+// Only offer scroll actions to a screen reader when there is more to read.
+@Composable
+private fun Modifier.scrollWhenNeeded(scroll: ScrollState, fadeHeight: Dp): Modifier {
+    val overflows by remember(scroll) { derivedStateOf { scroll.maxValue > 0 } }
+    return fadeWhenMoreBelow(scroll, fadeHeight).verticalScroll(scroll, enabled = overflows)
 }
 
 // Measure after the system bars. In a short window, give up margin before

@@ -35,8 +35,12 @@ public struct AwayCatchUp: Sendable, Equatable {
     public mutating func screenReturned(at time: TimeInterval) {
         guard let left = leftAt else { return }
         leftAt = nil
-        guard time - left >= minimumAwaySeconds else { return }
-        away = left...time
+        guard time >= left, time - left >= minimumAwaySeconds else { return }
+        if !isAcknowledged, let previous = away, previous.lowerBound < left, previous.lowerBound <= time {
+            away = previous.lowerBound...time
+        } else {
+            away = left...time
+        }
         isAcknowledged = false
     }
 

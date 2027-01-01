@@ -95,6 +95,7 @@ struct ModelRowHeading: View {
                     }
                 }
             }
+            Text(settings.voiceDestination(.whisperKit)).font(.subheadline)
             if !offLimits {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { guidance }.fixedSize()

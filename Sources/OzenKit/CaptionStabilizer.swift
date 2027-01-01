@@ -224,12 +224,21 @@ public struct CaptionStabilizer: Sendable {
         self.silenceCommitThreshold = silenceCommitThreshold
     }
 
+    // A final can arrive before the split. Let it fill the still-open
+    // line without carrying forward any words held between previews.
+    mutating func prepareFinalSplit(id: UUID) {
+        liveAgreements[id] = nil
+    }
+
     /// The text to show for `token`: a final pass as it is, a live one with
     /// the words earlier passes agreed on held in place.
     private mutating func settled(_ token: TranscriptToken) -> String {
         guard !token.isFinal else {
             liveAgreements[token.utteranceID] = nil
             return token.text
+        }
+        if token.reusesPreview {
+            return segment(id: token.utteranceID)?.text ?? token.text
         }
         // Lines are written one at a time; anything else left here is a
         // line whose final never came.
@@ -392,6 +401,12 @@ public struct CaptionStabilizer: Sendable {
         segments.append(tail)
         openIndices.insert(segments.count - 1)
         return (segments[index], tail)
+    }
+
+    mutating func reviseSplitHead(id: UUID, text: String) -> TranscriptSegment? {
+        guard let index = indexByID[id], segments[index].isSettled, !Self.isBlank(text) else { return nil }
+        segments[index].text = text
+        return segments[index]
     }
 
     /// Call periodically (e.g. once per incoming audio chunk) with the

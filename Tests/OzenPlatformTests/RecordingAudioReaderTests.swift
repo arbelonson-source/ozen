@@ -164,12 +164,9 @@ struct RecordingAudioReaderTests {
     @Test("the sound of a movie file is read the same way")
     func movie() async throws {
         let audio = try ReaderFiles.aac(seconds: 20)
-        let movie = ReaderFiles.url("mov")
-        defer {
-            try? FileManager.default.removeItem(at: audio)
-            try? FileManager.default.removeItem(at: movie)
-        }
-        try await ReaderMovies.remux(audio: audio, to: movie)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let movie = try await ReaderMovies.remux(audio: audio)
+        defer { try? FileManager.default.removeItem(at: movie) }
         let reader = try await RecordingAudioReader.open(movie)
         #expect(abs((reader.durationSeconds ?? 0) - 20) < 0.2)
         let samples = try ReaderFiles.all(reader).flatMap { $0 }
@@ -242,7 +239,48 @@ struct RecordingAudioReaderTests {
 }
 
 private enum ReaderMovies {
-    static func remux(audio: URL, to movie: URL) async throws {
+    private struct WriterTimedOut: Error {}
+
+    static func remux(audio: URL) async throws -> URL {
+        for attempt in 1...2 {
+            try Task.checkCancellation()
+            let movie = ReaderFiles.url("mov")
+            do {
+                try await writeWithinLimit(audio: audio, to: movie)
+                return movie
+            } catch {
+                try? FileManager.default.removeItem(at: movie)
+                if !(error is WriterTimedOut && attempt == 1) { throw error }
+            }
+        }
+        throw WriterTimedOut()
+    }
+
+    // A task group would still wait for a stuck finishWriting to return.
+    private static func writeWithinLimit(audio: URL, to movie: URL) async throws {
+        let (result, completion) = AsyncThrowingStream<Void, Error>.makeStream()
+        let writing = Task.detached {
+            do {
+                try await write(audio: audio, to: movie)
+                completion.yield(())
+                completion.finish()
+            } catch {
+                completion.finish(throwing: error)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(for: .seconds(15))
+            completion.finish(throwing: WriterTimedOut())
+        }
+        defer {
+            timer.cancel()
+            writing.cancel()
+        }
+        for try await _ in result { return }
+        throw CancellationError()
+    }
+
+    private static func write(audio: URL, to movie: URL) async throws {
         let asset = AVURLAsset(url: audio)
         let track = try #require(try await asset.loadTracks(withMediaType: .audio).first)
         let reader = try AVAssetReader(asset: asset)
@@ -254,15 +292,13 @@ private enum ReaderMovies {
         writer.add(input)
         let reading = reader.startReading()
         let writing = writer.startWriting()
-        #expect(reading && writing)
+        try #require(reading && writing)
         writer.startSession(atSourceTime: .zero)
-        // The movie is only worth reading once all the sound is in it: a limit
-        // on the number of waits ran out on a busy machine and left it short.
-        let deadline = ContinuousClock.now + .seconds(120)
-        while reader.status == .reading, writer.status == .writing, ContinuousClock.now < deadline {
+        while reader.status == .reading, writer.status == .writing {
+            try Task.checkCancellation()
             if input.isReadyForMoreMediaData, let sample = output.copyNextSampleBuffer() {
                 let appended = input.append(sample)
-                #expect(appended, "\(String(describing: writer.error))")
+                try #require(appended, "\(String(describing: writer.error))")
             } else {
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -270,7 +306,7 @@ private enum ReaderMovies {
         try #require(reader.status == .completed, "not all of the sound reached the movie")
         input.markAsFinished()
         await writer.finishWriting()
-        #expect(writer.status == .completed, "\(String(describing: writer.error))")
+        try #require(writer.status == .completed, "\(String(describing: writer.error))")
     }
 
     static func picturesOnly(at movie: URL) async throws {

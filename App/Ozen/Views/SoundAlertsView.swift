@@ -89,6 +89,11 @@ struct SoundAlertsView: View {
     private var notificationSection: some View {
         let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences)
         return Section {
+            if viewModel.notifyWhenInBackground, let reach = viewModel.notificationReach, reach != .full,
+               let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Link(AwayAlertsBlockedBanner.title(reach), destination: url)
+                    .accessibilityHint(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings"))
+            }
             if CameraTorch.exists {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(tr("הבהוב בפנס המצלמה", "Flash the camera light"), isOn: $viewModel.flashCameraLight)
@@ -237,6 +242,9 @@ struct SoundEventLabel: View {
         layout {
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.name)
+                if event.identifier == "gunshot_gunfire" {
+                    Text(tr("כשאין ודאות, ירי ופיצוץ מוצגים כ״רעש חזק״.", "Uncertain shots and explosions appear as “Loud bang”.")).font(.footnote).foregroundStyle(.secondary)
+                }
                 if !isSupported {
                     Text(tr("לא נתמך במכשיר הזה", "Not supported on this device"))
                         .font(.footnote)

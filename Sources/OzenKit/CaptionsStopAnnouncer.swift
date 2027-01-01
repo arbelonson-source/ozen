@@ -5,10 +5,12 @@ public struct CaptionsStopAnnouncer: Sendable, Equatable {
         case stopped
         case back
         case ready
+        case downloadStarted
     }
 
     public static let longPreparation: Double = 10
 
+    private var waitingForWiFi = false
     private var stoppedByFailure = false
     private var startBegan: Double?
     private var pendingStop = false
@@ -18,7 +20,8 @@ public struct CaptionsStopAnnouncer: Sendable, Equatable {
 
     public mutating func phaseChanged(to phase: PipelinePhase, active: Bool = true, at seconds: Double = 0) -> Event? {
         switch phase {
-        case .failed:
+        case .failed(let failure):
+            waitingForWiFi = failure.engineUnavailability?.kind == .waitingForWiFi
             if stoppedByFailure {
                 guard pendingStop, active else { return nil }
                 pendingStop = false
@@ -55,6 +58,12 @@ public struct CaptionsStopAnnouncer: Sendable, Equatable {
             return nil
         case .requestingMicrophonePermission, .preparingEngine, .startingAudio:
             if startBegan == nil { startBegan = seconds }
+            if stoppedByFailure, waitingForWiFi, phase.preparationProgress?.stage == .downloadingModel {
+                waitingForWiFi = false
+                stoppedByFailure = false
+                pendingStop = false
+                return .downloadStarted
+            }
             return nil
         }
     }

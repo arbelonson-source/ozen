@@ -41,7 +41,7 @@ class CaptionPipelineVocabularyTest {
     }
 
     @Test
-    fun `a vocabulary edit while stopped is remembered for the next start, not sent to a dead engine`() = runTest {
+    fun `a stopped pipeline ignores a vocabulary edit and starts with the supplied settings`() = runTest {
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine))
         pipeline.setVocabulary(listOf("דני"))

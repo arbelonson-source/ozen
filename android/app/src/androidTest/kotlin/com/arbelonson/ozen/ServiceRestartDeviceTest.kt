@@ -17,6 +17,9 @@ import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.whisper.PreferencesMarkerStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +48,8 @@ class ServiceRestartDeviceTest {
             it.notifyWhenInBackground = true
         }
         manager.cancelAll()
+        waitUntil { stoppedNotice() == null }
+        assertNull("a previous session left a notification", stoppedNotice())
         app.captions.appIsActive = false
     }
 
@@ -60,9 +65,198 @@ class ServiceRestartDeviceTest {
             it.notifyWhenInBackground = before.notifyWhenInBackground
         }
         manager.cancelAll()
+        waitUntil { stoppedNotice() == null }
+        assertNull("the notification was still active after cleanup", stoppedNotice())
     }
 
     private fun stoppedNotice() = manager.activeNotifications.firstOrNull { it.tag == StoppedCaptionsNotice.IDENTIFIER }
+
+    @Test
+    fun stuckOutsideAnInterruptionAppearsAtFifteenSecondsAndClears(): Unit = runBlocking {
+        val work = File(context.cacheDir, "blocked-audio").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        val entered = java.util.concurrent.atomic.AtomicInteger()
+        val release = java.util.concurrent.CountDownLatch(1)
+        audio.beforeOpen = {
+            entered.incrementAndGet()
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        lateinit var session: CaptionSession
+        instrumentation.runOnMainSync {
+            session = CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio,
+                historyFolder = File(work, "history"),
+            )
+        }
+        val stuck = PhasePresentation.MicrophoneReply.Stuck
+        try {
+            repeat(3) { index ->
+                val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+                waitUntil { entered.get() > index }
+                assertEquals(index + 1, entered.get())
+                audio.stopCapture()
+                job.cancel()
+            }
+            Thread.sleep(14_000)
+            assertFalse(CaptionState.screen.value.microphoneReply == stuck)
+            waitUntil { CaptionState.screen.value.microphoneReply == stuck }
+            val screen = CaptionState.screen.value
+            assertEquals(stuck, screen.microphoneReply)
+            assertFalse(screen.interruptedBySystem)
+            assertEquals(screen.copy(microphoneReply = null).status.title, screen.status.title)
+            val failed = screen.copy(phase = PipelinePhase.Failed(PipelineFailure(PipelineFailure.Kind.AudioSessionFailed, "")))
+            assertTrue(failed.status.detail != failed.copy(microphoneReply = null).status.detail)
+            release.countDown()
+            waitUntil { CaptionState.screen.value.microphoneReply == null }
+            assertNull(CaptionState.screen.value.microphoneReply)
+        } finally {
+            release.countDown()
+            instrumentation.runOnMainSync { session.close() }
+        }
+    }
+
+    @Test fun blockedServiceDoesNotTakeAwayPause() {
+        val screen = CaptionScreenState(phase = PipelinePhase.Listening)
+        assertEquals(screen.status.action, screen.copy(microphoneReply = PhasePresentation.MicrophoneReply.Stuck).status.action)
+    }
+
+    @Test fun soundAlertsDuringCallKeepServiceAndCancelCaptionTap() = waitingAlerts(stopDuringCall = true)
+    @Test fun soundAlertsResumeWithoutCaptions() = waitingAlerts(stopDuringCall = false)
+
+    @Test fun parkedAlertsKeepTheirServiceUntilTheOtherRecorderLeaves() =
+        waitingAlerts(stopDuringCall = false, park = true)
+
+    @Test fun parkedRoomAlertsDoNotAuthorizeCaptionsAfterSharing() {
+        val source = context.getSharedPreferences("ozen-caption-source", 0)
+        source.edit().putBoolean("playback", true).commit()
+        try {
+            waitingAlerts(stopDuringCall = false, park = true, afterSharing = true)
+        } finally {
+            source.edit().remove("playback").remove("microphone-notice").commit()
+        }
+    }
+
+    private fun waitingAlerts(stopDuringCall: Boolean, park: Boolean = false, afterSharing: Boolean = false) {
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val work = File(context.cacheDir, "waiting-alerts").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        audio.audioMode = { AudioManager.MODE_IN_CALL }
+        lateinit var session: CaptionSession
+        instrumentation.runOnMainSync {
+            val settings = SettingsHolder(SettingsStore(File(work, "settings.json")))
+            settings.change { it.soundAlerts = it.soundAlerts.copy(isEnabled = true) }
+            session = CaptionSession(
+                context, settings,
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio, historyFolder = File(work, "history"),
+            )
+            audio.silencedChanged(true)
+            if (afterSharing) {
+                session.listen(afterRestart = true)
+            } else {
+                session.listen()
+                session.listenForSoundsOnly()
+            }
+        }
+        try {
+            waitUntil { session.pipeline.soundsOnlyWaitsForCall }
+            assertTrue(session.pipeline.soundsOnlyWaitsForCall)
+            assertNull(CaptionState.screen.value.microphoneReply)
+            if (stopDuringCall) {
+                Thread.sleep(5_300)
+            } else {
+                audio.audioMode = { AudioManager.MODE_NORMAL }
+                val busy = java.util.concurrent.atomic.AtomicBoolean()
+                if (park) audio.beforeOpen = { busy.set(true) }
+                audio.otherRecording = { busy.get() }
+                audio.readChunk = { _, samples -> Thread.sleep(100); samples.fill(50); samples.size }
+                instrumentation.runOnMainSync { audio.checkMicrophone() }
+                if (park) {
+                    waitUntil { audio.waitingForMicrophone }
+                    assertTrue(audio.waitingForMicrophone)
+                    assertTrue(session.pipeline.soundsOnlyChosen)
+                    assertFalse(ServiceKeepAlive.ends(CaptionState.screen.value))
+                    audio.beforeOpen = {}
+                    busy.set(false)
+                }
+                waitUntil { !CaptionState.screen.value.interruptedBySystem }
+                assertFalse(CaptionState.screen.value.interruptedBySystem)
+                assertTrue(session.pipeline.isListeningForSoundsOnly)
+                assertEquals(PipelinePhase.Idle, session.pipeline.phase)
+                if (afterSharing) {
+                    assertTrue(audio.needsCaptionSource)
+                    assertTrue(CaptionState.screen.value.needsCaptionSource)
+                    assertFalse(audio.capturingPlayback)
+                }
+            }
+            assertFalse(ServiceKeepAlive.ends(CaptionState.screen.value))
+            instrumentation.runOnMainSync { session.stopFromNotification() }
+            assertFalse(session.pipeline.soundsOnlyWaitsForCall)
+            assertTrue(ServiceKeepAlive.ends(CaptionState.screen.value))
+        } finally { instrumentation.runOnMainSync { session.close() } }
+    }
+
+    @Test
+    fun tapWhileCallHoldsMicrophoneAnswersImmediately() {
+        val work = File(context.cacheDir, "call-retry").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        var mode = AudioManager.MODE_IN_CALL
+        audio.audioMode = { mode }
+        lateinit var session: CaptionSession
+        lateinit var before: String
+        lateinit var after: CaptionScreenState
+        instrumentation.runOnMainSync {
+            session = CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio,
+                historyFolder = File(work, "history"),
+            )
+            audio.silencedChanged(true)
+            before = CaptionState.screen.value.status.title
+            session.listen()
+            after = CaptionState.screen.value
+        }
+        try {
+            assertFalse("pending start lost its foreground service", ServiceKeepAlive.ends(after))
+            assertTrue(after.status.title, before != after.status.title)
+            assertTrue(after.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, after.phase)
+            waitUntil { CaptionState.screen.value.status.title != after.status.title }
+            val busy = CaptionState.screen.value
+            assertTrue(busy.status.title != after.status.title)
+            assertTrue(busy.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, busy.phase)
+            assertTrue("busy must release the idle service", ServiceKeepAlive.ends(busy))
+            instrumentation.runOnMainSync {
+                session.listen()
+                after = CaptionState.screen.value
+                mode = AudioManager.MODE_NORMAL
+                audio.silencedChanged(false)
+                mode = AudioManager.MODE_IN_CALL
+                audio.silencedChanged(true)
+            }
+            assertTrue(after.status.title != busy.status.title)
+            Thread.sleep(500)
+            assertTrue(CaptionState.screen.value.interruptedBySystem)
+            assertEquals(PipelinePhase.Idle, CaptionState.screen.value.phase)
+            instrumentation.runOnMainSync { mode = AudioManager.MODE_NORMAL }
+            waitUntil { !CaptionState.screen.value.interruptedBySystem }
+            assertFalse(CaptionState.screen.value.interruptedBySystem)
+        } finally {
+            instrumentation.runOnMainSync {
+                audio.silencedChanged(false)
+                session.close()
+            }
+        }
+    }
 
     @Test
     fun aRestartAfterTheAppWasEndedDuringModelLoadDoesNotListenAndTellsHerCaptionsStopped() {
@@ -216,22 +410,26 @@ class ServiceRestartDeviceTest {
     // twice for the phone's audio mode. The first counts only after a refused
     // restart, the second only while something holds the captions.
     @Test
-    fun aWordAsksTheSystemForTheMicrophonePermissionOrTheAudioModeOnlyWhenARefusalOrAnInterruptionMakesItCount() {
+    fun aWordChecksPermissionOrTheModeSnapshotOnlyWhenItMatters() {
         PreferencesMarkerStore(app).clear()
         app.captions.checkLoadMarker()
         val work = File(context.cacheDir, "per-word-test").apply { deleteRecursively(); mkdirs() }
         val audio = AndroidAudioCapture(context)
         var modeAsked = 0
-        audio.audioMode = {
+        audio.modeSnapshot = {
             modeAsked += 1
-            AudioManager.MODE_NORMAL
+            false
         }
         var permissionAsked = 0
         var session: CaptionSession? = null
         instrumentation.runOnMainSync {
             session = CaptionSession(
                 context,
-                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                SettingsHolder(SettingsStore(File(work, "settings.json"))).apply {
+                    // This fake refusal measures permission reads. It must not
+                    // post a real notice that the next restart test can see.
+                    change { it.notifyWhenInBackground = false }
+                },
                 HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
                 CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
                 audio,
@@ -282,9 +480,9 @@ class ServiceRestartDeviceTest {
         val work = File(context.cacheDir, "stopped-cause-test").apply { deleteRecursively(); mkdirs() }
         val audio = AndroidAudioCapture(context)
         var modeAsked = 0
-        audio.audioMode = {
+        audio.modeSnapshot = {
             modeAsked += 1
-            AudioManager.MODE_NORMAL
+            false
         }
         var session: CaptionSession? = null
         instrumentation.runOnMainSync {

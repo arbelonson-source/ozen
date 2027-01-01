@@ -9,6 +9,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class EmergencyChannelNoticeTest {
+    @Test fun worseningAlwaysReopensTheNote() {
+        val levels = listOf(Warning.None, Warning.NoBuzz, Warning.Silent, Warning.Off)
+        for ((old, closed) in levels.withIndex()) for ((now, warning) in levels.withIndex()) {
+            assertEquals(now > 0 && now <= old, EmergencyChannelNotice.keepClosed(closed.name, warning))
+        }
+        assertEquals(false, EmergencyChannelNotice.keepClosed(null, Warning.Off))
+    }
+
     private val none = NotificationManager.IMPORTANCE_NONE
     private val min = NotificationManager.IMPORTANCE_MIN
     private val low = NotificationManager.IMPORTANCE_LOW

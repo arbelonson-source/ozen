@@ -80,6 +80,25 @@ class FileTranscriptKeeperTest {
     }
 
     @Test
+    fun aSecondRecordingCannotHideMissingWordsWhenBothRecoveryWritesFail() {
+        val first = keeper()
+        first.linesSoFar(said(5))
+        var attempts = 0
+        store.whileSaving = {
+            attempts++
+            throw java.io.IOException("No space left")
+        }
+        val next = FileTranscriptKeeper(store, marker, historyOn = { saving })
+        assertNull(next.recoverInterrupted())
+        next.begin("Second.mp3", 60.0, "small", "en")
+        assertEquals(2, attempts)
+        store.whileSaving = null
+        val record = assertNotNull(TranscriptHistoryStore(history).load(first.id))
+        assertTrue(record.cutShort, "The first recording is missing its ending")
+        assertTrue(TranscriptHistoryStore.exportText(record).startsWith(TranscriptSessionRecord.cutShortNote))
+    }
+
+    @Test
     fun aNormalFinishLeavesExactlyOneConversationAndNothingToRecover() {
         val keeper = keeper()
         keeper.linesSoFar(said(5))

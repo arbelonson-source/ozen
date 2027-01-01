@@ -391,11 +391,11 @@ struct SoundAlertBanner: View {
 
     /// The banner and the announcement VoiceOver makes as it arrives.
     static func spoken(_ alert: SoundAlert) -> String {
-        SoundAlertSpeech.spoken(alert.event)
+        SoundAlertSpeech.spoken(alert)
     }
 
     @ViewBuilder var stackedName: some View {
-        let name = Text(alert.event.name).bold()
+        let name = Text(alert.displayName).bold()
         if heardAt == nil {
             name.font(.title2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -415,11 +415,16 @@ struct SoundAlertBanner: View {
     private var soundAndTime: some View {
         Group {
             VStack(alignment: .leading, spacing: 4) {
-                BannerTitle(alert.event.name, style: .sound)
-                Text((alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .opacity(BannerPalette.subtitleOpacity)
+                BannerTitle(alert.displayName, style: .sound)
+                if let explanation = alert.explanation {
+                    Text(explanation).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                }
+                if alert.explanation == nil {
+                    Text((alert.event.importance == .critical ? tr("שימו לב!", "Attention!") : tr("נשמע עכשיו", "Heard just now")))
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(BannerPalette.subtitleOpacity)
+                }
             }
             .multilineTextAlignment(.leading)
         }
@@ -440,6 +445,9 @@ struct SoundAlertBanner: View {
                             close.fixedSize()
                         }
                         stackedName
+                        if let explanation = alert.explanation {
+                            Text(explanation).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 16)
@@ -449,7 +457,7 @@ struct SoundAlertBanner: View {
                     VStack(alignment: .leading, spacing: 2) {
                         stackedName
                         HStack {
-                            Text(tr("שימו לב!", "Attention!")).font(.subheadline)
+                            Text(alert.explanation ?? tr("שימו לב!", "Attention!")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Text(tr("סגירה", "Close")).font(.headline.bold())
                         }
@@ -467,7 +475,7 @@ struct SoundAlertBanner: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((heardWhileAway.map { "\(alert.event.name). \($0)" } ?? Self.spoken(alert)) + ", " + tr("סגירה", "Close"))
+        .accessibilityLabel((heardWhileAway.map { "\(alert.spokenName). \($0)" } ?? Self.spoken(alert)) + ", " + tr("סגירה", "Close"))
         .accessibilityHint(tr("הקישו לסגירה", "Tap to close"))
     }
 }
@@ -487,7 +495,7 @@ struct AwaySoundBanner: View {
     var body: some View {
         SoundAlertBanner(alert: heard.alert, heardAt: time, stackedWithDanger: belowDanger, onDismiss: onDismiss)
             .accessibilityIdentifier("awaySoundBanner")
-            .announcing("\(heard.alert.event.name). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
+            .announcing("\(heard.alert.spokenName). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
     }
 }
 

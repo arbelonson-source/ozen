@@ -26,6 +26,42 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidAudioCaptureRestartDeviceTest {
     @Test
+    fun aBlockedStartDoesNotHoldTheScreenOrReplaceTheNextRecorder(): Unit = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val capture = AndroidAudioCapture(context)
+        withContext(Dispatchers.Main) { capture.prepareSession(null) }
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val onMain = AtomicBoolean(false)
+        val oldRecord = AtomicReference<AudioRecord>()
+        capture.startRecording = { record ->
+            if (oldRecord.compareAndSet(null, record)) {
+                onMain.set(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                entered.complete(Unit)
+                release.await(8, TimeUnit.SECONDS)
+            }
+            record.startRecording()
+        }
+        val old = async(Dispatchers.Main) { capture.startCapture().take(1).toList() }
+        try {
+            withTimeout(10_000) { entered.await() }
+            assertEquals(false, onMain.get())
+            withTimeout(3_000) {
+                withContext(Dispatchers.Main) { capture.stopCapture() }
+                assertEquals(1, capture.startCapture().take(1).toList().size)
+            }
+            release.countDown()
+            assertTrue(withTimeout(5_000) { old.await() }.isEmpty())
+        } finally {
+            release.countDown()
+            old.cancel()
+            capture.stopCapture()
+        }
+    }
+
+    @Test
     fun aReadThatOutlivesStopCannotResumeOrCloseTheNewRecording(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -62,6 +98,9 @@ class AndroidAudioCaptureRestartDeviceTest {
             val old = async(Dispatchers.Default) { capture.startCapture().toList() }
             withTimeout(10_000) { blocked.await() }
             capture.stopCapture()
+            withTimeout(3_000) {
+                while (first.get().recordingState != AudioRecord.RECORDSTATE_STOPPED) kotlinx.coroutines.delay(10)
+            }
             val stopped = first.get().recordingState
             val fresh = async(Dispatchers.Default) {
                 capture.startCapture().onEach { listening.complete(Unit) }.take(2).toList()

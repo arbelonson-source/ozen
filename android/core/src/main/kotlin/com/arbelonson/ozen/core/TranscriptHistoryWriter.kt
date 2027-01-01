@@ -129,7 +129,25 @@ class TranscriptHistoryWriter(
         }
     }
 
-    private fun saveOnQueue(record: TranscriptSessionRecord, finished: (() -> Unit)?) {
+    private fun saveOnQueue(incoming: TranscriptSessionRecord, finished: (() -> Unit)?) {
+        // A later rename or star must keep any hand corrections made since the snapshot.
+        val record = if (incoming.wordsFrozen) {
+            val current = try {
+                pendingSaves.records[incoming.id] ?: store.loadThrowing(incoming.id)
+            } catch (error: Exception) {
+                failure.record(error.javaClass.name)
+                null
+            }
+            if (current == null) {
+                finished?.invoke()
+                return
+            }
+            val labels = incoming.segments.associateBy { it.id }
+            current.copy(segments = current.segments.map { line ->
+                val update = labels[line.id] ?: return@map line
+                line.copy(speakerName = update.speakerName, speakerClusterID = update.speakerClusterID, isStarred = update.isStarred)
+            })
+        } else incoming
         var saved = true
         if (lastWritten.record != record) {
             saved = failure.capture { store.save(record, throttleCaches = record.endedAt == null) }
@@ -409,6 +427,27 @@ class TranscriptHistoryWriter(
             write(text, sessionID, segmentID)
             return@sync WordFixResult.Saved
         }
+        val stored = try {
+            waiting ?: store.loadThrowing(sessionID)
+        } catch (error: Exception) {
+            return@sync WordFixResult.Unreadable
+        }
+        if (stored?.wordsFrozen == true) {
+            val segments = stored.segments.toMutableList()
+            val at = segments.indexOfFirst { it.id == segmentID }
+            if (at < 0) return@sync WordFixResult.LineChanged
+            val text = change(segments[at].text)
+            if (text == segments[at].text) return@sync WordFixResult.LineChanged
+            segments[at] = segments[at].copy(text = text)
+            val edited = stored.copy(segments = segments)
+            if (failure.capture { store.save(edited) }) {
+                pendingSaves.records.remove(sessionID)
+                catchUpAfterFix()
+            } else {
+                pendingSaves.records[sessionID] = edited
+            }
+            return@sync WordFixResult.Saved
+        }
         var fixed: String? = null
         var changed: Boolean? = null
         val fix = { now: String -> change(now).also { fixed = it; changed = it != now } }
@@ -446,6 +485,7 @@ class TranscriptHistoryWriter(
      * really been refused, while the phone was still full.
      */
     private fun write(text: String, sessionID: UUID, segmentID: UUID): Boolean {
+        if (pendingSaves.records[sessionID]?.wordsFrozen == true) return false
         var found = false
         var changed = false
         val written = failure.capture(counts = { changed }) {

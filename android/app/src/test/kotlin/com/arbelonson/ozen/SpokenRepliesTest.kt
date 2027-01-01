@@ -44,6 +44,23 @@ class SpokenRepliesTest {
     }
 
     @Test
+    fun `a second call still holds the phrase when the first end arrives`() = runTest {
+        val replies = SpokenReplies(voice, this, captions)
+        replies.speak("Hello", rate = 0.45f)
+        captions.duringCall = true
+        replies.callChanged(true)
+        replies.callChanged(true)
+        replies.callChanged(false)
+        settle()
+        assertEquals(0, captions.resumes)
+        assertTrue(replies.holdsCaptions)
+        captions.duringCall = false
+        replies.callChanged(false)
+        settle()
+        assertEquals(1, captions.resumes)
+    }
+
+    @Test
     fun `a reply the voice could not say is shown as not spoken until the next reply or a stop`() = runTest {
         val replies = SpokenReplies(voice, this, captions)
         assertFalse(replies.notSpoken.value)

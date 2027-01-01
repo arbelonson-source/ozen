@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -104,18 +103,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/shared_files" />
         </provider>
-        <service
-            android:name="com.google.android.play.core.assetpacks.AssetPackExtractionService"
-            tools:node="remove" />
-        <service
-            android:name="com.google.android.play.core.assetpacks.ExtractionForegroundService"
-            tools:node="remove" />
-        <receiver
-            android:name="com.google.android.play.core.assetpacks.SessionStateBroadcastReceiver"
-            tools:node="remove" />
-        <activity
-            android:name="com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
-            tools:node="remove" />
     </application>
 
 </manifest>

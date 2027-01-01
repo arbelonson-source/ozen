@@ -129,6 +129,10 @@ public final class AppleSpeechEngine: TranscriptionEngine, @unchecked Sendable {
         default:
             break
         }
+        return supportsLocalLanguage(languageCode)
+    }
+
+    public static func supportsLocalLanguage(_ languageCode: String) -> Bool {
         let locale = Locale(identifier: localeIdentifier(for: languageCode))
         return SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true
     }
@@ -188,6 +192,8 @@ private final class RecognitionSession: @unchecked Sendable {
     private var utteranceID = UUID()
     private var feedTask: Task<Void, Never>?
     private var stopped = false
+    private var audioEnded = false
+    private var pendingRequests = Set<UUID>()
 
     private var voiceDetector = EnergyVoiceDetector()
     private var samplesInRequest = 0
@@ -243,7 +249,12 @@ private final class RecognitionSession: @unchecked Sendable {
             }
             // Audio ended (pipeline stopped): let the last utterance
             // finalize rather than cutting it off.
-            self.lock.withLock { self.request?.endAudio() }
+            let finished = self.lock.withLock {
+                self.audioEnded = true
+                self.request?.endAudio()
+                return self.pendingRequests.isEmpty
+            }
+            if finished { self.continuation.finish() }
         }
     }
 
@@ -276,23 +287,23 @@ private final class RecognitionSession: @unchecked Sendable {
             request.append(buffer)
         }
 
-        if RecognitionRequestPolicy.rollover(
+        if let reason = RecognitionRequestPolicy.rollover(
             samplesInRequest: samplesInRequest,
             samplesSinceSpeech: samplesSinceSpeech,
             requestHasSpeech: requestHasSpeech
-        ) != nil {
-            rollOverLocked()
+        ) {
+            rollOverLocked(continues: reason == .tooLong)
         }
     }
 
     /// Ends the current request (its final result arrives asynchronously,
     /// tagged with its own utterance id) and opens the next one.
-    private func rollOverLocked() {
+    private func rollOverLocked(continues: Bool = false) {
         request?.endAudio()
-        beginRequestLocked()
+        beginRequestLocked(previousCut: continues ? utteranceID : nil)
     }
 
-    private func beginRequestLocked() {
+    private func beginRequestLocked(previousCut: UUID? = nil) {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = requiresOnDevice
@@ -305,6 +316,7 @@ private final class RecognitionSession: @unchecked Sendable {
         let id = UUID()
         speechChunksAtRollover[utteranceID] = speechChunksInRequest
         utteranceID = id
+        pendingRequests.insert(id)
         samplesInRequest = 0
         samplesSinceSpeech = 0
         requestHasSpeech = false
@@ -313,24 +325,34 @@ private final class RecognitionSession: @unchecked Sendable {
         // `SFSpeechRecognitionTask` isn't Sendable; it's only ever touched
         // under this session's lock, which is the real invariant here.
         nonisolated(unsafe) let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            self?.handle(result: result, error: error, utteranceID: id)
+            self?.handle(result: result, error: error, utteranceID: id, previousCut: previousCut)
         }
         self.task = task
     }
 
-    private func handle(result: SFSpeechRecognitionResult?, error: Error?, utteranceID id: UUID) {
+    private func handle(result: SFSpeechRecognitionResult?, error: Error?, utteranceID id: UUID, previousCut: UUID?) {
         lock.lock()
         let stopped = self.stopped
         let isCurrent = id == utteranceID
         lock.unlock()
         guard !stopped else { return }
+        // Several requests can still owe a final after the last rollover.
+        defer {
+            if error != nil || result?.isFinal == true {
+                let finished = lock.withLock {
+                    pendingRequests.remove(id)
+                    return audioEnded && pendingRequests.isEmpty
+                }
+                if finished { continuation.finish() }
+            }
+        }
 
         if let error {
             lock.lock()
             // stop() may have run between the snapshot above and this
             // lock: re-check now, under the same lock stop() itself uses,
             // rather than act on a value that's already stale.
-            guard !self.stopped else {
+            guard !self.stopped, !audioEnded else {
                 lock.unlock()
                 return
             }
@@ -401,7 +423,8 @@ private final class RecognitionSession: @unchecked Sendable {
             text: displayText,
             isFinal: result.isFinal,
             timestamp: Date().timeIntervalSince1970,
-            confidence: confidence
+            confidence: confidence,
+            continuesAfterCut: previousCut
         ))
         if result.isFinal {
             lock.withLock {

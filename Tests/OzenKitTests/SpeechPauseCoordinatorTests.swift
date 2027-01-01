@@ -30,6 +30,19 @@ struct SpeechPauseCoordinatorTests {
         #expect(resumeAgain == false)
     }
 
+    @Test("a second call that comes before captions are back keeps them held, and its end brings them back")
+    func twoCallsAfterAPhrase() {
+        var coordinator = SpeechPauseCoordinator()
+        _ = coordinator.willSpeak(captionsListening: true)
+        let first = coordinator.actionAfterCall(phase: .paused, synthesizerBusy: false, soundsOnly: false)
+        #expect(first == .resumeCaptions)
+        coordinator.holdThroughNextCall()
+        #expect(coordinator.isHoldingCaptions)
+        let second = coordinator.actionAfterCall(phase: .paused, synthesizerBusy: false, soundsOnly: false)
+        #expect(second == .resumeCaptions)
+        #expect(!coordinator.isHoldingCaptions)
+    }
+
     @Test("captions taken in hand during the call stay as she left them when it ends")
     func callEndAfterUserChoice() {
         var coordinator = SpeechPauseCoordinator()

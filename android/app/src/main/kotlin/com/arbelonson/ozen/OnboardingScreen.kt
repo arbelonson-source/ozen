@@ -141,6 +141,7 @@ import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.SpokenLanguageNote
 import com.arbelonson.ozen.core.StorageSpaceGate
 import com.arbelonson.ozen.core.TranscriptionEngineKind
+import com.arbelonson.ozen.core.voiceDestination
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.core.audioLeavesPhone
 import com.arbelonson.ozen.core.firstRunNote
@@ -288,6 +289,7 @@ internal fun OnboardingScreen(
                             CaptionSizeControl(settings.display, onFontSize)
                             Column(verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                                 Body(tr("מה שאומרים לידכם מופיע על המסך באותיות גדולות, תוך כדי הדיבור.", "What’s said near you appears on the screen, in large letters, as it’s spoken."))
+                                Body(voiceDestination(settings.engine, settings.cloudProvider))
                                 if (settings.engine == TranscriptionEngineKind.HomeServer) {
                                     Body(tr("הקול נשלח רק למחשב של המשפחה בבית, ורק בזמן שהכתוביות פועלות.", "The audio goes only to the family’s computer at home, and only while captions are on."))
                                 } else if (!settings.audioLeavesPhone) {

@@ -1,0 +1,16 @@
+[
+  ["50", "Sorry", "50.", "No. Sorry."],
+  ["50", "Sorry", "50.", "Yes, sorry."],
+  ["50", "סליחה", "50.", "לא. סליחה."],
+  ["It costs 50", "Sorry", "It costs 50.", "No. Sorry."],
+  ["Meet at 5", "Sorry", "Meet at 5.", "No, sorry."],
+  ["זה עולה 50", "סליחה", "זה עולה 50.", "לא. סליחה."],
+  ["Can you come Friday", "Sorry", "Can you come Monday", "No. Sorry."],
+  ["Can you come", "Sorry", "Can you come", "No. Sorry."],
+  ["אפשר לבוא בשישי", "סליחה", "אפשר לבוא בשני", "לא. סליחה."],
+  ["It costs fifty", "Sorry", "It costs fifty dollars.", "Sorry."],
+  ["It costs 3.50", "Sorry", "It costs 3.50 dollars.", "Sorry."],
+  ["Ask Mr.", "Sorry", "Ask Mr. Cohen", "Sorry."],
+  ["1.", "Sorry", "1. Milk", "Sorry."],
+  ["Can you come Friday", "Sorry", "Can you come Monday", "Maybe sorry."]
+]

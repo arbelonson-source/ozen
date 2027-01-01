@@ -97,11 +97,11 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
     NoticeBanner(
         soundIcon(alert.event.systemImage),
         soundTone(alert.event.importance),
-        alert.event.name,
-        if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
+        alert.displayName,
+        alert.explanation ?: if (critical) tr("שימו לב!", "Attention!") else tr("נשמע עכשיו", "Heard just now"),
         Modifier
             .dismissSound(onDismiss)
-            .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.event.name)) },
+            .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.spokenName)) },
         promoteDetail = critical,
     ) { Icon(Icons.Rounded.Close, contentDescription = null) }
 }
@@ -114,8 +114,8 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
     NoticeBanner(
         soundIcon(missed.alert.event.systemImage),
         soundTone(missed.alert.event.importance),
-        missed.alert.event.name,
-        missedSoundNote(missed.at),
+        missed.alert.displayName,
+        listOfNotNull(missed.alert.explanation, missedSoundNote(missed.at)).joinToString("\n"),
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss),
