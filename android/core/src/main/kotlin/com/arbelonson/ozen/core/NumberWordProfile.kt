@@ -115,6 +115,9 @@ internal class NumberWordProfile(entry: JsonObject) {
             form in profile.numbers && form !in articlesSaidAsOne
         }
 
+        fun isUnitInAnyLanguage(word: String): Boolean =
+            byLanguage.values.any { it.normalize(word) in it.units }
+
         private val articlesSaidAsOne = setOf("um", "uma", "un", "una", "une", "ein", "eine", "einen", "einem", "einer", "eines")
 
         fun profile(languageCode: String): NumberWordProfile? {

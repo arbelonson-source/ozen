@@ -103,6 +103,35 @@ struct CaptionPipelineSpeakerSplitTests {
         try checkSaved(pipeline, texts: texts, speakers: speakers)
     }
 
+    @Test func insertedAnswers() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/split-answers.json")
+        for row in try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url)) {
+            for three in [false, true] {
+                let (pipeline, engine, audio) = await start()
+                defer { pipeline.stop() }
+                let id = await startLine(pipeline, engine, audio, text: three ? "Hello" : row[0], voice: voiceA)
+                let first = (three ? "Hello " : "") + row[0]
+                if three {
+                    pipeline.handle(token: token(id, first))
+                    audio.push(voiceB)
+                    audio.push(voiceB)
+                    try #require(await eventually { pipeline.segments.count == 2 })
+                }
+                pipeline.handle(token: token(id, first + " " + row[1]))
+                let last = three ? [Float](repeating: 0.25, count: 24_000) : voiceB
+                audio.push(last)
+                audio.push(last)
+                let expected = (three ? ["Hello."] : []) + [row[2], row[3]]
+                try #require(await eventually { pipeline.segments.count == expected.count })
+                let speakers = pipeline.segments.map(\.speakerClusterID)
+                #expect(Set(speakers.compactMap { $0 }).count == expected.count)
+                pipeline.handle(token: token(id, expected.joined(separator: " "), final: true))
+                try checkSaved(pipeline, texts: expected, speakers: speakers)
+            }
+        }
+    }
+
     @Test func addedReplyWords() async throws {
         for seed in 0..<64 {
             let (pipeline, engine, audio) = await start()

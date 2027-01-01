@@ -3401,15 +3401,21 @@ class CaptionPipeline(
                     j++
                 }
             }
-            // A complete question keeps its boundary. New words such as
-            // “No” before “sorry” start the answer.
-            if (j > 0 && raw[j - 1].last() in ".!?؟。！？") return@map j
-            if (cut == cuts.first() && j == cut && draft.take(cut) == final.take(j)) return@map j
-            while (i == cut && j < n && draft[i] != final[j] && cost[i][j] == 1 + cost[i][j + 1] &&
-                cost[i][j] != 1 + cost[i + 1][j + 1]
-            ) {
-                j++
-            }
+            // Keep the aligned division unless the insertion completes
+            // a phrase on the left. A period may end a title or list marker.
+            if (j == 0 || j == n || i != cut || draft[i] == final[j] ||
+                cost[i][j] != 1 + cost[i][j + 1] || cost[i][j] == 1 + cost[i + 1][j + 1]
+            ) return@map j
+            val left = final[j - 1]
+            val added = final[j]
+            val period = raw[j - 1].last() == '.'
+            val title = period && left in listOf("mr", "mrs", "ms", "dr", "prof")
+            val marker = period && left.isNotEmpty() && left.all(Char::isDigit)
+            val number = left.any(Char::isDigit) || NumberWordProfile.isCountingWordInAnyLanguage(left)
+            val unit = number && NumberWordProfile.isUnitInAnyLanguage(added)
+            val courtesy = left in listOf("yes", "no", "כן", "לא") && added in listOf("please", "thanks", "בבקשה", "תודה")
+            val ended = raw[j - 1].last() in ".!?؟。！？"
+            if (title || marker || (!ended && (unit || courtesy))) j++
             j
         }
     }
