@@ -10,19 +10,27 @@ class StreamingPasses(private val open: () -> RecognitionLine) : WhisperPasses, 
 
     private var line: RecognitionLine? = null
     private var consumed = 0
+    private var gain = 1f
     private var closed = false
 
     override suspend fun run(audio: FloatArray, options: WhisperPassOptions): List<WhisperSegment> =
         synchronized(this) {
             check(!closed)
             require(options.language == "he")
-            val current = line ?: open().also { line = it }
+            if (!options.isFinal && audio.size < 16000) return emptyList()
+            val current = line ?: open().also {
+                line = it
+                gain = SpeechGain.streamingGain(audio)
+            }
             try {
-                check(audio.size >= consumed)
                 var text = ""
                 while (consumed < audio.size) {
                     val end = minOf(consumed + 1600, audio.size)
-                    text = current.accept(audio.copyOfRange(consumed, end), false)
+                    val chunk = audio.copyOfRange(consumed, end)
+                    if (gain > 1f) {
+                        for (i in chunk.indices) chunk[i] = (chunk[i] * gain).coerceIn(-1f, 1f)
+                    }
+                    text = current.accept(chunk, false)
                     consumed = end
                 }
                 if (options.isFinal) {

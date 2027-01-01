@@ -21,6 +21,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class ServedModel(private val data: ByteArray) : ReleaseFileFetching {
+    var hashes = 0
     val fetchedFrom = mutableListOf<Long>()
     var cutOffAfter: Int? = null
 
@@ -33,7 +34,7 @@ private class ServedModel(private val data: ByteArray) : ReleaseFileFetching {
         if (end < data.size) throw IOException("connection lost")
     }
 
-    override fun sha256(file: File): String = HTTPFileFetcher().sha256(file)
+    override fun sha256(file: File): String = HTTPFileFetcher().sha256(file).also { hashes++ }
 }
 
 private fun sha256(data: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
@@ -53,7 +54,13 @@ class PhoneModelDownloaderTest {
         assertContentEquals(data, file.resolve("tokens.txt").readBytes())
         assertContentEquals(data, file.resolve("ggml-model.bin").readBytes())
         assertNull(bundle.pendingMegabytes())
-        file.resolve("tokens.txt").writeBytes(ByteArray(data.size))
+        assertFalse(bundle.removeIfDamaged())
+        assertFalse(bundle.removeIfDamaged())
+        assertEquals(2, served.hashes)
+        val tokens = file.resolve("tokens.txt")
+        val modified = tokens.lastModified()
+        tokens.writeBytes(ByteArray(data.size))
+        assertTrue(tokens.setLastModified(modified + 2000))
         assertTrue(bundle.removeIfDamaged())
         assertFalse(file.exists())
         val wrong = second.copy(sha256 = "0".repeat(64))

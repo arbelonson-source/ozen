@@ -58,7 +58,7 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
         lock.lock()
         try {
             if (bundled) {
-                if (!file.exists() || source.files.all { matches(file.resolve(it.name), it) }) return false
+                if (!file.exists() || source.files.all { checked(it) }) return false
                 return file.removeModel()
             }
             if (!file.isFile) return false
@@ -73,6 +73,17 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
         } finally {
             lock.unlock()
         }
+    }
+
+    private fun memo(item: PhoneModelSource) = CheckedModelMemo(file.resolve(item.name), item.sha256, item.bytes)
+
+    private fun checked(item: PhoneModelSource): Boolean {
+        val path = file.resolve(item.name)
+        val memo = memo(item)
+        if (path.isFile && memo.isKnownGood()) return true
+        if (!matches(path, item)) return false
+        memo.rememberGood()
+        return true
     }
 
     private fun matches(path: File, item: PhoneModelSource): Boolean =
@@ -104,6 +115,7 @@ class PhoneModelDownloader(val file: File, val source: PhoneModelSource, private
             }
         }
         if (!part.renameTo(file)) throw IOException("could not publish ${file.name}")
+        source.files.forEach { memo(it).rememberGood() }
         progress(1.0)
     }
 

@@ -149,7 +149,7 @@ object PhoneModelCatalog {
             file = LIVE_HEBREW_FILE,
             variant = "zipformer-he",
             nameText = { tr("עברית בזמן אמת", "Live Hebrew") },
-            noteText = { tr("לטלפונים איטיים יותר. מילים באנגלית עשויות להופיע אות־אות או בתרגום לעברית.", "For slower phones. English words may be spelled out letter by letter or translated into Hebrew.") },
+            noteText = { tr("לטלפונים איטיים יותר. מילים באנגלית עשויות להופיע אות־אות או בתרגום לעברית. שמות עשויים להופיע באותיות עבריות או עם טעויות.", "For slower phones. English words may be spelled out letter by letter or translated into Hebrew. Names may appear in Hebrew letters or come out wrong.") },
             source = PhoneModelSource(
                 URI("$LIVE/encoder.int8.onnx"), 70_478_964, "6c6febcb74a09435315a1d872a6539f6e7fc2c333533f14c74edc0e85c49ffcd",
                 companions = listOf(

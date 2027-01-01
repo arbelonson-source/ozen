@@ -557,8 +557,12 @@ class OnDeviceWhisperEngine(
             // `runStreaming`): up to 28 s of it, every pass.
             val window = withContext(passDispatcher) {
                 if (!isFinal) {
-                    // A stream cannot take back samples beyond a quiet cut or the trailing pad.
-                    val safeEnd = if (pipe is StreamingPasses) minOf(total, speechEnd + padSamples, maxSamples - longCutLookBack) else total
+                    // At the cap the speaker may already have gone quiet for almost a pause.
+                    // The quiet cut looks back from the padded speech end, not always the cap.
+                    val safeEnd = if (pipe is StreamingPasses) {
+                        val earliestCut = maxSamples - (pauseSamples - padSamples) - longCutLookBack
+                        minOf(total, speechEnd + padSamples, earliestCut.coerceAtLeast(0))
+                    } else total
                     intake.copySamples(safeEnd)
                 } else if (line.cut) {
                     // Still talking at the cap, or more than the longest line
@@ -631,7 +635,7 @@ class OnDeviceWhisperEngine(
             // 51.3 -> 49.6% of words wrong, 8 dB quieter 86.5 -> 84.9%) and
             // changed nothing up close (see `SpeechGain`). Off the
             // collector's thread too: another copy of the line.
-            val heard = withContext(passDispatcher) { SpeechGain.normalized(window) }
+            val heard = if (pipe is StreamingPasses) window else withContext(passDispatcher) { SpeechGain.normalized(window) }
             val passStarted = timeSource.markNow()
             val coolAtStart = pipe !is StreamingPasses && ModelFitWatch.counts(1.0, heat(), lowPowerMode(), kind)
             val saverAtStart = pipe !is StreamingPasses && ModelFitWatch.countsInLowPower(1.0, heat(), lowPowerMode(), kind)

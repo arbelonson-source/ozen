@@ -30,7 +30,7 @@ class LiveHebrewDeviceTest {
         val cases = clips.resolve("refs.jsonl").readLines().map { line ->
             val row = JSONObject(line)
             val name = row.getString("id").substringAfterLast('-')
-            SpeechGain.normalized(readWav(clips.resolve("out-$name.wav"))) to row.getString("text")
+            readWav(clips.resolve("out-$name.wav")) to row.getString("text")
         }
         assertTrue(cases.size >= 3)
         val seconds = cases.sumOf { it.first.size } / 16000.0
@@ -45,10 +45,11 @@ class LiveHebrewDeviceTest {
                 val loaded = loader.load("he", false) {}
                 try {
                     val final = WhisperPassOptions.final("he")
-                    loaded.passes.run(cases.first().first, final)
+                    val inputs = if (model.isHebrewOnly) cases else cases.map { (audio, text) -> SpeechGain.normalized(audio) to text }
+                    loaded.passes.run(inputs.first().first, final)
                     var peak = rss()
                     var elapsed = 0L
-                    for ((samples, expected) in cases) {
+                    for ((samples, expected) in inputs) {
                         var text: String
                         elapsed += measureNanoTime {
                             var preview = ""
