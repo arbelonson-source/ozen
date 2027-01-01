@@ -65,6 +65,8 @@ jobs:
         run: bash scripts/test-iphone-job-plan.sh
       - name: The nightly report tells a failure from a missing Mac
         run: bash scripts/test-report-nightly.sh
+      - name: Test retries for unavailable Macs
+        run: python3 scripts/test_retry_missing_macs.py
       # Swift from swift.org, checked against swift.org's own signing keys.
       # Not setup-swift: it also refreshes those keys from
       # keyserver.ubuntu.com and gives up when that server is down, which
