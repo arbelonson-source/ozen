@@ -98,6 +98,9 @@ class AndroidAudioCaptureRestartDeviceTest {
             val old = async(Dispatchers.Default) { capture.startCapture().toList() }
             withTimeout(10_000) { blocked.await() }
             capture.stopCapture()
+            withTimeout(3_000) {
+                while (first.get().recordingState != AudioRecord.RECORDSTATE_STOPPED) kotlinx.coroutines.delay(10)
+            }
             val stopped = first.get().recordingState
             val fresh = async(Dispatchers.Default) {
                 capture.startCapture().onEach { listening.complete(Unit) }.take(2).toList()

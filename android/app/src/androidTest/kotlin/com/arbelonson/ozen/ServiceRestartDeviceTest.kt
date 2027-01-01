@@ -17,6 +17,9 @@ import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptionEngineKind
 import com.arbelonson.ozen.core.UILanguage
 import com.arbelonson.ozen.whisper.PreferencesMarkerStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +72,52 @@ class ServiceRestartDeviceTest {
     private fun stoppedNotice() = manager.activeNotifications.firstOrNull { it.tag == StoppedCaptionsNotice.IDENTIFIER }
 
     @Test
+    fun stuckOutsideAnInterruptionAppearsAtFifteenSecondsAndClears(): Unit = runBlocking {
+        val work = File(context.cacheDir, "blocked-audio").apply { mkdirs() }
+        val audio = AndroidAudioCapture(context)
+        val entered = java.util.concurrent.atomic.AtomicInteger()
+        val release = java.util.concurrent.CountDownLatch(1)
+        audio.beforeOpen = {
+            entered.incrementAndGet()
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        lateinit var session: CaptionSession
+        instrumentation.runOnMainSync {
+            session = CaptionSession(
+                context,
+                SettingsHolder(SettingsStore(File(work, "settings.json"))),
+                HomeServerCodeStore(File(work, "code"), KeystoreCodeCipher()),
+                CloudKeyStore(File(work, "cloud-keys"), KeystoreCodeCipher()),
+                audio,
+                historyFolder = File(work, "history"),
+            )
+        }
+        val stuck = PhasePresentation.MicrophoneReply.Stuck
+        try {
+            repeat(3) { index ->
+                val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+                waitUntil { entered.get() > index }
+                assertEquals(index + 1, entered.get())
+                audio.stopCapture()
+                job.cancel()
+            }
+            Thread.sleep(14_000)
+            assertFalse(CaptionState.screen.value.microphoneReply == stuck)
+            waitUntil { CaptionState.screen.value.microphoneReply == stuck }
+            val screen = CaptionState.screen.value
+            assertEquals(stuck, screen.microphoneReply)
+            assertFalse(screen.interruptedBySystem)
+            assertTrue(screen.status.title != screen.copy(microphoneReply = null).status.title)
+            release.countDown()
+            waitUntil { CaptionState.screen.value.microphoneReply == null }
+            assertNull(CaptionState.screen.value.microphoneReply)
+        } finally {
+            release.countDown()
+            instrumentation.runOnMainSync { session.close() }
+        }
+    }
+
+    @Test
     fun tapWhileCallHoldsMicrophoneAnswersImmediately() {
         val work = File(context.cacheDir, "call-retry").apply { mkdirs() }
         val audio = AndroidAudioCapture(context)
@@ -92,6 +141,7 @@ class ServiceRestartDeviceTest {
             after = CaptionState.screen.value
         }
         try {
+            assertFalse("pending start lost its foreground service", ServiceKeepAlive.ends(after))
             assertTrue(after.status.title, before != after.status.title)
             assertTrue(after.interruptedBySystem)
             assertEquals(PipelinePhase.Idle, after.phase)
@@ -100,6 +150,7 @@ class ServiceRestartDeviceTest {
             assertTrue(busy.status.title != after.status.title)
             assertTrue(busy.interruptedBySystem)
             assertEquals(PipelinePhase.Idle, busy.phase)
+            assertTrue("busy must release the idle service", ServiceKeepAlive.ends(busy))
             instrumentation.runOnMainSync {
                 session.listen()
                 after = CaptionState.screen.value
@@ -275,15 +326,15 @@ class ServiceRestartDeviceTest {
     // twice for the phone's audio mode. The first counts only after a refused
     // restart, the second only while something holds the captions.
     @Test
-    fun aWordAsksTheSystemForTheMicrophonePermissionOrTheAudioModeOnlyWhenARefusalOrAnInterruptionMakesItCount() {
+    fun aWordChecksPermissionOrTheModeSnapshotOnlyWhenItMatters() {
         PreferencesMarkerStore(app).clear()
         app.captions.checkLoadMarker()
         val work = File(context.cacheDir, "per-word-test").apply { deleteRecursively(); mkdirs() }
         val audio = AndroidAudioCapture(context)
         var modeAsked = 0
-        audio.audioMode = {
+        audio.modeSnapshot = {
             modeAsked += 1
-            AudioManager.MODE_NORMAL
+            false
         }
         var permissionAsked = 0
         var session: CaptionSession? = null
@@ -345,9 +396,9 @@ class ServiceRestartDeviceTest {
         val work = File(context.cacheDir, "stopped-cause-test").apply { deleteRecursively(); mkdirs() }
         val audio = AndroidAudioCapture(context)
         var modeAsked = 0
-        audio.audioMode = {
+        audio.modeSnapshot = {
             modeAsked += 1
-            AudioManager.MODE_NORMAL
+            false
         }
         var session: CaptionSession? = null
         instrumentation.runOnMainSync {

@@ -912,7 +912,10 @@ class CaptionSession(
 
     init {
         (audio as? AndroidAudioCapture)?.onPhoneSoundStopped = { CaptionState.phoneSoundStopped(true) }
+        (audio as? AndroidAudioCapture)?.onStuck = { publish() }
         (audio as? AndroidAudioCapture)?.onInterruption = { active ->
+            val start = !active && startPending && !replies.holdsCaptions && !pipeline.soundsOnlyChosen &&
+                (pipeline.phase == PipelinePhase.Paused || pipeline.phase == PipelinePhase.Idle)
             cancelMicrophoneAttempt()
             if (active) {
                 interruptionBegan = SystemClock.elapsedRealtime()
@@ -927,6 +930,10 @@ class CaptionSession(
             if (active) replies.callChanged(began = true)
             pipeline.systemInterruptionChanged(active)
             if (!active) replies.callChanged(began = false)
+            if (start) {
+                keepStartPending()
+                listen()
+            }
             publish()
         }
         // The announcer gets each phase as it comes, and before a phrase
@@ -941,6 +948,7 @@ class CaptionSession(
             appIsActive = { appIsActive },
             seconds = { SystemClock.elapsedRealtime() / 1000.0 },
             changed = {
+                if (it != PipelinePhase.Idle && it != PipelinePhase.Paused) endPendingStart()
                 if (it.isListening || pipeline.isListeningForSoundsOnly) notifier.withdraw(ListeningRestart.IDENTIFIER)
                 captionsBusy.value = it.isListening || it.isTransitioning
                 saveSoundsOnlyChoice()
@@ -1126,8 +1134,28 @@ class CaptionSession(
     private var microphoneReply: PhasePresentation.MicrophoneReply? = null
     private var microphoneAttempt: Job? = null
     private var tapNumber = 0L
+    private var startPending = false
+    private var startDeadline: Job? = null
+
+    private fun keepStartPending() {
+        startDeadline?.cancel()
+        startPending = true
+        startDeadline = scope.launch {
+            delay(5_000)
+            if (startPending) {
+                startPending = false
+                publish()
+            }
+        }
+    }
+
+    private fun endPendingStart() {
+        startDeadline?.cancel()
+        startPending = false
+    }
 
     private fun cancelMicrophoneAttempt() {
+        endPendingStart()
         tapNumber++
         (audio as? AndroidAudioCapture)?.cancelManualCheck()
         microphoneAttempt?.cancel()
@@ -1137,6 +1165,7 @@ class CaptionSession(
 
     private fun retryInterruptedMicrophone() {
         val capture = audio as? AndroidAudioCapture ?: return
+        keepStartPending()
         lastAttempt = SystemClock.elapsedRealtime()
         attemptError = "pending"
         val choice = choices
@@ -1152,34 +1181,29 @@ class CaptionSession(
         fun current() = interruptedBySystem && choices == choice && tapNumber == tap
         fun busy(reason: String) {
             attemptError = reason
-            microphoneReply = if (capture.checksStuck) PhasePresentation.MicrophoneReply.Stuck else PhasePresentation.MicrophoneReply.Busy
+            endPendingStart()
+            microphoneReply = PhasePresentation.MicrophoneReply.Busy
             publish()
         }
         microphoneAttempt = scope.launch {
             delay(250)
             if (!current()) return@launch
-            capture.checkMicrophone { free, canReplace ->
+            capture.checkMicrophone { free, replace ->
                 if (!current()) return@checkMicrophone
-                microphoneAttempt?.cancel()
-                if (!free) {
-                    if (canReplace) capture.requestFreshRecorder()
-                    busy("silenced")
-                    return@checkMicrophone
-                }
-                val sounds = pipeline.soundsOnlyShown || pipeline.soundsOnlyWaitsForCall
-                val speaking = replies.holdsCaptions
-                attemptError = "-"
-                capture.silencedChanged(false)
-                if (sounds || speaking || interruptedBySystem || choices != choice) return@checkMicrophone
-                if (pipeline.phase.isListening || pipeline.phase == PipelinePhase.StartingAudio) {
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pipeline.restart(chosenSettings()) }
-                } else {
-                    listen()
+                when {
+                    !free -> {
+                        microphoneAttempt?.cancel()
+                        busy("silenced")
+                    }
+                    replace -> capture.requestFreshRecorder()
+                    else -> capture.silencedChanged(false)
                 }
             }
-            // A late answer still counts. Only the progress message expires.
-            delay(1_500)
-            if (current()) busy("timeout")
+            delay(3_000)
+            if (current()) {
+                capture.cancelManualCheck()
+                busy("timeout")
+            }
         }
     }
 
@@ -1212,7 +1236,7 @@ class CaptionSession(
             // "Try again" takes the card away while its model may still be
             // checked: a damaged file opened then ends the app once more.
             removeDamagedAfterCrash()
-            if (asked != choices) return@launch
+            if (asked != choices || interruptedBySystem) return@launch
             val current = chosenSettings()
             when (pipeline.phase) {
                 PipelinePhase.Idle -> pipeline.start(current)
@@ -1588,7 +1612,8 @@ class CaptionSession(
             phase = pipeline.phase,
             engine = pipeline.activeEngineKind,
             interruptedBySystem = interruptedBySystem,
-            microphoneReply = microphoneReply,
+            microphoneReply = if ((audio as? AndroidAudioCapture)?.checksStuck == true) PhasePresentation.MicrophoneReply.Stuck else microphoneReply,
+            pendingMicrophoneStart = startPending && (pipeline.phase == PipelinePhase.Idle || pipeline.phase == PipelinePhase.Paused),
             scheduledRetry = pipeline.scheduledRetry,
             segments = pipeline.segments,
             listeningStartedAt = pipeline.listeningStartedAt,

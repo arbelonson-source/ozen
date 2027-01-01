@@ -218,8 +218,7 @@ class ListeningService : Service() {
      */
     private fun refresh() {
         val screen = CaptionState.screen.value
-        val startsAgain = screen.startsAgainAfterRecording || captions.pipeline.startsAfterVoiceSample
-        if (ServiceKeepAlive.ends(screen.phase, screen.pausedForSpeech, screen.soundsOnly, screen.pausedForRecording, startsAgain)) {
+        if (!captions.pipeline.startsAfterVoiceSample && ServiceKeepAlive.ends(screen)) {
             finish()
             return
         }

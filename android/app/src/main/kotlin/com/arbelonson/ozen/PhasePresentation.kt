@@ -231,7 +231,7 @@ class PhasePresentation private constructor(
             canRetrySounds: Boolean = false,
             microphoneReply: MicrophoneReply? = null,
         ): PhasePresentation {
-            if (interruptedBySystem && microphoneReply != null) {
+            if (microphoneReply == MicrophoneReply.Stuck || (interruptedBySystem && microphoneReply != null)) {
                 if (microphoneReply == MicrophoneReply.Stuck) {
                     return PhasePresentation(
                         title = tr("המיקרופון לא מגיב", "The microphone isn’t responding"),

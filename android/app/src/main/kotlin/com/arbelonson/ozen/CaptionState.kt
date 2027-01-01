@@ -186,6 +186,7 @@ data class CaptionScreenState(
     val soundAlertsStopped: Boolean = false,
     /** A separate warning for the loss of saved settings. */
     val savingTroubleReset: Boolean = false,
+    val pendingMicrophoneStart: Boolean = false,
     val microphoneReply: PhasePresentation.MicrophoneReply? = null,
 ) {
     val status: PhasePresentation
@@ -321,6 +322,7 @@ object CaptionState {
         coveredByStarterModel: Boolean = false,
         soundsOnlyStartingAgain: Boolean = false,
         soundAlertsStopped: Boolean = false,
+        pendingMicrophoneStart: Boolean = false,
         microphoneReply: PhasePresentation.MicrophoneReply? = null,
     ) {
         val resumed = speechResume.noteCaptions(segments, now)
@@ -354,6 +356,7 @@ object CaptionState {
             phase = phase,
             engine = engine,
             interruptedBySystem = interruptedBySystem,
+            pendingMicrophoneStart = pendingMicrophoneStart,
             microphoneReply = microphoneReply,
             scheduledRetry = scheduledRetry,
             downloadSecondsRemaining = downloadSecondsRemaining,

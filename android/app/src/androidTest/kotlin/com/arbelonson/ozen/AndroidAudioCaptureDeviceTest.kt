@@ -38,6 +38,174 @@ class AndroidAudioCaptureDeviceTest {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
     }
 
+    private fun onScreen(action: () -> Unit) = instrumentation.runOnMainSync { action() }
+
+    private fun eventually(condition: () -> Boolean): Boolean {
+        val limit = android.os.SystemClock.elapsedRealtime() + 3_500
+        while (!condition() && android.os.SystemClock.elapsedRealtime() < limit) Thread.sleep(25)
+        return condition()
+    }
+
+    @Test fun communicationModeWithZeros() = replacement(false)
+    @Test fun blockedReadCannotVetoReplacement() = replacement(true)
+
+    private fun replacement(block: Boolean): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val gate = CountDownLatch(1)
+        val starts = AtomicInteger()
+        val events = CopyOnWriteArrayList<Boolean>()
+        withContext(Dispatchers.Main) { audio.prepareSession(null) }
+        audio.audioMode = { if (block) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION }
+        audio.onInterruption = { events += it }
+        audio.currentSilence = { true }
+        audio.startRecording = { it.startRecording(); starts.incrementAndGet() }
+        audio.readChunk = { _, samples ->
+            if (block && starts.get() == 1) gate.await(12, TimeUnit.SECONDS)
+            Thread.sleep(25)
+            samples.fill(if (starts.get() > 1) 30 else 0)
+            samples.size
+        }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try {
+            assertEquals(true, eventually { starts.get() == 1 })
+            onScreen {
+                audio.silencedChanged(true)
+                audio.checkMicrophone { _, replace -> if (replace) audio.requestFreshRecorder() }
+            }
+            assertEquals(true, eventually { starts.get() >= 2 && events.lastOrNull() == false })
+        } finally {
+            gate.countDown()
+            audio.stopCapture()
+            job.cancel()
+        }
+    }
+
+    @Test fun exhaustedOpeningsWarnAndClear(): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val gate = CountDownLatch(1)
+        val calls = AtomicInteger()
+        audio.stuckDelay = 300
+        audio.beforeOpen = { calls.incrementAndGet(); gate.await(14, TimeUnit.SECONDS) }
+        try {
+            repeat(3) { index ->
+                val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+                assertEquals(true, eventually { calls.get() > index })
+                audio.stopCapture()
+                job.cancel()
+            }
+            assertEquals(true, eventually { audio.checksStuck })
+            gate.countDown()
+            assertEquals(true, eventually { !audio.checksStuck })
+        } finally { gate.countDown() }
+    }
+
+    @Test fun slowChecksAreNotExhaustion() {
+        val audio = AndroidAudioCapture(context)
+        val gate = CountDownLatch(1)
+        audio.audioMode = { gate.await(6, TimeUnit.SECONDS); AudioManager.MODE_IN_CALL }
+        try {
+            onScreen {
+                audio.silencedChanged(true)
+                repeat(3) { audio.checkMicrophone() }
+            }
+            assertEquals(false, audio.checksStuck)
+        } finally {
+            gate.countDown()
+            onScreen { audio.closeInterruptions() }
+        }
+    }
+
+    @Test fun silenceAlreadyPresentWhenAdopted(): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val events = CopyOnWriteArrayList<Boolean>()
+        audio.onInterruption = { events += it }
+        audio.currentSilence = { true }
+        audio.audioMode = { AudioManager.MODE_IN_CALL }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try { assertEquals(true, eventually { events.firstOrNull() == true }) }
+        finally { audio.closeInterruptions(); audio.stopCapture(); job.cancel() }
+    }
+
+    @Test fun closeFlowBeforeWorkerReturns() = blockedStop(false)
+    @Test fun stopDoesNotJoinOnScreen() = blockedStop(true)
+
+    private fun blockedStop(timeOnly: Boolean): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val gate = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        audio.readChunk = { _, _ -> entered.countDown(); gate.await(10, TimeUnit.SECONDS); -1 }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try {
+            assertEquals(true, entered.await(5, TimeUnit.SECONDS))
+            val start = android.os.SystemClock.elapsedRealtime()
+            onScreen { audio.stopCapture() }
+            if (timeOnly) assertEquals(true, android.os.SystemClock.elapsedRealtime() - start < 500)
+            else assertEquals(true, eventually { job.isCompleted })
+        } finally { gate.countDown(); job.cancel() }
+    }
+
+    @Test fun selectionDuringStartIsApplied(): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val gate = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        val applied = AtomicBoolean(false)
+        withContext(Dispatchers.Main) { audio.prepareSession(null) }
+        audio.startRecording = { entered.countDown(); gate.await(8, TimeUnit.SECONDS); it.startRecording() }
+        audio.prefer = { _, _ -> applied.set(true) }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try {
+            assertEquals(true, entered.await(5, TimeUnit.SECONDS))
+            applied.set(false)
+            onScreen { audio.selectInput(audio.availableInputs.first { it.portType == AudioPortType.BuiltInMic }.uid) }
+            gate.countDown()
+            assertEquals(true, eventually { applied.get() })
+        } finally { gate.countDown(); audio.stopCapture(); job.cancel() }
+    }
+
+    @Test fun modeNeverReadOnScreen() {
+        val audio = AndroidAudioCapture(context)
+        val blocked = AtomicBoolean(false)
+        audio.audioMode = {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) blocked.set(true)
+            AudioManager.MODE_NORMAL
+        }
+        onScreen {
+            audio.sdk = 28
+            audio.silenceIsCall()
+            audio.callInProgress
+        }
+        assertEquals(false, blocked.get())
+    }
+
+    @Test fun silencedReplacementNeedsRealSamples(): Unit = runBlocking {
+        val audio = AndroidAudioCapture(context)
+        val starts = AtomicInteger()
+        val audible = AtomicBoolean(false)
+        val events = CopyOnWriteArrayList<Boolean>()
+        audio.onInterruption = { events += it }
+        audio.audioMode = { AudioManager.MODE_IN_COMMUNICATION }
+        audio.currentSilence = { true }
+        audio.startRecording = { it.startRecording(); starts.incrementAndGet() }
+        audio.readChunk = { _, samples ->
+            Thread.sleep(30)
+            samples.fill(if (audible.get()) 42 else 0)
+            samples.size
+        }
+        val job = async(Dispatchers.Default) { audio.startCapture().collect {} }
+        try {
+            assertEquals(true, eventually { events.firstOrNull() == true })
+            assertEquals(true, eventually { starts.get() > 1 })
+            Thread.sleep(300)
+            assertEquals(listOf(true), events.toList())
+            audible.set(true)
+            assertEquals(true, eventually { events.toList() == listOf(true, false) })
+        } finally {
+            audio.closeInterruptions()
+            audio.stopCapture()
+            job.cancel()
+        }
+    }
+
     @Test
     fun aTapCanUseALateAnswerOrTheNextCheckWhileOneIsBlocked() {
         for (releaseFirst in listOf(true, false)) {
