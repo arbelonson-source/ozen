@@ -265,7 +265,11 @@ public final class CaptionPipeline {
     /// "mark a problem" can keep what was actually heard. Cleared when
     /// captions stop.
     private let recentAudio = SharedRecentAudio(seconds: 30, sampleRate: 16_000)
-    public var recentAudioSamples: [Float] { recentAudio.samples() }
+    public var recentAudioSamples: [Float] { recentAudio.tail(since: markedSoundStart, maxSamples: .max) }
+    @ObservationIgnored private var markedSoundStart = 0
+    /// The sound so far belongs to the conversation before: a problem marked
+    /// in the next one keeps none of it.
+    public func forgetRecentSound() { markedSoundStart = recentAudio.totalAppended }
     private var sessionAudioStart = 0
     private var replayFloor = 0
     @ObservationIgnored private var matchedReaderAudio = IndexSet()
@@ -3647,6 +3651,10 @@ public final class CaptionPipeline {
         enriched.scoredBy = activeSettings.map { CaptionConfidence.Scorer(engine: $0.engine, model: $0.whisperModelVariant) }
         enriched.languageCode = activeSettings?.languageCode
         let previously = stabilizer.segment(id: token.utteranceID)
+        if token.isFinal, !cutOff, !voiceGate.isEnabled, withheldLines.contains(token.utteranceID),
+           let span, hasReplyAfterReader(span) {
+            withheldLines.remove(token.utteranceID)
+        }
         let segment = stabilizer.ingest(enriched)
         if voiceGate.checks(span?.start ?? nextVoiceStart) || !voiceChecks.isEmpty {
             checkVoice(of: segment, isNew: previously == nil, span: span, afterPrefix: afterPrefix, cutOff: cutOff)
@@ -3698,6 +3706,30 @@ public final class CaptionPipeline {
         hear(window.embedding, clusterID: window.cluster, opened: window.opened, openedByPair: window.openedByPair,
              doubtful: window.doubtful, line: line, wordsBefore: window.place.wordsBefore, prefixBefore: window.place.prefixBefore,
              wordless: window.place.wordless)
+    }
+
+    // Once hiding ends, a timed final can join a guest's answer to a
+    // hidden draft. Show the whole line if speech resumes after a pause.
+    // A longer timestamp alone can just be silence added by the engine.
+    private func hasReplyAfterReader(_ span: AudioSpan) -> Bool {
+        guard span.start >= 0, span.end > span.start else { return false }
+        let start = sessionAudioStart + span.start
+        guard let prefix = excludedReaderAudio.rangeView.first(where: { $0.contains(start) }) else { return false }
+        let (audio, end) = recentAudio.tailAndEnd(since: prefix.upperBound, maxSamples: .max)
+        let step = Int(Self.sampleRate / 10)
+        let limit = min(end, sessionAudioStart + span.end) - (end - audio.count)
+        var paused = false
+        var speech = 0
+        for i in stride(from: 0, through: limit - step, by: step) {
+            if EnergyVoiceDetector.rms(Array(audio[i..<(i + step)])) <= embeddingVoiceDetector.threshold {
+                paused = true
+                speech = 0
+            } else if paused {
+                speech += 1
+                if speech == 2 { return true }
+            }
+        }
+        return false
     }
 
     private func noteSpan(of token: TranscriptToken) -> AudioSpan? {

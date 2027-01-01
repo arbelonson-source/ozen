@@ -1,11 +1,17 @@
 package com.arbelonson.ozen
 
 import com.arbelonson.ozen.core.PhoneModelCatalog
+import com.arbelonson.ozen.core.ProblemAudioStore
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.Instant
+import java.util.UUID
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -30,6 +36,20 @@ class BackupRulesTest {
         val left = (0 until excludes.length).map { excludes.item(it) as Element }.map { it.getAttribute("domain") to it.getAttribute("path") }.toSet()
         val models = PhoneModelCatalog.all.map { it.file }.flatMap { listOf(it, "$it.part") }.map { "file" to it }.toSet()
         assertEquals(setOf("file" to "${CaptionSession.PROBLEM_AUDIO_FOLDER}/", "file" to CaptionSession.JOURNAL_FILE) + models + perPhoneMarkers.map { "sharedpref" to it }, left)
+    }
+
+    @Test
+    fun `a conversation's marked sound lies inside the folder left behind, for the app alone to read`() {
+        val root = Files.createTempDirectory("ozen-marked-sound").toFile()
+        try {
+            val store = ProblemAudioStore(File(root, CaptionSession.PROBLEM_AUDIO_FOLDER))
+            val clip = assertNotNull(store.save(floatArrayOf(0.1f), 16_000, Instant.now(), UUID.randomUUID()))
+            assertEquals(3, clip.relativeTo(root).path.split(File.separator).size)
+            assertTrue(clip.relativeTo(root).path.startsWith("${CaptionSession.PROBLEM_AUDIO_FOLDER}/"))
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(clip.toPath())))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

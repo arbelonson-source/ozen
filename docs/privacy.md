@@ -77,7 +77,7 @@ both options to keep those details off the lock screen.
 | The phone number of whoever set up the phone (build 132), if you add one | A separate file in Ozen's storage, outside backups | Until you clear it, or delete the app |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
 | Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
-| Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion |
+| Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion. **In development:** a clip also goes when its conversation is deleted |
 | The journal | One log file | About 500 lines, with older entries dropped first |
 | Speech models | Ozen's storage | Until you delete the model |
 
@@ -107,7 +107,8 @@ appear in History and in text or subtitles you share.
 **Automatic deletion** (mechika otomatit) in History defaults to **Never**.
 You can choose a week, a month, 3 months or a year. Ozen keeps conversations
 with starred lines or titles you give them and protects open conversations.
-The same age limit applies separately to problem clips. **Delete all**
+The same age limit applies separately to problem clips, even those from
+a conversation with a star or a title. **Delete all**
 removes even named, starred and current saved conversations, marked clips
 and caption lines in the journal. Already visible captions can remain
 on screen.
@@ -182,7 +183,10 @@ the journal can keep up to four of the newest lines from the caption
 screen, even a line that’s still changing. Marking an older line from its
 menu can add it as a fifth line. If you turned saving back on,
 the lines and any [sound clip](#recent-sound) Ozen saves can include
-speech from when saving was off.
+speech from when saving was off. **In development:** the sound clip no
+longer does. It holds only sound heard since the current conversation
+began, and turning saving on or off begins a new one. So do clearing the
+captions and a long pause.
 
 With saving off at the time of the mark, Ozen adds technical details
 without new caption lines or a clip. Earlier marks can still appear in
@@ -218,7 +222,7 @@ diagnostics reports and problem marks.
 
 | To delete | Where |
 | --- | --- |
-| One conversation | In **History** (historia), swipe on iPhone or iPad or press and hold on Android, then choose **Delete** (mechika) |
+| One conversation | In **History** (historia), swipe on iPhone or iPad or press and hold on Android, then choose **Delete** (mechika). **In development:** this also deletes sound clips from problems marked in it |
 | Every conversation | **History** → **Delete all** (mechikat ha-kol). This also deletes marked clips and caption lines in the journal |
 | Old conversations, automatically | **History**, then **Automatic deletion** (mechika otomatit). Choosing a shorter time asks first when it would delete something now |
 | One saved speaker's voice prints | **Settings** (hagdarot) → **Saved speakers** (dovrim shmurim). On iPhone or iPad, swipe the name to reveal **Delete**. On Android, look beside or below the name. Tap **Delete**, then confirm with **Delete** |
@@ -236,16 +240,26 @@ automatically. You can try deleting the clips one at a time in
 From 0.4.3, you can retry **Delete all** even
 when History is empty. Clear the search and any speaker filter first.
 **Trying again also deletes any conversations saved since the first
-attempt.**
+attempt.** **In development:** Ozen also tries again by itself, and your
+words are deleted even if the phone can’t open the folder with the clips.
 
 Deleting one conversation also asks Ozen to remove its caption lines
 from the journal. In 0.4.1 and 0.4.2, if the phone cannot finish that step, the
 lines can remain in Diagnostics after the conversation disappears from
 History. Build 132 retries the cleanup if it fails. Check the text before
-sharing a report. Delete any problem clip
-separately. The rest of the journal
-has no delete button. Deleting the app removes its files, but Keychain items
-can remain on Apple devices. Delete the keys and pairing code first.
+sharing a report. Delete any problem clip separately.
+
+**In development.** Deleting one conversation, by hand or by its age, also
+deletes the sound clips from problems marked in it. If the phone can’t
+remove a clip, the words still go, History says **Deletion failed** and
+Ozen tries again later. Clips saved by earlier versions don’t say which
+conversation they came from. They stay until you delete them, use
+**Delete all**, five newer clips replace them, or they pass the automatic
+deletion limit.
+
+The rest of the journal has no delete button. Deleting the app removes its
+files, but Keychain items can remain on Apple devices. Delete the keys and
+pairing code first.
 
 ## With a cloud service
 

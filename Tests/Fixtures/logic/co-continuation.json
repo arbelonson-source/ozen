@@ -1,0 +1,18 @@
+[
+  {"name":"minute rounds renew", "starts":[0,5,65,123,185], "alerts":[8,68,126,188]},
+  {"name":"fast rounds respect cooldown", "starts":[0,5,10,15,75], "alerts":[8,78]},
+  {"name":"sparse rounds alone", "starts":[0,60,120], "alerts":[]},
+  {"name":"alerts switched off briefly", "starts":[0,5,65], "offAt":30, "alerts":[8]},
+  {"name":"different pitch", "starts":[0,5,65], "lastHz":3900, "alerts":[8]},
+  {"name":"three beeps", "starts":[0,5,65], "lastCount":3, "alerts":[8]},
+  {"name":"five beeps", "starts":[0,5,65], "lastCount":5, "alerts":[8]},
+  {"name":"too early", "starts":[0,5,40], "alerts":[8]},
+  {"name":"one masked round", "starts":[0,5,65,185,245], "alerts":[8,68,188,248]},
+  {"name":"four masked rounds", "starts":[0,5,305], "alerts":[8,308]},
+  {"name":"five masked rounds", "starts":[0,5,365], "alerts":[8]},
+  {"name":"cycle limits including fifth opportunity", "starts":[0,5,58,125,460], "alerts":[8,61,128,463]},
+  {"name":"54 and 66 second cycles", "starts":[0,5,59,125], "alerts":[8,62,128]},
+  {"name":"other pitch after one masked round", "starts":[0,5,125], "lastHz":3900, "alerts":[8]},
+  {"name":"appliance minutes after alarm stopped", "starts":[0,5,245], "lastHz":2500, "alerts":[8]},
+  {"name":"between cycles at 90 seconds", "starts":[0,5,95], "alerts":[8]}
+]

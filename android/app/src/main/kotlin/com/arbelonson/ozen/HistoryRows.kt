@@ -266,8 +266,14 @@ object HistoryTexts {
             )
         }
         if (retention == HistoryRetention.Forever) return base
-        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.")
+        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.") + " " + clipsExpireNote()
     }
+
+    /** Follows the promise to keep starred and named conversations. */
+    fun clipsExpireNote(): String = tr(
+        "קטעי קול שנשמרו בסימון בעיה נמחקים אחרי הזמן הזה, גם בשיחות האלה.",
+        "Sound clips from marked problems are deleted after this time, even in those conversations.",
+    )
 
     fun expiryWarning(count: Int): String = when (count) {
         1 -> tr("שיחה ישנה אחת תימחק עכשיו", "1 old conversation will be deleted now")
@@ -276,8 +282,8 @@ object HistoryTexts {
     }
 
     fun separateClipsNote(): String = tr(
-        "אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.",
-        "You can delete sound clips from marked problems separately in Settings → Diagnostics.",
+        "גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה בשיחה הזו יימחקו. קטעי קול שנשמרו בגרסאות קודמות יישארו. אפשר למחוק אותם דרך הגדרות ← אבחון.",
+        "This also deletes sound clips and caption lines from problems marked in this conversation. Sound clips saved by earlier versions stay. You can delete them in Settings → Diagnostics.",
     )
 
     /** Said before Delete all: it takes the conversations the footer promises to keep, and can't be undone. */

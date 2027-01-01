@@ -164,7 +164,7 @@ struct HistoryView: View {
     }
 
     static func separateClipsNote() -> String {
-        tr("אפשר למחוק בנפרד קטעי קול שנשמרו בסימון בעיה דרך הגדרות ← אבחון.", "You can delete sound clips from marked problems separately in Settings → Diagnostics.")
+        tr("גם קטעי קול ושורות כתוביות שנשמרו בסימון בעיה בשיחה הזו יימחקו. קטעי קול שנשמרו בגרסאות קודמות יישארו. אפשר למחוק אותם דרך הגדרות ← אבחון.", "This also deletes sound clips and caption lines from problems marked in this conversation. Sound clips saved by earlier versions stay. You can delete them in Settings → Diagnostics.")
     }
 
     /// Said before Delete all: it takes the conversations the footer promises
@@ -182,7 +182,12 @@ struct HistoryView: View {
             ? tr("השיחות נשמרות בטלפון הזה (%1), וגם בגיבוי שלו ל־iCloud או למחשב כשהגיבוי פועל. אפשר למחוק אותן בכל רגע.", "Conversations are saved on this phone (%1), and in its iCloud or computer backup when that is on. They can be deleted anytime.", args: ["\(size)"])
             : tr("שיחות חדשות לא נשמרות. השיחות שכבר נשמרו נשארות בטלפון הזה (%1), וגם בגיבוי שלו ל־iCloud או למחשב כשהגיבוי פועל. אפשר למחוק אותן בכל רגע.", "New conversations are not being saved. Those saved before stay on this phone (%1), and in its iCloud or computer backup when that is on. They can be deleted anytime.", args: ["\(size)"])
         guard retention != .forever else { return base }
-        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.")
+        return base + tr(" שיחות עם שורה מסומנת או עם שם נשמרות תמיד.", " Conversations with a starred line or a name are always kept.") + " " + clipsExpireNote()
+    }
+
+    /// Follows the promise to keep starred and named conversations.
+    static func clipsExpireNote() -> String {
+        tr("קטעי קול שנשמרו בסימון בעיה נמחקים אחרי הזמן הזה, גם בשיחות האלה.", "Sound clips from marked problems are deleted after this time, even in those conversations.")
     }
 
     /// A conversation that fell on today's date a year or more ago,
@@ -577,7 +582,7 @@ struct HistoryView: View {
     }
 
     private var retentionMessage: String {
-        let kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.")
+        let kept = tr("שיחות עם שורה מסומנת או עם שם לא יימחקו.", "Conversations with a starred line or a name won’t be deleted.") + " " + Self.clipsExpireNote()
         guard let cutoff = pendingRetention?.cutoff(now: Date().timeIntervalSince1970),
               let damagedDates, damagedDates.contains(where: { $0 < cutoff }) else { return kept }
         return tr("המספר כולל גם קובצי שיחות פגומים שלא מופיעים בהיסטוריה.", "This includes damaged conversation files that don’t appear in History.") + " " + kept

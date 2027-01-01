@@ -67,7 +67,8 @@ or [home computer](home-computer.md) for captions.
   or less if you just started. Marking a problem with saving on can
   save that sound as a separate clip. If you turned saving back on
   before marking, both the lines and the clip can include speech from
-  when saving was off. With saving off when you mark the problem, Ozen
+  when saving was off. **In development:** the clip holds only sound heard
+  since saving came back on. With saving off when you mark the problem, Ozen
   adds neither new caption lines nor a clip.
 - **Sound from marked problems** holds up to five clips, excluded from
   backups. Tap one to share it separately. To delete one, swipe it on
