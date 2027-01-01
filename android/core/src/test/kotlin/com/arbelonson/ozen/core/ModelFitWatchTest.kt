@@ -44,9 +44,10 @@ class ModelFitWatchTest {
             for (language in listOf(UILanguage.Hebrew, UILanguage.Arabic, UILanguage.English)) {
                 val current = if (language == UILanguage.Hebrew) ozen else turbo
                 val timing = assertNotNull(measured(current, seconds))
-                val expected = if (keep) current else small
+                val lighter = if (language == UILanguage.Hebrew) model(PhoneModelCatalog.LIVE_HEBREW_FILE) else small
+                val expected = if (keep) current else lighter
                 assertEquals(expected, PhoneModelEstimate.recommend(language, timing.gflops, plenty), "$language $seconds")
-                assertEquals(if (keep) null else small, offer(timing, current, language), "$language $seconds")
+                assertEquals(if (keep) null else lighter, offer(timing, current, language), "$language $seconds")
             }
         }
     }
