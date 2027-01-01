@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.arbelonson.ozen.core.AudioInputDescriptor
 import com.arbelonson.ozen.core.tr
 import com.arbelonson.ozen.ui.OzenSpacing
+import com.arbelonson.ozen.ui.toolbarStyle
 import com.arbelonson.ozen.ui.ToolbarButton
 import com.arbelonson.ozen.ui.ToolbarLabelMinimum
 import com.arbelonson.ozen.ui.ToolbarLabelPadding
@@ -44,29 +45,18 @@ private data class CaptionTool(
 
 @Composable
 internal fun CaptionToolbar(
-    input: AudioInputDescriptor?,
     speaking: Boolean,
     hasLines: Boolean,
     onHistory: () -> Unit,
-    onMicrophone: () -> Unit,
     onSay: () -> Unit,
     onClear: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    val microphone = input?.let(::inputShortName)?.takeIf { it.length <= 12 } ?: tr("מיקרופון", "Microphone")
-    val choose = tr("בחירת מיקרופון", "Choose microphone")
     val say = if (speaking) tr("עצירת הדיבור", "Stop speaking") else tr("להגיד משהו בקול", "Say something out loud")
     val sayLabel = tr("להגיד", "Say")
     val stopLabel = tr("עצירה", "Stop")
     val tools = listOf(
-        CaptionTool(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory),
-        CaptionTool(
-            Icons.Rounded.Mic, microphone, onMicrophone,
-            Modifier.semantics {
-                contentDescription = choose
-                stateDescription = input?.portName ?: ""
-            },
-        ),
+        CaptionTool(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings),
         // Reserve room for both labels. Clear must not move under a
         // finger when the phone starts or finishes speaking.
         CaptionTool(
@@ -77,14 +67,14 @@ internal fun CaptionToolbar(
             selected = speaking,
             alternateLabel = if (speaking) sayLabel else stopLabel,
         ),
-        CaptionTool(if (hasLines) Icons.Rounded.DeleteSweep else Icons.Outlined.DeleteSweep, tr("ניקוי", "Clear"), onClear, enabled = hasLines),
-        CaptionTool(Icons.Rounded.Settings, tr("הגדרות", "Settings"), onSettings),
+        CaptionTool(Icons.Rounded.History, tr("היסטוריה", "History"), onHistory),
+        CaptionTool(Icons.Rounded.DeleteSweep, tr("ניקוי", "Clear"), onClear, enabled = hasLines),
     )
     val density = LocalDensity.current
-    val minimum = with(density) { OzenSpacing.MinTouch.roundToPx() }
+    val minimum = with(density) { 60.dp.roundToPx() }
     val padding = with(density) { 2 * ToolbarLabelPadding.roundToPx() }
     val measurer = rememberTextMeasurer(cacheSize = 16)
-    val style = MaterialTheme.typography.labelMedium
+    val style = toolbarStyle()
     val compact = style.copy(fontSize = ToolbarLabelMinimum)
     fun width(tool: CaptionTool, textStyle: TextStyle): Int {
         fun measure(label: String) = measurer.measure(label, textStyle, softWrap = false).size.width
@@ -122,6 +112,10 @@ internal fun captionToolColumns(room: Int, sizes: List<IntRange>): Int =
     listOf(5, 3, 2).firstOrNull { count -> sizes.chunked(count).all { row -> row.sumOf { it.first } <= room } } ?: 1
 
 internal fun captionToolRows(room: Int, sizes: List<IntRange>): List<List<Int>> {
+    if (sizes.size == 4) {
+        val count = listOf(4, 2, 1).first { n -> n == 1 || sizes.chunked(n).all { row -> row.sumOf { it.first } <= room } }
+        return sizes.chunked(count).map { captionRowWidths(room, it) }
+    }
     val columns = captionToolColumns(room, sizes)
     if (columns == 5) return listOf(captionRowWidths(room, sizes))
     if (columns == 3) {

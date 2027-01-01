@@ -1,5 +1,8 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.ui.wordFrame
+import com.arbelonson.ozen.ui.wordWeight
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -22,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
+import com.arbelonson.ozen.ui.LocalStrongButtons
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,7 +43,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -242,14 +247,12 @@ private fun CaptionJump(title: String, icon: ImageVector, look: CaptionTheme, mo
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(look.background)
-            .border(width = 1.dp, color = look.chrome.copy(alpha = 0.5f), shape = shape)
-            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onTap)
+            .wordFrame().clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onTap)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = look.chrome)
-        Text(text = title, color = look.chrome, fontSize = 18.sp, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold)
+        Text(text = title, color = look.chrome, fontSize = 18.sp, lineHeight = 1.35.em, fontWeight = wordWeight(FontWeight.SemiBold))
     }
 }
 
@@ -266,12 +269,11 @@ private fun EarlierLinesNote(earlier: EarlierLines, captionSize: Double, look: C
         return
     }
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(saved) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wordFrame().clickable(role = Role.Button) { onOpen(saved) },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(22.dp), tint = look.chrome)
-        Text(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"), color = look.chrome, fontSize = size, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold)
+        Text(tr("שורות מוקדמות יותר נשמרו. הקישו כדי לקרוא אותן", "Earlier lines were saved. Tap to read them"), color = look.chrome, fontSize = size, lineHeight = 1.35.em, fontWeight = wordWeight(FontWeight.SemiBold))
     }
 }
 
@@ -368,7 +370,7 @@ private fun CaptionLineRow(
     val spoken = remember(line.text, doubtful) {
         if (doubtful.isEmpty()) emptyList() else UncertainWords.spoken(line.text, doubtful)
     }
-    val colour = if (line.isFinal) look.text else look.pendingText
+    val colour = if (line.isSettled) look.text else look.pendingText
     val star = if (line.starred) tr("ביטול הסימון", "Remove mark") else tr("סימון כחשובה", "Mark as important")
     val copy = tr("העתקה", "Copy")
     val fix = tr("תיקון מילה", "Fix a word")
@@ -431,37 +433,17 @@ private fun CaptionLineContent(
     val speaker = line.speaker?.takeIf { display.showSpeakerNames }
     CompositionLocalProvider(LocalLayoutDirection provides if (line.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (speaker != null && line.showsSpeaker) SpeakerLabel(speaker, line, display, look, onAskToRepeat)
+            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (speaker != null && line.showsSpeaker) {
+                    val ink = if (display.colorEachSpeaker) SpeakerColour.of(line.speakerCluster, speaker, look.isLight, line.speakerSlot) else look.pendingText
+                    Box(Modifier.semantics { hideFromAccessibility() }) {
+                        Text(speaker, color = ink, fontSize = maxOf(16.0, display.fontSize * 0.5).sp, lineHeight = 1.35.em, fontWeight = wordWeight(FontWeight.SemiBold))
+                    }
+                }
+                LineMarks(line, display, look, onAskToRepeat)
+            }
             CaptionLineWords(line, display, look, doubtful, spoken, colour, onAskToRepeat, actions, speaker)
         }
-    }
-}
-
-/**
- * Like a chat, as on the iPhone: the name heads a run of lines by one
- * person, in their colour, with a dot. A screen reader hears the name on
- * every line instead, so the label itself is skipped.
- */
-@Composable
-private fun SpeakerLabel(name: String, line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, onAskToRepeat: (() -> Unit)?) {
-    val colour = if (display.colorEachSpeaker) SpeakerColour.of(line.speakerCluster, name, look.isLight, line.speakerSlot) else look.pendingText
-    val labelSize = maxOf(16.0, display.fontSize * 0.5).sp
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .drawBehind { drawSpeakerDot(colour, labelSize) }
-            .semantics { hideFromAccessibility() },
-    ) {
-        Box(Modifier.weight(1f)) {
-            Text(
-                name,
-                color = colour,
-                fontSize = labelSize,
-                lineHeight = 1.35.em,
-                textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        LineMarks(line, display, look, onAskToRepeat, inHeading = true)
     }
 }
 
@@ -479,7 +461,7 @@ private fun CaptionLineWords(
 ) {
     val languageCode = line.languageCode ?: LocalSpokenLanguage.current
     val decimalComma = line.languageCode?.let { usesDecimalComma(it) } ?: LocalDecimalComma.current
-    val numberColor = if (line.isFinal) look.numberText else null
+    val numberColor = if (line.isSettled) look.text else null
     val openPhone = if (line.phones.isNotEmpty()) rememberOpenExternal() else null
     val text = remember(line.text, display.emphasizeNumbers, numberColor, doubtful, openPhone, decimalComma, languageCode, look.boxesNumbers) {
         captionText(
@@ -498,18 +480,16 @@ private fun CaptionLineWords(
     val layout = if (boxes || dots) remember { mutableStateOf<TextLayoutResult?>(null) } else null
     // A plain line needs no extra drawing pass. Read the layout of a
     // marked line only while drawing, so a word never composes it twice.
-    val marks = if (layout == null && !line.important) Modifier else Modifier.drawBehind {
-        if (line.important) drawKeywordField(look.isLight, look.keyword)
+    val marks = if (layout == null) Modifier else Modifier.drawBehind {
         layout?.value?.let {
             if (boxes) drawNumberBoxes(it, look.numberText)
             if (dots) drawDoubtDots(it, colour)
         }
     }
     val pending = if (line.isSettled) Modifier else Modifier.drawBehind {
-        drawPendingMarker(if (look.boxesNumbers) look.numberText else OzenColors.statusGood(dark = !look.isLight))
+        drawPendingMarker(look.pendingText)
     }
     Row(modifier = Modifier.fillMaxWidth().then(pending)) {
-        if (speaker == null || !line.showsSpeaker) LineMarks(line, display, look, onAskToRepeat, inHeading = false)
         Text(
             text = text,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
@@ -534,76 +514,36 @@ private fun CaptionLineWords(
 }
 
 @Composable
-private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, onAskToRepeat: (() -> Unit)?, inHeading: Boolean) {
+private fun LineMarks(line: CaptionLine, display: DisplayPreferences, look: CaptionTheme, onAskToRepeat: (() -> Unit)?) {
     val visible = remember(line.id) { MutableTransitionState(line.starred) }
     visible.targetState = line.starred
-    val star: (@Composable (Modifier) -> Unit)? = if (visible.isIdle && !line.starred) null else {
-        { modifier -> CaptionStar(visible, starColour(look.isLight), modifier) }
-    }
-    CaptionMarks(
-        display.fontSize,
-        star = star,
-        bell = if (line.important) look.text else null,
-        unsure = if (display.markUncertainLines && line.unsure) look.pendingText else null,
-        onUnsureTap = onAskToRepeat,
-        inHeading = inHeading,
-    )
+    if (line.important) CaptionMark("· " + tr("חשוב", "Important"), look.pendingText, tr("מכילה מילה חשובה", "Contains an important word"), Modifier)
+    if (!visible.isIdle || line.starred) CaptionStar(visible, look.pendingText)
+    if (display.markUncertainLines && line.unsure) DoubtLabel(look.pendingText, onAskToRepeat)
 }
 
 @Composable
 internal fun UnsureMark(fontSize: Double, colour: Color, star: (@Composable (Modifier) -> Unit)? = null) {
-    CaptionMarks(fontSize, star = star, unsure = colour)
+    star?.invoke(Modifier)
+    DoubtLabel(colour, null)
 }
 
 @Composable
-private fun CaptionMarks(
-    fontSize: Double,
-    star: (@Composable (Modifier) -> Unit)? = null,
-    bell: Color? = null,
-    unsure: Color? = null,
-    onUnsureTap: (() -> Unit)? = null,
-    inHeading: Boolean = false,
-) {
-    if (star == null && bell == null && unsure == null) return
-    // A speaker heading already has room beside the name. Keep the
-    // words below at full width even as a star or an alert arrives.
-    if (inHeading) {
-        val label = with(LocalDensity.current) { maxOf(16.0, fontSize * 0.5).sp.toDp() }
-        val side = label.coerceIn(16.dp, 22.dp)
-        val top = maxOf(0.dp, (label * 1.35f - side) / 2)
-        Row(Modifier.padding(start = 8.dp, top = top), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            CaptionMarkIcons(star, bell, unsure, onUnsureTap, Modifier.size(side))
-        }
-        return
+private fun DoubtLabel(colour: Color, onTap: (() -> Unit)?) {
+    val text = tr("לא ברור", "Unclear")
+    val label = tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim()
+    val space = Modifier.heightIn(min = 48.dp)
+    if (onTap == null) {
+        TextButton(onClick = {}, enabled = false, modifier = space.clearAndSetSemantics {
+            contentDescription = label
+            hideFromAccessibility()
+        }) { Text(text, color = colour) }
+    } else {
+        TextButton(
+            onClick = onTap,
+            modifier = space.testTag("ask-to-repeat-mark").semantics { contentDescription = label; hideFromAccessibility() },
+        ) { Text(text, color = if (LocalStrongButtons.current) MaterialTheme.colorScheme.onSurface else colour) }
     }
-    // Adding a star to a marked line should not rewrap the words.
-    val count = (if (star != null) 1 else 0) + listOfNotNull(bell, unsure).size
-    val width = with(LocalDensity.current) { maxOf(14.0, fontSize * 0.6).sp.toDp() }
-    val size = if (count == 1) width else with(LocalDensity.current) { maxOf(14.0, fontSize * 0.5).sp.toDp() }
-    val lineHeight = with(LocalDensity.current) { (fontSize * 1.25).sp.toDp() }
-    val gap = 2.dp
-    val inset = maxOf(0.dp, (lineHeight - size * count - gap * (count - 1)) / 2)
-    Column(
-        modifier = Modifier.padding(top = inset, end = 8.dp).width(width),
-        verticalArrangement = Arrangement.spacedBy(gap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CaptionMarkIcons(star, bell, unsure, onUnsureTap, Modifier.size(size))
-    }
-}
-
-@Composable
-private fun CaptionMarkIcons(star: (@Composable (Modifier) -> Unit)?, bell: Color?, unsure: Color?, onUnsureTap: (() -> Unit)?, modifier: Modifier) {
-    star?.invoke(modifier)
-    if (bell != null) CaptionMark(Icons.Rounded.Notifications, bell, tr("מכילה מילה חשובה", "Contains an important word"), modifier)
-    if (unsure == null) return
-    // One tap where the doubt is: the hold menu has the same request, but a
-    // shaky hand misses it and nothing on screen tells of it. Compose gives
-    // a mark this small a finger's room of 48 dp by itself.
-    val tap = if (onUnsureTap == null) Modifier else {
-        Modifier.testTag("ask-to-repeat-mark").clickable(interactionSource = null, indication = ripple(bounded = false), onClick = onUnsureTap)
-    }
-    CaptionMark(Icons.Rounded.HelpOutline, unsure, tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(), modifier.then(tap))
 }
 
 // Start in the line's saved state. Only a change while the row is on
@@ -622,14 +562,14 @@ internal fun CaptionStar(visible: MutableTransitionState<Boolean>, colour: Color
         ),
         exit = if (still) ExitTransition.None else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.5f),
     ) {
-        CaptionMark(Icons.Rounded.Star, colour, tr("מסומנת כחשובה. ", "Marked as important. ").trim(), modifier)
+        CaptionMark("· " + tr("מסומן", "Starred"), colour, tr("מסומנת כחשובה. ", "Marked as important. ").trim(), modifier)
     }
 }
 
 @Composable
-private fun CaptionMark(icon: ImageVector, colour: Color, label: String, modifier: Modifier) {
-    Icon(
-        icon, contentDescription = null, tint = colour,
+private fun CaptionMark(word: String, colour: Color, label: String, modifier: Modifier) {
+    Text(
+        word, color = colour, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 1.35.em,
         modifier = modifier.clearAndSetSemantics {
             contentDescription = label
             hideFromAccessibility()

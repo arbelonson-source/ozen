@@ -260,7 +260,7 @@ class CaptionScreenDeviceTest {
     }
 
     @Test
-    fun aTimeInAFinishedLineIsDrawnHeavierInYellowUnlessBoldNumbersAreOff() {
+    fun aTimeInAFinishedLineIsDrawnHeavierInTheSameInkUnlessBoldNumbersAreOff() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val before = app.settings.current.value.display
         try {
@@ -269,7 +269,7 @@ class CaptionScreenDeviceTest {
             val numbers = layoutOf("Meet at").layoutInput.text.spanStyles
             assertEquals(1, numbers.size)
             assertEquals(FontWeight.ExtraBold, numbers.single().item.fontWeight)
-            assertEquals(NUMBER_YELLOW, numbers.single().item.color)
+            assertEquals(Color.White, numbers.single().item.color)
 
             app.settings.change { it.display = it.display.copy(emphasizeNumbers = false) }
             compose.waitForIdle()
@@ -289,7 +289,7 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
             val layout = layoutOf("Meet at")
             val text = layout.layoutInput.text
-            assertEquals(Color.White, text.spanStyles.single().item.color)
+            assertEquals(NUMBER_YELLOW, text.spanStyles.single().item.color)
             val start = text.indexOf("10:30")
             val line = layout.getLineForOffset(start)
             val left = layout.getBoundingBox(start).left.toInt()
@@ -317,7 +317,7 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
             val light = layoutOf("Meet at")
             assertEquals(Color.Black, light.layoutInput.style.color)
-            assertEquals(Color(red = 0f, green = 0.25f, blue = 0.7f), light.layoutInput.text.spanStyles.single().item.color)
+            assertEquals(Color.Black, light.layoutInput.text.spanStyles.single().item.color)
             compose.waitUntil(5_000) { darkBarIcons() }
 
             app.settings.change { it.display = it.display.copy(theme = DisplayPreferences.Theme.Dark) }
@@ -354,16 +354,16 @@ class CaptionScreenDeviceTest {
             app.settings.change { it.display = it.display.copy(autoHideControls = true) }
             withTouchMode(false) {
                 showLine("Reading with a keyboard", PipelinePhase.Listening)
+                val history = compose.onNodeWithText("History")
+                history.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                history.performKeyInput { pressKey(Key.Tab) }
                 val clear = compose.onNodeWithText("Clear")
-                clear.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-                clear.performKeyInput { pressKey(Key.Tab) }
-                val settings = compose.onNodeWithText("Settings")
-                settings.assertIsFocused()
+                clear.assertIsFocused()
 
                 // The caption timer samples wall time once a second.
                 val deadline = SystemClock.elapsedRealtime() + (ControlBarAutoHide.IDLE_SECONDS * 1_000).toLong() + 2_000
                 compose.waitUntil(12_000) { SystemClock.elapsedRealtime() >= deadline }
-                settings.assertIsDisplayed().assertIsFocused()
+                clear.assertIsDisplayed().assertIsFocused()
                 compose.onNodeWithContentDescription("Show the buttons").assertDoesNotExist()
             }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Settings").fetchSemanticsNodes().isEmpty() }
@@ -453,7 +453,7 @@ class CaptionScreenDeviceTest {
             val mark = compose.onNodeWithContentDescription("May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
             val words = compose.onNodeWithText(doubted, substring = true)
             val line = words.fetchSemanticsNode().boundsInRoot
-            assertTrue("mark $mark, line $line", mark.left >= line.right - 1f)
+            assertTrue("mark $mark, line $line", mark.bottom < line.top && kotlin.math.abs(mark.right - line.right) <= 1f)
             assertEquals(1, layoutOf(doubted).layoutInput.text.let { it.getStringAnnotations(DOUBTFUL_WORD, 0, it.length) }.size)
             words.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Words that may be wrong: $doubted"))
             words.assert(SemanticsMatcher("speaks the Hebrew line after the question mark's words") { node -> node.config.getOrNull(SemanticsProperties.Text)?.single()?.text == "May not have been heard correctly. $hebrew" })
@@ -467,7 +467,7 @@ class CaptionScreenDeviceTest {
             showUnsure("see you at ten", doubtful = emptyList())
             val englishMark = compose.onNodeWithContentDescription("May not have been heard correctly.").fetchSemanticsNode().boundsInRoot
             val english = compose.onNodeWithText("see you at ten", substring = true).fetchSemanticsNode().boundsInRoot
-            assertTrue("mark $englishMark, line $english", englishMark.right <= english.left + 1f)
+            assertTrue("mark $englishMark, line $english", englishMark.bottom < english.top && kotlin.math.abs(englishMark.left - english.left) <= 1f)
 
             app.settings.change { it.display = it.display.copy(markUncertainLines = false) }
             compose.waitForIdle()
@@ -873,6 +873,7 @@ class CaptionScreenDeviceTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val preferredBefore = app.settings.current.value.preferredInputUID
         try {
+            compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithContentDescription("Choose microphone").performClick()
             compose.onNodeWithText("Available microphones").assertExists()
             compose.onNodeWithText("The meter is only active while listening.").performScrollTo().assertExists()
@@ -964,6 +965,7 @@ class CaptionScreenDeviceTest {
     fun theMicrophoneButtonShrinksItsWordToFitRatherThanCuttingItOff() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         compose.runOnUiThread { CaptionState.inputs(app.captions.pipeline.availableInputs, null) }
+        compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithContentDescription("Choose microphone").assert(hasText("Microphone"))
         assertFalse("the word on the microphone button was cut off", layoutOf("Microphone").isLineEllipsized(0))
     }
@@ -2708,7 +2710,7 @@ class CaptionScreenDeviceTest {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = true, scheduledRetry = null, segments = emptyList())
         }
         compose.onNodeWithText("Captions will appear here.").assertExists()
-        compose.onNodeWithText("You can choose a microphone with the microphone button", substring = true).assertExists()
+        compose.onNodeWithText("You can choose a microphone and change the transcription engine in Settings.", substring = true).assertExists()
         compose.onNodeWithText("Listening.").assertDoesNotExist()
         compose.onNodeWithText("pinch with two fingers", substring = true).assertDoesNotExist()
     }
@@ -3394,7 +3396,7 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
         }
         val ready = "Listening starts automatically when the model is ready."
-        val hint = "You can choose a microphone with the microphone button"
+        val hint = "You can choose a microphone and change the transcription engine in Settings."
 
         show(PipelinePhase.PreparingEngine(EnginePreparationProgress(EnginePreparationProgress.Stage.DownloadingModel, fraction = 0.42, detail = "small")))
         compose.onNodeWithText("Preparing captions").assertExists()
@@ -3448,17 +3450,17 @@ class CaptionScreenDeviceTest {
             compose.waitForIdle()
         }
         val button = compose.onNodeWithTag(STATUS_BUTTON)
-        fun says(words: String) = button.assert(hasText(words)).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CaptionState.screen.value.status.title))
+        fun says(words: String) = button.assert(hasText(if (words == "Continue captions") "Resume" else words.substringBefore(" captions"))).assert(hasContentDescription(words)).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CaptionState.screen.value.status.title))
         try {
             show(PipelinePhase.Listening)
             says("Pause captions").assertIsEnabled().assertHeightIsAtLeast(STATUS_BUTTON_HEIGHT)
             compose.onNodeWithTag(STATUS_STATE).assert(hasText("Listening")).assert(!hasClickAction())
-            compose.onNodeWithText("Tap to pause").assertDoesNotExist()
+            compose.onNodeWithText("Tap to pause").assertIsDisplayed()
 
             show(PipelinePhase.Paused)
             says("Continue captions").assertIsEnabled().assertHeightIsAtLeast(STATUS_BUTTON_HEIGHT)
-            button.assert(!hasText("Pause captions"))
-            compose.onNodeWithText("Tap to continue").assertDoesNotExist()
+            button.assert(!hasText("Pause")).assert(!hasContentDescription("Pause captions"))
+            compose.onNodeWithText("Tap to continue").assertIsDisplayed()
 
             show(PipelinePhase.Idle)
             says("Start captions").assertHeightIsAtLeast(STATUS_BUTTON_HEIGHT)

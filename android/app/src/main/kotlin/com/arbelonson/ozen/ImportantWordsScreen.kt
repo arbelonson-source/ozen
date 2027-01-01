@@ -132,7 +132,7 @@ internal fun ImportantWordsScreen(
             ) {
                 for (word in suggestions) {
                     val label = AlertSuggestions.label(word, Localization.language)
-                    OutlinedButton(
+                    TextButton(
                         onClick = {
                             val id = UUID.randomUUID()
                             val watched = WatchedEdit<KeywordAlert> { ImportantWords.adding(word, it, id) }
@@ -140,7 +140,6 @@ internal fun ImportantWordsScreen(
                             if (watched.accepted == true) ScreenReader.saidAdded(context, label)
                         },
                         modifier = Modifier.heightIn(min = OzenSpacing.MinTouch),
-                        shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = OzenSpacing.Unit),
                     ) {
                         Text(tr("הוספה: %1", "Add: %1", listOf(label)))
@@ -150,8 +149,8 @@ internal fun ImportantWordsScreen(
         }
         Footnote(
             tr(
-                "כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תודגש בצהוב עם פעמון. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.",
-                "When a word from the list is said, the phone will vibrate and the line will be highlighted in yellow with a bell. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too.",
+                "כשמילה מהרשימה נאמרת, הטלפון ירטוט והשורה תסומן במילה ״חשוב״. גם צורות כמו ״לסבתא״ או ״וסבתא״ נחשבות. כדאי לכתוב מילים בלי ה׳ הידיעה: ״רופא״ ולא ״הרופא״, כדי שגם ״לרופא״ ייחשב.",
+                "When a word from the list is said, the phone will vibrate and the line will be marked “Important”. Forms like “to grandma” or “and grandma” count too. It’s best to write words without a leading “the”: “doctor” instead of “the doctor”, so “to the doctor” counts too.",
             ),
         )
         if (heard.isNotEmpty()) {

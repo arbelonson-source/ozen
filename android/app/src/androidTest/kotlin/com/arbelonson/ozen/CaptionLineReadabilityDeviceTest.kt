@@ -71,10 +71,11 @@ class CaptionLineReadabilityDeviceTest {
             tr("ייתכן שלא נשמעה נכון. ", "May not have been heard correctly. ").trim(),
         ).map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
         for (mark in marks) {
-            assertTrue("mark $mark beside $caption", if (rtl) mark.left >= caption.right else mark.right <= caption.left)
-            assertEquals(marks.first().center.x, mark.center.x, 1f)
+            assertTrue("mark $mark above $caption", mark.bottom < caption.top && mark.width > 0 && mark.height > 0)
         }
-        marks.zipWithNext { first, next -> assertTrue("overlapping marks $first and $next", first.bottom < next.top) }
+        for (one in marks) for (other in marks) if (one !== other) {
+            assertTrue("overlapping marks $one and $other", !one.overlaps(other))
+        }
     }
 
     @Test

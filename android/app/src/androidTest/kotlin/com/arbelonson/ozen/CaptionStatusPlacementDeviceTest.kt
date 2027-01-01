@@ -75,6 +75,22 @@ class CaptionStatusPlacementDeviceTest {
     }
 
     @Test
+    fun bothStatusLinesFitAbovePauseAtDoubleSize() {
+        show(PipelinePhase.Listening, UILanguage.English, 2f)
+        val hint = compose.onNodeWithText("Tap to pause", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val state = compose.onNodeWithTag(STATUS_STATE).fetchSemanticsNode().boundsInRoot
+        val bottom = hint.positionInRoot.y + hint.size.height
+        assertTrue("Hint bottom $bottom outside $state, hint ${hint.boundsInRoot}", bottom <= state.bottom + 1)
+        assertSeparateRows()
+    }
+
+    @Test
+    fun aLongInterruptionKeepsTheButtonAtDoubleSize() {
+        show(PipelinePhase.Listening, UILanguage.Russian, 2f, interrupted = true)
+        assertSeparateRows()
+    }
+
+    @Test
     fun aCallExplanationUsesTheWholeRowInHebrew() {
         show(PipelinePhase.Listening, UILanguage.Hebrew, 1f, interrupted = true)
         assertSeparateRows()
@@ -89,7 +105,7 @@ class CaptionStatusPlacementDeviceTest {
     @Test
     fun longLabelsKeepFiveFullTargetsThatStayPutWhenSayChangesToStop() {
         val speaking = mutableStateOf(false)
-        val microphone = AudioInputDescriptor("usb:lapel", "External mic", AudioPortType.Usb)
+        val microphone = AudioInputDescriptor("usb:lapel", "External mic".repeat(30), AudioPortType.Usb)
         compose.runOnUiThread {
             Localization.language = UILanguage.Ukrainian
             compose.activity.setContent {
@@ -97,11 +113,15 @@ class CaptionStatusPlacementDeviceTest {
                 CompositionLocalProvider(LocalDensity provides density) {
                     OzenTheme(dark = true) {
                         Box(Modifier.width(288.dp)) {
-                            CaptionToolbar(
-                                input = microphone, speaking = speaking.value, hasLines = true,
-                                onHistory = {}, onMicrophone = {}, onSay = { speaking.value = !speaking.value },
-                                onClear = {}, onSettings = {},
-                            )
+                            androidx.compose.foundation.layout.Column {
+                                val phase = if (speaking.value) PipelinePhase.Paused else PipelinePhase.Listening
+                                StatusLine(PhasePresentation(phase, null, false, pausedForSpeech = speaking.value), CaptionTheme.of(Theme.Dark, true), !speaking.value, microphone) {}
+                                CaptionToolbar(
+                                    speaking = speaking.value, hasLines = true,
+                                    onHistory = {}, onSay = { speaking.value = !speaking.value },
+                                    onClear = {}, onSettings = {},
+                                )
+                            }
                         }
                     }
                 }
@@ -109,9 +129,9 @@ class CaptionStatusPlacementDeviceTest {
         }
         fun bounds() = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.left }
         val before = bounds()
-        val minimum = with(compose.density) { 48.dp.roundToPx() }
+        val minimum = with(compose.density) { 60.dp.roundToPx() }
         assertEquals(5, before.size)
-        assertTrue("a touch target shrank below 48 dp: $before", before.all { it.width >= minimum && it.height >= minimum })
+        assertTrue("a touch target shrank below 60 dp: $before", before.all { it.width >= minimum && it.height >= minimum })
         val say = tr("להגיד", "Say")
         val stop = tr("עצירה", "Stop")
         compose.onNodeWithText(stop).assertDoesNotExist()

@@ -67,6 +67,7 @@ class MicPickerDeviceTest {
 
     @Test
     fun thePhonesSoundStoppingIsSaidInThePickerWhereSheIsWhenItHappens() {
+        compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithContentDescription("Choose microphone").performClick()
         compose.onNodeWithText("Available microphones").assertExists()
         compose.runOnUiThread { CaptionState.phoneSoundStopped(true) }
@@ -126,6 +127,7 @@ class MicPickerDeviceTest {
         compose.runOnUiThread {
             CaptionState.show(PipelinePhase.Listening, engine = null, interruptedBySystem = false, scheduledRetry = null, segments = emptyList())
         }
+        compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithContentDescription("Choose microphone").performClick()
         compose.onNodeWithText("Available microphones").assertExists()
         compose.runOnUiThread { CaptionState.inputs(listOf(bottom, lapel), bottom.uid, inUse = bottom, routedElsewhere = RoutedElsewhere(lapel, bottom)) }

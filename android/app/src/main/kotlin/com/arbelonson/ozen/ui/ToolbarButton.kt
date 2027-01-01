@@ -3,6 +3,8 @@ package com.arbelonson.ozen.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,8 +42,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.ReducedMotion
 
-internal val ToolbarLabelMinimum = 13.sp
+internal val ToolbarLabelMinimum = 14.sp
 internal val ToolbarLabelPadding = 5.dp
+
+@Composable
+internal fun toolbarStyle() = MaterialTheme.typography.bodyLarge.copy(
+    fontWeight = if (LocalStrongButtons.current) FontWeight.Bold else FontWeight.Normal,
+)
 
 @Composable
 fun ToolbarButton(
@@ -55,54 +62,41 @@ fun ToolbarButton(
     alternateLabel: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val strong = LocalStrongButtons.current
     val target = if (selected) 1f else 0f
-    val progress = if (ReducedMotion.isOn()) target else animateFloatAsState(target, tween(160), label = "toolbar selection").value
-    val selectionColor = if (enabled) colors.primary else colors.secondaryContainer
-    val iconColor = when {
-        selected -> if (enabled) colors.onPrimary else colors.onSecondaryContainer
-        !enabled -> colors.onSurface.copy(alpha = 0.52f)
-        else -> colors.onSurfaceVariant
-    }
+    val progress = if (ReducedMotion.isOn()) target else animateFloatAsState(target, tween(160), label = "Stop").value
+    val frame = if (strong && enabled) Modifier.padding(horizontal = 2.dp).border(2.dp, colors.onSurface, MaterialTheme.shapes.medium) else Modifier
     Column(
         modifier
-            .defaultMinSize(minWidth = OzenSpacing.MinTouch, minHeight = if (compact) 52.dp else 64.dp)
+            .defaultMinSize(minWidth = 60.dp, minHeight = 60.dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
-            .padding(horizontal = ToolbarLabelPadding, vertical = if (compact) 4.dp else OzenSpacing.Unit),
+            .then(frame)
+            .drawBehind {
+                if (selected && enabled) {
+                    val inset = size.width * 0.08f * (1f - progress)
+                    drawRoundRect(
+                        colors.primary, Offset(inset, 0f), Size(size.width - inset * 2, size.height),
+                        CornerRadius(12.dp.toPx()),
+                    )
+                }
+            }
+            .padding(horizontal = if (strong && enabled) ToolbarLabelPadding - 2.dp else ToolbarLabelPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier.size(width = 56.dp, height = if (compact) 22.dp else 32.dp)
-                .drawBehind {
-                    if (selected) {
-                        val inset = (size.width - size.height).coerceAtLeast(0f) * (1f - progress) / 2f
-                        drawRoundRect(
-                            color = selectionColor,
-                            topLeft = Offset(inset, 0f),
-                            size = Size(size.width - 2f * inset, size.height),
-                            cornerRadius = CornerRadius(size.height / 2f),
-                        )
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            // Draw only the current action. Its symbol settles with the selection highlight.
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(if (compact) 20.dp else 24.dp).scale(if (selected) 0.82f + 0.18f * progress else 1f),
-                tint = iconColor,
-            )
-        }
-        val style = MaterialTheme.typography.labelMedium
+        val style = toolbarStyle()
         @Composable
         fun Label(text: String, labelModifier: Modifier) = Text(
             text,
-            modifier = labelModifier,
+            modifier = if (selected) labelModifier.scale(0.86f + 0.14f * progress) else labelModifier,
             style = style,
-            color = if (enabled) lerp(colors.onSurface, colors.primary, progress) else colors.onSurface.copy(alpha = 0.68f),
+            color = when {
+                !enabled -> colors.onSurface.copy(alpha = 0.68f)
+                selected -> colors.onPrimary
+                else -> colors.onSurface
+            },
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -138,3 +132,11 @@ fun OzenBottomToolbar(modifier: Modifier = Modifier, content: @Composable RowSco
         )
     }
 }
+
+@Composable
+internal fun Modifier.wordFrame(enabled: Boolean = true): Modifier =
+    if (enabled && LocalStrongButtons.current) border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.medium) else this
+
+@Composable
+internal fun wordWeight(normal: FontWeight? = null): FontWeight? =
+    if (LocalStrongButtons.current) FontWeight.Bold else normal

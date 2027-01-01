@@ -59,8 +59,8 @@ class HalfFoldedCaptionScreenDeviceTest {
         app.settings.change { it.display = before.display }
     }
 
-    private fun halfFold(orientation: FoldingFeature.Orientation): Rect {
-        val feature = FoldingFeature(compose.activity, center = -1, size = 0, state = FoldingFeature.State.HALF_OPENED, orientation = orientation)
+    private fun halfFold(orientation: FoldingFeature.Orientation, thickness: Int = 0): Rect {
+        val feature = FoldingFeature(compose.activity, center = -1, size = thickness, state = FoldingFeature.State.HALF_OPENED, orientation = orientation)
         publisher.overrideWindowLayoutInfo(TestWindowLayoutInfo(listOf(feature)))
         compose.waitForIdle()
         return feature.bounds
@@ -82,6 +82,14 @@ class HalfFoldedCaptionScreenDeviceTest {
         }
         val settings = compose.onAllNodes(hasText("Settings")).fetchSemanticsNodes().first().boundsInWindow
         assertTrue("the buttons start above the hinge's lower edge: $settings", settings.top >= hinge.bottom)
+    }
+
+    @Test
+    fun aThickHorizontalHingeStaysClearOnBothSides() {
+        val hinge = halfFold(FoldingFeature.Orientation.HORIZONTAL, 96)
+        compose.waitUntil(5_000) { rowBounds(said.last()).bottom <= hinge.top }
+        assertTrue(rowBounds(said.last()).height() > 0)
+        assertTrue(rowBounds("Settings").top >= hinge.bottom)
     }
 
     @Test

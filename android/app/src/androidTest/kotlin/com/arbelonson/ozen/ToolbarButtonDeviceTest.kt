@@ -65,8 +65,8 @@ class ToolbarButtonDeviceTest {
                     OzenTheme(dark = true) {
                         Box(Modifier.width(width.dp)) {
                             CaptionToolbar(
-                                input = null, speaking = false, hasLines = true,
-                                onHistory = {}, onMicrophone = {}, onSay = {}, onClear = {}, onSettings = {},
+                                speaking = false, hasLines = true,
+                                onHistory = {}, onSay = {}, onClear = {}, onSettings = {},
                             )
                         }
                     }
@@ -75,12 +75,12 @@ class ToolbarButtonDeviceTest {
         }
         compose.waitForIdle()
         val labels = listOf(
-            tr("היסטוריה", "History"), tr("מיקרופון", "Microphone"), tr("להגיד", "Say"),
-            tr("ניקוי", "Clear"), tr("הגדרות", "Settings"),
+            tr("הגדרות", "Settings"), tr("להגיד", "Say"),
+            tr("היסטוריה", "History"), tr("ניקוי", "Clear"),
         )
         val buttons = labels.map { label ->
             val button = compose.onNodeWithText(label).assertIsDisplayed()
-            button.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            button.assertWidthIsAtLeast(60.dp).assertHeightIsAtLeast(60.dp)
             val layouts = mutableListOf<TextLayoutResult>()
             button.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val text = layouts.single()

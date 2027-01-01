@@ -257,6 +257,8 @@ fun SettingsScreen(
     scrollToBackup: Boolean = false,
     onScrolledToBackup: () -> Unit = {},
     phoneModels: PhoneModels? = null,
+    microphone: com.arbelonson.ozen.core.AudioInputDescriptor? = null,
+    onMicrophone: (() -> Unit)? = null,
 ) {
     val current = settings.current.collectAsStateWithLifecycle().value
     val cloudKeyDraft = rememberSaveable(current.cloudProvider) { mutableStateOf("") }
@@ -427,6 +429,22 @@ fun SettingsScreen(
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
                 MainSettingsFrame(scroll, close) {
+                    if (onMicrophone != null) {
+                        val choose = tr("בחירת מיקרופון", "Choose microphone")
+                        SettingsGroup {
+                            item {
+                                SettingRow(
+                                    tr("מיקרופון", "Microphone"),
+                                    modifier = Modifier.semantics {
+                                        contentDescription = choose
+                                        stateDescription = microphone?.portName.orEmpty()
+                                    },
+                                    onClick = onMicrophone,
+                                    trailing = { TrailingValue(microphone?.let(::inputShortName).orEmpty()) },
+                                )
+                            }
+                        }
+                    }
                     DisplaySection(settings, current.display, current.engine)
                     AlertsSection(
                         current.keywordAlerts.count { it.isEnabled },
@@ -875,7 +893,7 @@ private fun DisplaySection(settings: SettingsHolder, display: DisplayPreferences
         GroupFootnote(tr("התמלול בענן לא מדווח כמה הוא בטוח, ולכן כשמשתמשים בו, שום דבר לא מסומן.", "Cloud transcription doesn’t report how sure it is, so with it nothing is marked."))
     }
     // The iPhone's footer, less its sentence about VoiceOver.
-    GroupFootnote(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. הקשה על סימן השאלה, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. Tap the question mark, or press and hold any line, to ask for it to be repeated. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
+    GroupFootnote(tr("״לא ברור״ ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים, כדי שלא יתפספסו. הקשה על ״לא ברור״, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "“Unclear” next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in bold so they aren’t missed. Tap “Unclear”, or press and hold any line, to ask for it to be repeated. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
 }
 
 /** The number the caption screen's "Text whoever set up the phone" writes to; see `HelperContact`. */

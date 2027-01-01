@@ -139,7 +139,7 @@ class LargestTextCaptionScreenDeviceTest {
         val newest = compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()
         assertTrue("$where: the newest caption line is not wholly on screen beside the buttons: size ${newest.size}, shown ${newest.boundsInRoot}", wholly(newest))
         val pause = compose.onNode(hasTestTag(STATUS_BUTTON))
-        for (button in listOf(hasContentDescription("Choose microphone"), hasText("Settings"), hasText("History"))) {
+        for (button in listOf(hasText("Say"), hasText("Clear"), hasText("Settings"), hasText("History"))) {
             val node = compose.onNode(button)
             if (!wholly(node.fetchSemanticsNode())) node.performScrollTo()
             assertTrue("$where: a toolbar button is only partly on screen", wholly(node.fetchSemanticsNode()))
@@ -153,6 +153,15 @@ class LargestTextCaptionScreenDeviceTest {
         atTheLargestText("720x1280", sideways = true)
         showCaptions()
         assertTheNewestLineShowsAndEveryButtonCanBeReached("sideways")
+    }
+
+    @Test
+    fun longCallExplanationsKeepContinueVisibleAtDoubleTextSize() {
+        for (language in listOf(AppLanguage.Russian, AppLanguage.English, AppLanguage.German, AppLanguage.French)) {
+            atTheLargestText("720x1080", language = language)
+            showCaptions(interrupted = true)
+            assertTrue("Continue clipped in $language", wholly(compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()))
+        }
     }
 
     @Test
@@ -327,7 +336,7 @@ class LargestTextCaptionScreenDeviceTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
-        val pause = compose.onNode(hasTestTag(STATUS_BUTTON) and hasText(tr("השהיית כתוביות", "Pause captions")))
+        val pause = compose.onNode(hasTestTag(STATUS_BUTTON) and hasText(tr("השהיה", "Pause")))
         if (!wholly(pause.fetchSemanticsNode())) pause.performScrollTo()
         val button = pause.fetchSemanticsNode()
         val newest = compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()
@@ -364,7 +373,7 @@ class LargestTextCaptionScreenDeviceTest {
             }
             compose.waitForIdle()
             val smoke = SoundEventCatalog.event("smoke_detector")!!.name
-            val pause = tr("השהיית כתוביות", "Pause captions")
+            val pause = tr("השהיה", "Pause")
             val battery = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(smoke), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             assertNoWordBreaksIn(language, listOf(smoke, pause, battery))
@@ -389,9 +398,9 @@ class LargestTextCaptionScreenDeviceTest {
         compose.waitForIdle()
         val title = tr("הסוללה ב־%1%", "Battery at %1%", listOf("9"))
         val detail = tr("הטלפון עלול להיכבות באמצע השיחה. חברו אותו למטען.", "The phone might shut down mid-conversation. Plug in a charger.")
-        val pause = tr("השהיית כתוביות", "Pause captions")
+        val pause = tr("השהיה", "Pause")
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(detail), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val expected = mapOf(title to 16f, detail to 14f, pause to 16f)
+        val expected = mapOf(title to 16f, detail to 17f, pause to 16f)
         var wrapped = false
         for ((text, size) in expected) {
             val layout = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().firstNotNullOfOrNull(::layoutOf)

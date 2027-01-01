@@ -93,6 +93,7 @@ class PhoneSoundDeviceTest {
         Thread.sleep(1_000)
         val roomTone = app.captions.pipeline.inputLevel
 
+        compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithContentDescription("Choose microphone").performClick()
         compose.onNode(hasText("Sound playing on this phone") and isSelectable()).performScrollTo().performClick()
         assertTrue(
@@ -113,6 +114,7 @@ class PhoneSoundDeviceTest {
         compose.runOnUiThread { (app.captions.audio as AndroidAudioCapture).projectionEnded() }
         assertTrue("the microphone did not come back", within(10_000) { app.captions.pipeline.selectedInputUID == microphone })
         assertEquals(savedBefore, app.settings.current.value.preferredInputUID)
+        compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Close").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Stopped listening to the phone’s sound. Back to the microphone.").fetchSemanticsNodes().isNotEmpty()

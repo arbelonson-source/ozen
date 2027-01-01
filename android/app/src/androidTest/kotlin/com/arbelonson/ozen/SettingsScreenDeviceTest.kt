@@ -2260,7 +2260,7 @@ class SettingsScreenDeviceTest {
                 it.spokenLanguage = UILanguage.Hebrew
             }
             compose.onNodeWithText("Settings").performClick()
-            compose.onNodeWithText("A question mark next to a line means it may not have been heard correctly.", substring = true).performScrollTo()
+            compose.onNodeWithText("“Unclear” next to a line means it may not have been heard correctly.", substring = true).performScrollTo()
             compose.onNodeWithText("plus a notification if captions stopped and didn’t come back on their own.", substring = true).performScrollTo()
             compose.onNodeWithText("The code is saved only on the phone.", substring = true).performScrollTo()
             // Hebrew has a backup to download too, since Ozen's Hebrew model

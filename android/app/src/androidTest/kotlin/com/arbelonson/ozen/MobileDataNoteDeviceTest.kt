@@ -42,13 +42,13 @@ class MobileDataNoteDeviceTest {
         compose.onNodeWithText("Over mobile data", substring = true).assertExists()
         listeningOn(TranscriptionEngineKind.HomeServer, NetworkConditions.wifi)
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Over mobile data", substring = true).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithText("Pause captions").assertExists()
+        compose.onNodeWithText("Pause").assertExists()
     }
 
     @Test
     fun thePhonesOwnModelOnAMeteredNetworkDoesNotMentionMobileData() {
         listeningOn(TranscriptionEngineKind.WhisperKit, NetworkConditions.cellular)
-        waitForStatus("Pause captions")
+        waitForStatus("Pause")
         compose.onNodeWithText("Over mobile data", substring = true).assertDoesNotExist()
     }
 }
