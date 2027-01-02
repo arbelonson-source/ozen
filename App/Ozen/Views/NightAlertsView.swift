@@ -4,6 +4,7 @@ import OzenKit
 struct NightAlertsView: View {
     @Binding var access: NightAlertsAccess
     @Binding var ozenAlerts: Bool
+    @Binding var sounds: SoundAlertPreferences
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -46,6 +47,20 @@ struct NightAlertsView: View {
 
     var body: some View {
         List {
+            if let warning = NightAlertsChecklist.warning(sounds) {
+                Section {
+                    NightAlertStep(title: tr("צלילים בבית", "Sounds at home"), text: warning, image: "bell.slash", done: false)
+                    if !sounds.isEnabled {
+                        Toggle(tr("התראות על צלילים", "Sound alerts"), isOn: $sounds.isEnabled)
+                    }
+                    ForEach(NightAlertsChecklist.mutedDangers(sounds)) { event in
+                        Button(tr("הפעלה", "Turn on") + " — " + event.name) {
+                            sounds.setMuted(event.identifier, false)
+                        }
+                        .disabled(!sounds.isEnabled)
+                    }
+                }
+            }
             Section {
                 NightAlertStep(
                     title: tr("התראות", "Notifications"),
@@ -66,11 +81,13 @@ struct NightAlertsView: View {
                 }
             }
             Section {
-                NightAlertStep(
-                    title: tr("שינה ו״נא לא להפריע״", "Sleep and Do Not Disturb"),
-                    text: tr("בהגדרות ← ריכוז, גם ב״שינה״ וגם ב״נא לא להפריע״: הקישו על ״יישומים״ והוסיפו את אוזן, כדי שאזעקת עשן עדיין תעיר אתכם.", "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through."),
-                    image: "bed.double"
-                )
+                if let advice = SoundAlertsView.focusAdvice(for: sounds) {
+                    NightAlertStep(
+                        title: tr("שינה ו״נא לא להפריע״", "Sleep and Do Not Disturb"),
+                        text: advice,
+                        image: "bed.double"
+                    )
+                }
                 NightAlertStep(
                     title: tr("אור", "Light"),
                     text: FlashAlertsHint.nightChecklist(),
@@ -93,6 +110,9 @@ struct NightAlertsView: View {
                     text: tr("נעלו את הטלפון וחכו להתראה.", "Lock the phone and wait for it."),
                     image: "lock.iphone"
                 )
+                if let warning = NightAlertsChecklist.warning(sounds) {
+                    Text(warning).fixedSize(horizontal: false, vertical: true)
+                }
                 LockScreenTestButton()
                     .font(.headline)
                     .accessibilityIdentifier("nightAlertsTest")

@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.SoundEvent
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.tr
 
 object NightAlerts {
@@ -37,6 +40,26 @@ object NightAlerts {
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
         )
     }
+
+    private fun mutedDangers(sounds: SoundAlertPreferences): List<SoundEvent> {
+        if (sounds.mutedIdentifiers.isEmpty()) return emptyList()
+        return SoundEventCatalog.listed.filter {
+            it.importance == SoundEvent.Importance.Critical && sounds.isMuted(it.identifier)
+        }
+    }
+
+    fun warning(sounds: SoundAlertPreferences): String? {
+        val names = buildList {
+            if (!sounds.isEnabled) add(tr("התראות על צלילים", "Sound alerts"))
+            mutedDangers(sounds).forEach { add(it.name) }
+        }
+        return if (names.isEmpty()) null else tr("כבוי", "Off") + ": " + names.joinToString()
+    }
+
+    fun restore(sounds: SoundAlertPreferences): SoundAlertPreferences =
+        mutedDangers(sounds).fold(sounds.copy(isEnabled = true)) { current, event ->
+            current.withMuted(event.identifier, false)
+        }
 
     fun openItems(
         batteryExempt: Boolean,

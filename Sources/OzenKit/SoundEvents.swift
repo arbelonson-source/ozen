@@ -45,7 +45,24 @@ public struct SoundEvent: Sendable, Equatable, Identifiable, Hashable {
 /// hard-of-hearing person at home. Speech-like labels are deliberately
 /// absent: speech is what the captions are for.
 public enum SoundEventCatalog {
-    public static var events: [SoundEvent] {
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var catalogs: [UILanguage: [SoundEvent]] = [:]
+
+        func events(in language: UILanguage) -> [SoundEvent] {
+            lock.withLock {
+                if let saved = catalogs[language] { return saved }
+                let translated = Localization.$override.withValue(language) { makeEvents() }
+                catalogs[language] = translated
+                return translated
+            }
+        }
+    }
+
+    private static let cache = Cache()
+    public static var events: [SoundEvent] { cache.events(in: Localization.language) }
+
+    private static func makeEvents() -> [SoundEvent] {
         [
             // Safety first. `civil_defense_siren` is the rocket-alert siren in
             // Israel, which is why it sits at the top.

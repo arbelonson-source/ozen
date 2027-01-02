@@ -389,7 +389,7 @@ fun SettingsScreen(
             )
             SettingsPage.ImportantWords -> ImportantWordsScreen(current.keywordAlerts, current.vocabulary, current.languageCode, current.spokenLanguage, heard, onImportantWords, onClose = { showingImportantWords = false }, heardBy = heardBy)
             SettingsPage.Enrollment -> SpeakerEnrollmentScreen(speakers, onClose = { showingEnrollment = false })
-            SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
+            SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, warning = NightAlerts.warning(current.soundAlerts), onSounds = { showingSounds = true }, onClose = { showingNight = false })
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
                 MainSettingsFrame(scroll, close) {
@@ -1488,14 +1488,15 @@ private fun AlertsSection(
     val context = LocalContext.current
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
-    var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
+    val warning = NightAlerts.warning(sounds)
+    var toCheck by remember(warning) { mutableIntStateOf(nightItemsToCheck(context, warning == null)) }
     NightAlertChecks(watchRinger = notifyInBackground, soundsOn = sounds.isEnabled) {
         blocked = !AlertNotifier.allowed(context)
-        toCheck = nightItemsToCheck(context, sounds.isEnabled)
+        toCheck = nightItemsToCheck(context, warning == null)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         blocked = !AlertNotifier.allowed(context)
-        toCheck = nightItemsToCheck(context, sounds.isEnabled)
+        toCheck = nightItemsToCheck(context, warning == null)
     }
     val blockedText = com.arbelonson.ozen.core.AwayAlertsNotice.title()
     // An equal start and end is the whole day, deliberately; two equal hours
@@ -1556,6 +1557,7 @@ private fun AlertsSection(
             item {
                 SettingRow(
                     tr("התראות במהלך הלילה", "Alerts through the night"),
+                    subtitle = warning,
                     onClick = onNight,
                     trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
                 )

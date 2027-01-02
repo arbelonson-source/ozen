@@ -43,7 +43,8 @@ import com.arbelonson.ozen.ui.SettingsGroup
  * stop every alert with the screen off, so that check comes first.
  */
 @Composable
-internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose: () -> Unit) {
+internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose: () -> Unit, warning: String? = null) {
+    val ready = soundsOn && warning == null
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var battery by remember { mutableStateOf(NightAlerts.batteryExempt(context)) }
@@ -81,12 +82,13 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
             }
             item {
                 Step(
-                    done = soundsOn,
+                    done = ready,
                     title = tr("צלילים בבית", "Sounds at home"),
-                    text = NightAlerts.soundsText(soundsOn),
-                    button = if (soundsOn) null else tr("פתחו את ״צלילים בבית״", "Open Sounds at home"),
+                    text = if (!soundsOn) NightAlerts.soundsText(false) else warning ?: NightAlerts.soundsText(true),
+                    button = if (ready) null else tr("פתחו את ״צלילים בבית״", "Open Sounds at home"),
                     onButton = onSounds,
                 )
+                if (!soundsOn && warning != null) Text(warning, modifier = Modifier.padding(horizontal = OzenSpacing.Page))
             }
             item {
                 Step(
@@ -112,7 +114,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
                 Step(
                     done = dnd,
                     title = tr("צלילים דחופים ב״נא לא להפריע״", "Urgent sounds in Do Not Disturb"),
-                    text = NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsPostable && !alarmsAllowed),
+                    text = if (dnd && !ready) tr("פעיל", "On") else NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsPostable && !alarmsAllowed),
                     button = if (dnd) null else tr("פתחו את הגדרות החירום", "Open the Emergency settings"),
                     onButton = { AlertNotifier.openAlarmSettings(context) },
                     sharesButtonLabel = noBuzz,
@@ -145,7 +147,9 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
             if (alarmsPostable) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        TestAlertButton(sent, BackgroundAlertPolicy.nightTestNotification) { sent = true }
+                        if (warning != null) Text(warning)
+                        val test = BackgroundAlertPolicy.nightTestNotification
+                        TestAlertButton(sent, if (warning == null) test else test.copy(title = tr("ניסיון", "Try it"), body = warning)) { sent = true }
                     }
                 }
             }

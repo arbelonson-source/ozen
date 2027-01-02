@@ -2,6 +2,8 @@ package com.arbelonson.ozen
 
 import android.app.NotificationManager
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -225,5 +227,35 @@ class NightAlertsTest {
             assertEquals("1 to check", NightAlerts.summary(1))
             assertEquals("2 to check", NightAlerts.summary(2))
         }
+    }
+
+    @Test
+    fun mutedDanger() {
+        Localization.withLanguage(UILanguage.English) {
+            fun open(sounds: SoundAlertPreferences) = NightAlerts.openItems(true, true, NightAlerts.warning(sounds) == null)
+            val muted = SoundAlertPreferences(mutedIdentifiers = setOf("smoke_detector"))
+            assertEquals(1, open(muted))
+            assertEquals("1 to check", NightAlerts.summary(open(muted)))
+            assertEquals("Off: Smoke detector", NightAlerts.warning(muted))
+            assertEquals("Off: Smoke detector", NightStartCheck.text(NightStartCheck.Problem.Sounds, sounds = muted))
+            val both = muted.withMuted("fire", true).withMuted("door_bell", true).copy(isEnabled = false)
+            assertEquals("Off: Sound alerts, Smoke detector, Fire", NightAlerts.warning(both))
+            val restored = NightAlerts.restore(both)
+            assertTrue(restored.isMuted("door_bell"))
+            assertEquals(0, open(restored))
+            assertEquals(listOf(NightStartCheck.Problem.Sounds), NightStartCheck.problems(true, true, true, true, sounds = muted))
+            assertEquals(0, open(muted.withMuted("smoke_detector", false)))
+            assertEquals(1, open(SoundAlertPreferences(mutedIdentifiers = setOf("fire"))))
+            assertEquals(1, open(SoundAlertPreferences(isEnabled = false)))
+        }
+    }
+
+    @Test
+    fun localizedCatalog() {
+        fun smoke(language: UILanguage) = Localization.withLanguage(language) { SoundEventCatalog.event("smoke_detector") }
+        val first = smoke(UILanguage.English)
+        assertEquals("Smoke detector", first?.name)
+        assertEquals("גלאי עשן", smoke(UILanguage.Hebrew)?.name)
+        assertTrue(first === smoke(UILanguage.English))
     }
 }

@@ -58,8 +58,15 @@ class SoundEvent(
  * absent: speech is what the captions are for.
  */
 object SoundEventCatalog {
+    private val catalogs = UILanguage.entries.associateWith { language ->
+        lazy { Localization.withLanguage(language) { java.util.Collections.unmodifiableList(makeEvents()) } }
+    }
+
     val events: List<SoundEvent>
-        get() = listOf(
+        get() = catalogs.getValue(Localization.language).value
+
+    private fun makeEvents(): List<SoundEvent> =
+        listOf(
             // Safety first. `civil_defense_siren` is the rocket-alert siren in
             // Israel, which is why it sits at the top.
             SoundEvent("civil_defense_siren", tr("אזעקה", "Air raid siren"), SoundEvent.Importance.Critical, "light.beacon.max.fill"),
