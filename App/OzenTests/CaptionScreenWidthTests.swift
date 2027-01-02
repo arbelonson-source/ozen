@@ -183,3 +183,20 @@ extension CaptionScreenWidthTests {
         }
     }
 }
+
+extension CaptionScreenWidthTests {
+    @Test func shortReadback() {
+        let strip = BannerStrip.height(banners: 400, screen: 200, controlBar: 116, fontSize: 64, minimumAlarm: 96)
+        #expect(strip == 96)
+        let bottom = BannerStrip.readbackBottom(remaining: 200 - strip, controls: 116)
+        #expect(bottom == 60)
+        let readback = CaptionReadback {
+            Color.blue.frame(minHeight: 44)
+        } jump: {
+            CaptionJump(room: 0) { Text("Jump").frame(height: 48) }
+                .padding(.bottom, bottom)
+        }
+        let size = UIHostingController(rootView: readback).sizeThatFits(in: CGSize(width: 375, height: 104))
+        #expect(size.height <= 104)
+    }
+}

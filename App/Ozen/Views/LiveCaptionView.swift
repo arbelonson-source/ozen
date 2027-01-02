@@ -245,6 +245,10 @@ struct LiveCaptionView: View {
             viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical } ? 22 : 0
     }
 
+    private var readingBack: Bool {
+        !isPinnedToBottom && !viewModel.segments.isEmpty
+    }
+
     // The measured header already overrides the caption limit. Keep the
     // same proposal even while the controls slide out from under it.
     private var bannerBar: CGFloat {
@@ -349,11 +353,11 @@ struct LiveCaptionView: View {
                                 if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
                             }
                     } jump: {
-                        if !isPinnedToBottom && !viewModel.segments.isEmpty {
+                        if readingBack {
                             // Scrolling to the end still resumes live captions when
                             // the button would take the last readable line.
                             CaptionJump(room: jumpRoom) { jumpToLatestPill }
-                                .padding(.bottom, reservedBottomSpace)
+                                .padding(.bottom, BannerStrip.readbackBottom(remaining: space.size.height - strip, controls: reservedBottomSpace))
                         }
                     }
                 }
@@ -380,7 +384,8 @@ struct LiveCaptionView: View {
                 hidingControlBar.fixedSize(horizontal: false, vertical: true)
                 ScrollView { hidingControlBar }
             }
-            .padding(.top, foldSplit == nil ? alarmHeader + flashInset : 0)
+            .padding(.top, foldSplit == nil ? alarmHeader + flashInset + (readingBack ? BannerStrip.minimumReadback : 0) : 0)
+            .allowsHitTesting(!controlsHidden)
             .padding(controlsPadding)
 
             if controlsHidden {
