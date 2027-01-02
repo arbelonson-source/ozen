@@ -91,3 +91,10 @@ take 2 now	1:5	take two small pills now take 2 now	take two small pills now take
 take 2 now	1:5	take 2, now.	take 5, now.
 קח 2 עכשיו	1:5	אל תיקח עכשיו	אל תיקח עכשיו
 at 5:30 now	1:6	at 530 now please	at 530 now please
+Alice should now take 2 pills with food. Bob should now take 2 pills with food.	4:5	Alice needs 3 pills today. Bob should now take 2 pills with food.	Alice needs 3 pills today. Bob should now take 2 pills with food.
+Alice should now take 2 pills with food. Bob should now take 2 pills with food.	4:5	Alice should now take 2 pills with food. Bob should now take 2 pills with food.	Alice should now take 5 pills with food. Bob should now take 2 pills with food.
+take 5 mg now	1:10	take .5 mg now	take .5 mg now
+take 5 now	1:10	take 5% now	take 5% now
+take 5 mg now	1:10	please take (5) mg now	please take (10) mg now
+take 5 mg now	1:10	please take -5 mg now	please take -5 mg now
+at 5, now	1:6	go at 5: now	go at 6: now

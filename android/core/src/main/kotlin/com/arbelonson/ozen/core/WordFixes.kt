@@ -482,7 +482,26 @@ object WordFixes {
     }
 
     private fun canonical(word: String) = Normalizer.normalize(word, Normalizer.Form.NFC)
-    private fun foldedWords(text: String) = wordsOf(text).map { canonical(it.lowercase().replace('\u03c2', '\u03c3')) }
+    private fun foldedWords(text: String) = words(text).map { word ->
+        var part = text.substring(word.start, word.replacedEnd)
+        if (part.any(Char::isDigit)) {
+            // ".5" and "5%" are other numbers than "5". Only brackets, direction
+            // marks and the end of a sentence make no difference.
+            fun isBreak(c: Char) = isSpace(c.code) || c.code == MAQAF
+            var from = word.start
+            var to = word.replacedEnd
+            while (from > 0 && !isBreak(text[from - 1])) from--
+            while (to < text.length && !isBreak(text[to])) to++
+            part = text.substring(from, to).trimStart(::isBracket).trimEnd { isBracket(it) || it in ".,!?;:…،؟؛" }
+        }
+        canonical(part.lowercase().replace('\u03c2', '\u03c3'))
+    }
+
+    private fun isBracket(c: Char) = when (Character.getType(c).toByte()) {
+        Character.START_PUNCTUATION, Character.END_PUNCTUATION, Character.INITIAL_QUOTE_PUNCTUATION,
+        Character.FINAL_QUOTE_PUNCTUATION, Character.FORMAT -> true
+        else -> false
+    }
 
     /**
      * Where a corrected place is in a later reading: between the same words,
@@ -495,16 +514,18 @@ object WordFixes {
         val old = foldedWords(original)
         val new = foldedWords(text)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
-        fun at(i: Int, words: List<String>) = i >= 0 && i + words.size <= new.size && new.subList(i, i + words.size) == words
+        fun List<String>.has(i: Int, words: List<String>) = i >= 0 && i + words.size <= size && subList(i, i + words.size) == words
         val left = old.take(range.first).takeLast(3)
         val right = old.drop(range.last + 1).take(3)
-        // Surrounding words that come twice don't say which place is meant.
-        for (side in listOf(left, right)) if (side.isNotEmpty() && new.indices.count { at(it, side) } != 1) return null
+        // Surrounding words that come twice, then or now, don't say which place is meant.
+        for (side in listOf(left, right)) for (line in listOf(old, new)) {
+            if (side.isNotEmpty() && line.indices.count { line.has(it, side) } != 1) return null
+        }
         val known = (listOf(old.slice(range)) + earlier.map(::foldedWords)).filter { it.isNotEmpty() }.toSet()
         var found: IntRange? = null
         for (i in left.size until new.size) {
-            if (!at(i - left.size, left)) continue
-            for (words in known) if (at(i, words + right)) {
+            if (!new.has(i - left.size, left)) continue
+            for (words in known) if (new.has(i, words + right)) {
                 if (found != null) return null
                 found = i until i + words.size
             }

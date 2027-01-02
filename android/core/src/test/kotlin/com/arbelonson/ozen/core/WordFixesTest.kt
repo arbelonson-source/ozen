@@ -431,7 +431,7 @@ class WordFixesTest {
         edits.reading = "$before $before"
         assertEquals("a b c 5 d e f $before", edits.correct(first, edits.reading))
         assertEquals("a b c 3 d e f", edits.replay("a b c 3 d e f"))
-        assertEquals("a b c 2 d e f g", edits.replay("a b c 2 d e f g"))
+        assertEquals("a b c 5 d e f g", edits.replay("a b c 2 d e f g"))
         assertEquals("x y z 5", edits.correct(first, "x y z 2"))
         assertEquals(before, edits.replay(before))
     }

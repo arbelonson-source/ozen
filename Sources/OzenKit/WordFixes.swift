@@ -125,7 +125,24 @@ public enum WordFixes {
     }
 
     private static func foldedWords(_ text: String) -> [String] {
-        wordsOf(text).map { caseFolded($0) }
+        Token.split(Array(text.unicodeScalars)).filter(\.hasWord).map { token in
+            var part = token.scalars[token.coreStart..<token.replacedEnd]
+            if part.contains(where: { $0.properties.generalCategory == .decimalNumber }) {
+                // ".5" and "5%" are other numbers than "5". Only brackets, direction
+                // marks and the end of a sentence make no difference.
+                part = token.scalars[...]
+                while let first = part.first, isBracket(first) { part.removeFirst() }
+                while let last = part.last, isBracket(last) || ".,!?;:…،؟؛".unicodeScalars.contains(last) { part.removeLast() }
+            }
+            return caseFolded(String(String.UnicodeScalarView(part)))
+        }
+    }
+
+    private static func isBracket(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .format: return true
+        default: return false
+        }
     }
 
     /// Where a corrected place is in a later reading: between the same words,
@@ -138,9 +155,11 @@ public enum WordFixes {
         let old = foldedWords(original), new = foldedWords(text)
         guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
         let left = Array(old[..<range.lowerBound].suffix(3)), right = Array(old[(range.upperBound + 1)...].prefix(3))
-        // Surrounding words that come twice don't say which place is meant.
+        // Surrounding words that come twice, then or now, don't say which place is meant.
         for side in [left, right] where !side.isEmpty {
-            guard new.indices.filter({ new[$0...].starts(with: side) }).count == 1 else { return nil }
+            for line in [old, new] {
+                guard line.indices.filter({ line[$0...].starts(with: side) }).count == 1 else { return nil }
+            }
         }
         let known = Set([Array(old[range])] + earlier.map(foldedWords)).filter { !$0.isEmpty }
         var found: ClosedRange<Int>?
