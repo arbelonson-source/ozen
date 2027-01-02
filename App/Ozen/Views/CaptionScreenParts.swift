@@ -374,14 +374,56 @@ private extension View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var soundBannerRoom: CGFloat = .infinity
+    @Entry var currentAlarmSize = DynamicTypeSize.accessibility5
+}
+
+struct AlarmSizeKey: PreferenceKey {
+    static let defaultValue = DynamicTypeSize.accessibility5
+    static func reduce(value: inout DynamicTypeSize, nextValue: () -> DynamicTypeSize) {
+        value = min(value, nextValue())
+    }
+}
+
+// The scroll view offers unbounded height. Offer the real room to
+// ViewThatFits, but report the chosen child's entire height for scrolling.
+struct SoundProposal: Layout {
+    let room: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews[0].sizeThatFits(.init(width: proposal.width, height: room.isFinite ? room : nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: .init(width: bounds.width, height: room.isFinite ? room : nil))
+    }
+}
+
+struct SoundScale: Hashable {
+    let title: DynamicTypeSize
+    let detail: DynamicTypeSize
+    var separateClose = false
+
+    static func choices(at size: DynamicTypeSize, minimum: DynamicTypeSize, together: Bool = false) -> [Self] {
+        let sizes = DynamicTypeSize.allCases.reversed().filter { $0 <= size && $0 >= min(size, .large) }
+        if together { return sizes.map { Self(title: $0, detail: $0) } }
+        let details = sizes.map { Self(title: size, detail: $0) }
+        let names = sizes.filter { $0 < size && $0 >= minimum }.map { Self(title: $0, detail: .large) }
+        let full = size.isAccessibilitySize && minimum == .accessibility2
+            ? [Self(title: size, detail: size, separateClose: true)] : []
+        return full + details + names
+    }
+}
+
 struct SoundAlertBanner: View {
     let alert: SoundAlert
     /// The time a sound heard while the app was away was heard: said
     /// instead of "Heard just now", and it doesn't hop.
     var heardAt: String? = nil
-    var stackedWithDanger = false
     let onDismiss: () -> Void
-    private var heardWhileAway: String? {
+    var heardWhileAway: String? {
         heardAt.map(Self.heardWhileAway(at:))
     }
 
@@ -394,21 +436,64 @@ struct SoundAlertBanner: View {
         SoundAlertSpeech.spoken(alert)
     }
 
-    @ViewBuilder var stackedName: some View {
-        let name = Text(alert.displayName).bold()
-        if heardAt == nil {
-            name.font(.title2)
-                .fixedSize(horizontal: false, vertical: true)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        } else if stackedWithDanger {
-            ViewThatFits(in: .horizontal) {
-                name.font(.title2).fixedSize()
-                name.font(.headline).fixedSize()
-                name.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.soundBannerRoom) private var room
+    @Environment(\.currentAlarmSize) private var currentSize
+
+    var stackedName: some View {
+        Text(alert.displayName).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+    }
+
+    var explanation: some View {
+        Text(alert.explanation ?? tr("שימו לב!", "Attention!")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+    }
+
+    func timeText(_ time: String) -> some View {
+        Text(time).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+    }
+
+    func fitted(_ scale: SoundScale) -> some View {
+        let close = Text(tr("סגירה", "Close")).font(.headline.bold()).fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 2) {
+            if let heardWhileAway {
+                HStack(alignment: .top, spacing: 4) {
+                    timeText(heardWhileAway)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    close
+                }
             }
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        } else {
-            name.font(.title2).fixedSize(horizontal: false, vertical: true)
+            stackedName.dynamicTypeSize(scale.title)
+            if scale.separateClose {
+                explanation
+                close.padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+            } else if heardAt == nil {
+                HStack {
+                    explanation
+                    Spacer()
+                    close
+                }
+            } else if alert.explanation != nil {
+                explanation
+            }
+        }
+        .bold()
+        .dynamicTypeSize(scale.detail)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, scale.separateClose ? 12 : 5)
+        .fixedSize(horizontal: false, vertical: true)
+        .preference(key: AlarmSizeKey.self, value: heardAt == nil ? scale.title : .accessibility5)
+    }
+
+    private var fittedSound: some View {
+        let requested = heardAt == nil ? size : min(size, currentSize)
+        return SoundProposal(room: room) {
+            ViewThatFits(in: .vertical) {
+                ForEach(SoundScale.choices(at: requested, minimum: heardAt == nil ? .accessibility2 : .large), id: \.self) { scale in
+                    fitted(scale)
+                }
+            }
         }
     }
 
@@ -435,37 +520,8 @@ struct SoundAlertBanner: View {
         Button(action: onDismiss) {
             let close = Text(tr("סגירה", "Close")).font(.headline.bold()).padding(.horizontal, 12).padding(.vertical, 8)
             Group {
-                if let heardWhileAway {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .top, spacing: 4) {
-                            Text(heardWhileAway)
-                                .font(.subheadline)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            close.fixedSize()
-                        }
-                        stackedName
-                        if let explanation = alert.explanation {
-                            Text(explanation).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                } else if stackedWithDanger {
-                    VStack(alignment: .leading, spacing: 2) {
-                        stackedName
-                        HStack {
-                            Text(alert.explanation ?? tr("שימו לב!", "Attention!")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            Text(tr("סגירה", "Close")).font(.headline.bold())
-                        }
-                        .dynamicTypeSize(...DynamicTypeSize.large)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 5)
+                if heardAt != nil || alert.event.importance == .critical {
+                    fittedSound
                 } else {
                     BannerFrame { soundAndTime } close: { close }
                 }
@@ -485,7 +541,6 @@ struct SoundAlertBanner: View {
 /// with no hop, buzz or flash.
 struct AwaySoundBanner: View {
     let heard: AwaySound.Heard
-    var belowDanger = false
     let onDismiss: () -> Void
 
     private var time: String {
@@ -493,7 +548,7 @@ struct AwaySoundBanner: View {
     }
 
     var body: some View {
-        SoundAlertBanner(alert: heard.alert, heardAt: time, stackedWithDanger: belowDanger, onDismiss: onDismiss)
+        SoundAlertBanner(alert: heard.alert, heardAt: time, onDismiss: onDismiss)
             .accessibilityIdentifier("awaySoundBanner")
             .announcing("\(heard.alert.spokenName). \(SoundAlertBanner.heardWhileAway(at: time))", whenTurningTrue: true, alsoWhenFirstShown: true)
     }

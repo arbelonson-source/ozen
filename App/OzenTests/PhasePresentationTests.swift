@@ -8,6 +8,11 @@ import Testing
 @Suite("Status line")
 @MainActor
 struct PhasePresentationTests {
+    @Test func waitingApprovalInk() {
+        let phase = failure(EngineUnavailability(kind: .homeServerUnreachable, detail: HomeServer.waitingApproval))
+        let status = PhasePresentation(phase: phase, engine: .homeServer, interruptedBySystem: false)
+        #expect(status.warningInk == OzenPalette.amber)
+    }
     @Test("The Wi-Fi action names the first choice", arguments: UILanguage.allCases)
     func waitingAction(_ language: UILanguage) {
         Localization.$override.withValue(language) {

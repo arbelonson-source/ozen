@@ -42,8 +42,8 @@ struct SoundAlertReadingLayoutTests {
                 let alert = SoundAlert(event: event, confidence: 1, timestamp: 0)
                 let view = SoundAlertBanner(alert: alert, heardAt: "11:59 PM", onDismiss: {})
                     .environment(\.dynamicTypeSize, .accessibility5)
-                let host = UIHostingController(rootView: view)
                 for (available, height) in [(width, CGFloat(568)), (CGFloat(536), CGFloat(320))] {
+                    let host = UIHostingController(rootView: view.environment(\.soundBannerRoom, height - 80))
                     let size = host.sizeThatFits(in: CGSize(width: available, height: .infinity))
                     #expect(size.width <= available + 1)
                     #expect(size.height + 8 + 28 + 44 <= height, "\(language) \(event.name) \(size)")
@@ -71,6 +71,7 @@ extension SoundAlertReadingLayoutTests {
                     let type: DynamicTypeSize = largest ? .accessibility5 : .large
                     @MainActor func height<V: View>(_ view: V) -> CGFloat {
                         let root = view.environment(\.dynamicTypeSize, type)
+                            .environment(\.soundBannerRoom, screen - bar - 24 - font * 1.6 - 16)
                             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
                         return UIHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: .infinity)).height
                     }
@@ -79,28 +80,113 @@ extension SoundAlertReadingLayoutTests {
                         let total = height(VStack(spacing: 8) { first; second }.padding(.top, 8).padding(.bottom, 4))
                         let shown = BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font,
                                                        firstPastSoundBottom: pastFirst ? bottom : nil,
-                                                       currentAlarmBottom: danger ? bottom : nil)
+                                                       currentAlarmBottom: pastFirst ? nil : bottom)
                         #expect(bottom <= shown + 0.5, "\(language) \(type) \(width) first \(bottom), strip \(shown)")
                         #expect(screen - shown - bar >= 24 + font * 1.6 - 0.01)
                         if !pastFirst && !danger {
-                            #expect(shown == BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font))
+                            #expect(shown >= BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font))
                         }
                     }
-                    let live = SoundAlertBanner(alert: current, stackedWithDanger: true, onDismiss: {})
+                    let live = SoundAlertBanner(alert: current, onDismiss: {})
                     let liveHeight = height(live.stackedName.padding(.horizontal, 16))
-                    let below = SoundAlertBanner(alert: past, heardAt: "11:59 PM", stackedWithDanger: true, onDismiss: {})
+                    let below = SoundAlertBanner(alert: current, heardAt: "11:59 PM", onDismiss: {})
                     let pastHeight = height(below.stackedName.padding(.horizontal, 16))
                     #expect(liveHeight >= pastHeight, "\(language) \(type) live \(liveHeight), past \(pastHeight)")
                     if largest {
-                        #expect(liveHeight > pastHeight)
+                        #expect(liveHeight == pastHeight)
                         let minimum = height(Text(smoke.name).font(.title2.bold()).dynamicTypeSize(.accessibility2).padding(.horizontal, 16))
                         #expect(liveHeight >= minimum)
                     }
                     check(live, pastFirst: false, danger: true)
-                    check(SoundAlertBanner(alert: past, stackedWithDanger: true, onDismiss: {}), pastFirst: false, danger: true)
-                    check(SoundAlertsNotWorkingBanner(compact: true, microphoneSilent: false, claim: { false })
+                    check(SoundAlertBanner(alert: past, onDismiss: {}), pastFirst: false, danger: true)
+                    check(SoundAlertsNotWorkingBanner(microphoneSilent: false, claim: { false })
                         .padding(.horizontal, 16), pastFirst: false)
                     check(SoundAlertBanner(alert: current, heardAt: "11:58 PM", onDismiss: {}), pastFirst: true)
+                }
+            }
+        }
+    }
+}
+
+extension SoundAlertReadingLayoutTests {
+    @Test(arguments: [UILanguage.english, .hebrew, .german, .russian])
+    func scalableAlerts(_ language: UILanguage) throws {
+        try Localization.$override.withValue(language) {
+            let event = try #require(SoundEventCatalog.event(for: "smoke_detector"))
+            let alert = SoundAlert(event: event, confidence: 1, timestamp: 0)
+            let bang = try #require(SoundEventCatalog.event(for: "gunshot_gunfire"))
+            let uncertain = SoundAlert(event: bang, confidence: 0.75, timestamp: 0)
+            let past = SoundAlertBanner(alert: alert, heardAt: "11:59", onDismiss: {})
+            let live = SoundAlertBanner(alert: alert, onDismiss: {})
+            let warning = SoundAlertsNotWorkingBanner(microphoneSilent: false, claim: { false })
+            for (w, h) in [(375, 647), (430, 875), (1024, 1320)] {
+                for side in [false, true] {
+                    let width = CGFloat(side ? h : w)
+                    let screen = CGFloat(side ? w : h)
+                    @MainActor func height<V: View>(_ v: V, _ size: DynamicTypeSize, room: CGFloat = .infinity) -> CGFloat {
+                        let root = v.environment(\.dynamicTypeSize, size).environment(\.soundBannerRoom, room)
+                            .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
+                        return UIHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: .infinity)).height
+                    }
+                    for view in [AnyView(warning), AnyView(past), AnyView(live)] {
+                        #expect(height(view, .accessibility5) > height(view, .large))
+                    }
+                    for type in [DynamicTypeSize.large, .accessibility5] {
+                        let bar: CGFloat = side ? 106 : (type == .large ? 192 : 263)
+                        let font: CGFloat = type == .large ? 30 : 64
+                        let room = BannerStrip.maximum(screen: screen, controlBar: bar, fontSize: font) - 16
+                        @MainActor func stack<V: View>(_ first: V, pastFirst: Bool) {
+                            let firstHeight = height(first, type, room: room)
+                            for count in 0...2 {
+                                let banners = VStack(spacing: 8) {
+                                    first
+                                    ForEach(0..<count, id: \.self) { _ in past }
+                                }.padding(.top, 8).padding(.bottom, 4)
+                                let total = height(banners, type, room: room)
+                                let shown = BannerStrip.height(banners: total, screen: screen, controlBar: bar, fontSize: font,
+                                    firstPastSoundBottom: pastFirst ? firstHeight + 8 : nil,
+                                    currentAlarmBottom: pastFirst ? nil : firstHeight + 8)
+                                #expect(shown >= firstHeight + 8 - 0.5)
+                                #expect(screen - bar - shown >= 24 + font * 1.6 - 0.01)
+                                if total > room + 17 { #expect(BannerStrip.isCutOff(banners: total, shown: shown)) }
+                            }
+                        }
+                        @MainActor func checkText<V: View>(_ v: V, chosen: DynamicTypeSize, constrained: Bool) {
+                            let measured = height(v, chosen)
+                            if !constrained { #expect(measured == height(v, type)) }
+                            if type == .accessibility5 && chosen > .large { #expect(measured > height(v, .large)) }
+                        }
+                        @MainActor func sound(_ banner: SoundAlertBanner) -> SoundScale {
+                            let current = banner.heardAt == nil
+                            let choices = SoundScale.choices(at: type, minimum: current ? .accessibility2 : .large)
+                            let fit = choices.first { height(banner.fitted($0), type) <= room } ?? choices.last!
+                            let constrained = height(banner.fitted(choices[0]), type) > room
+                            #expect(abs(height(banner, type, room: room) - height(banner.fitted(fit), type)) <= 1)
+                            checkText(banner.stackedName, chosen: fit.title, constrained: constrained)
+                            checkText(banner.explanation, chosen: fit.detail, constrained: constrained)
+                            if let time = banner.heardWhileAway {
+                                checkText(banner.timeText(time), chosen: fit.detail, constrained: constrained)
+                            } else { #expect(fit.title >= min(type, .accessibility2)) }
+                            return fit
+                        }
+                        let now = sound(live)
+                        _ = sound(past)
+                        let below = past.environment(\.currentAlarmSize, now.title)
+                        let expected = height(past, now.title, room: room)
+                        #expect(height(below, type, room: room) == expected)
+                        #expect(height(live.stackedName, now.title) >= height(past.stackedName, now.title))
+                        _ = sound(SoundAlertBanner(alert: uncertain, onDismiss: {}))
+                        _ = sound(SoundAlertBanner(alert: uncertain, heardAt: "11:59", onDismiss: {}))
+                        let sizes = SoundScale.choices(at: type, minimum: .large, together: true)
+                        let selected = sizes.first { height(warning.message, $0.title) <= room }?.title ?? .large
+                        let constrained = height(warning.message, type) > room
+                        #expect(abs(height(warning, type, room: room) - height(warning.message, selected)) <= 1)
+                        checkText(warning.heading, chosen: selected, constrained: constrained)
+                        checkText(warning.explanation, chosen: selected, constrained: constrained)
+                        stack(live, pastFirst: false)
+                        stack(past, pastFirst: true)
+                        stack(warning, pastFirst: false)
+                    }
                 }
             }
         }
