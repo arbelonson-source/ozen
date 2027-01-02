@@ -87,7 +87,7 @@ struct PhasePresentationTests {
             Localization.$override.withValue(language) {
                 let stuck = PhasePresentation(phase: .listening, engine: nil, interruptedBySystem: interrupted, microphoneReply: .stuck)
                 #expect(stuck.action == (interrupted ? .resume : .retry))
-                #expect(stuck.detail?.contains("Ozen") == true)
+                #expect(stuck.detail?.contains(language == .hebrew ? "אוזן" : "Ozen") == true)
                 #expect((stuck.title == "The microphone isn’t responding") == (language == .english))
             }
         }
