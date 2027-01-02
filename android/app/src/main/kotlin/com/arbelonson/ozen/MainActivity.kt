@@ -1413,7 +1413,8 @@ private fun CaptionScreen(
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
-    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical
+    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical ||
+        state.missedSounds.any { it.alert.event.importance == SoundEvent.Importance.Critical }
     val lineRoom = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
         // With nonlinear font scaling the glyphs can exceed the requested line height.
         with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
@@ -1479,7 +1480,7 @@ private fun CaptionScreen(
                     // time. An older banner, kept up by TalkBack, stays
                     // beside it instead of hiding it, as on the iPhone.
                     ArrivingBanner(shownSound?.takeIf { shown -> state.missedSounds.none { it.alert.id == shown.id } }) { alert ->
-                        SoundAlertBanner(alert) {
+                        SoundAlertBanner(alert, bannerRoom) {
                             shownSound = null
                             onDismissSound(alert.id)
                         }
@@ -1494,7 +1495,7 @@ private fun CaptionScreen(
                     // banner, the most important first, so a baby crying
                     // isn't lost behind the doorbell that came after it.
                     ArrivingMissedSounds(state.missedSounds) { missed ->
-                        MissedSoundBanner(missed) {
+                        MissedSoundBanner(missed, bannerRoom) {
                             // Closing it closes that sound: its plain banner,
                             // kept behind it, came back without the time.
                             if (shownSound?.id == missed.alert.id) {
