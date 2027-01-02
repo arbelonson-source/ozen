@@ -115,7 +115,7 @@ object NightAlerts {
     }
 
     fun dndText(through: Boolean, alarmsAllowed: Boolean, phoneLabel: (String) -> String? = { null }, alarmsSilent: Boolean = false): String {
-        if (through) return tr("פעיל", "On")
+        if (through) return tr("התראות על סכנה שמופעלות באוזן יכולות להגיע גם ב״נא לא להפריע״.", "Danger alerts that are switched on can come through Do Not Disturb.")
         val override = label(SystemLabels.OVERRIDE_DND, tr("התעלמות ממצב 'נא לא להפריע'", "Override Do Not Disturb"), phoneLabel)
         return if (!alarmsAllowed && alarmsSilent) {
             tr(
@@ -130,7 +130,7 @@ object NightAlerts {
                 listOf(override),
             )
         } else {
-            tr("להפעיל: %1", "Turn on: %1", listOf(override))
+            tr("ב״נא לא להפריע״ התראות על סכנה עלולות להישאר שקטות. אפשרו להתראות ״חירום״ של אוזן לעקוף את ״נא לא להפריע״: בדף שייפתח הפעילו את ״%1״.", "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.", listOf(override))
         }
     }
 

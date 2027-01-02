@@ -192,7 +192,9 @@ class CardsWaitForAlertsDeviceTest {
         val throughBefore = AlertNotifier.alarmsOverrideDoNotDisturb
         val warningBefore = AlertNotifier.emergencyWarning
         val off = NightStartCheck.text(NightStartCheck.Problem.OffInOzen)
-        val blocked = NightStartCheck.text(NightStartCheck.Problem.NotificationsOff)
+        val blocked = "Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off."
+        val postableBefore = AlertNotifier.alarmsPostable
+        AlertNotifier.alarmsPostable = { true }
         val activity = compose.activity
         try {
             NightAlerts.batteryExempt = { true }
@@ -219,7 +221,27 @@ class CardsWaitForAlertsDeviceTest {
             }
             compose.onNodeWithText(blocked).assertIsDisplayed()
             compose.onNodeWithText(off).assertDoesNotExist()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            fun resume(postable: Boolean) {
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                AlertNotifier.alarmsPostable = { postable }
+                AlertNotifier.alarmsAllowed = { postable }
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                compose.waitForIdle()
+            }
+            resume(false)
+            val all = "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger."
+            compose.onNodeWithText(all).assertIsDisplayed()
+            compose.onNode(hasContentDescription("Open the phone’s settings: $all")).assertExists()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            resume(false)
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+            resume(true)
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+            resume(false)
+            compose.onNodeWithText(all).assertIsDisplayed()
         } finally {
+            AlertNotifier.alarmsPostable = postableBefore
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
             AlertNotifier.alarmsOverrideDoNotDisturb = throughBefore

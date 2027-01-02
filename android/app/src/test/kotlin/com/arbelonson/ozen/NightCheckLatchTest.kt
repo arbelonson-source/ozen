@@ -1,10 +1,24 @@
 package com.arbelonson.ozen
 
+import com.arbelonson.ozen.NightStartCheck.Problem
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NightCheckLatchTest {
+    @Test
+    fun restoringEmergencyAlertsDoesNotReopenForAnUncoveredRingerWarning() {
+        val latch = NightCheckLatch()
+        val regular = listOf(Problem.RegularNotificationsOff, Problem.PhoneSilent)
+        val all = listOf(Problem.NotificationsOff)
+        assertTrue(latch.claim(found = regular, ringer = Problem.PhoneSilent))
+        assertTrue(latch.claim(found = all))
+        assertFalse(latch.claim(found = all))
+        assertFalse(latch.claim(found = regular, ringer = Problem.PhoneSilent))
+        assertFalse(latch.claim(found = regular, ringer = Problem.PhoneSilent))
+        assertTrue(latch.claim(found = all))
+    }
+
     @Test
     fun `turning away alerts off during the night warns once per change`() {
         val latch = NightCheckLatch()

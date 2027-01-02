@@ -186,7 +186,7 @@ private fun LetAlarmsThroughDoNotDisturb() {
     SettingsGroup(dividerInset = 16.dp) {
         item { SettingRow(tr("התראות חירום גם ב״נא לא להפריע״", "Emergency alerts in Do Not Disturb"), onClick = { AlertNotifier.openAlarmSettings(context) }, trailing = { com.arbelonson.ozen.ui.Chevron() }) }
     }
-    Footnote(NightAlerts.dndText(through = false, alarmsAllowed = true, phoneLabel = { SystemLabels.lookup(context, it) }))
+    Footnote(tr("ב״נא לא להפריע״ התראות על סכנה עלולות להישאר שקטות. הקישו למעלה ואפשרו להתראות ״חירום״ של אוזן לעקוף את ״נא לא להפריע״.", "In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb."))
 }
 
 /**
