@@ -79,7 +79,7 @@ class StoppedCaptionsNoticeReasonTest {
     fun `when the phone refuses to let Ozen listen the notice says what to tap`() {
         val content = StoppedCaptionsNotice.content(StoppedCaptionsNotice.Cause.EndedByPhone)
         assertEquals(
-            tr("הטלפון לא איפשר לאוזן להאזין. לחצו על התחלת כתוביות כדי לנסות שוב.", "The phone wouldn’t let Ozen listen. Tap Start captions to try again."),
+            tr("הטלפון לא איפשר לאוזן להאזין. הקישו על ״התחלת כתוביות״ כדי לנסות שוב.", "The phone wouldn’t let Ozen listen. Tap Start captions to try again."),
             content.body,
         )
     }

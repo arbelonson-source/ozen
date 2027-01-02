@@ -8,10 +8,10 @@ for iPhone and iPad (iOS or iPadOS 17 or later), or follow
 Android 8 or later.
 
 This guide covers App Store version 0.4.4 and
-[GitHub build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132).
+[GitHub build 133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
 Check **Settings → About → Version** in Ozen. On iPhone and iPad,
-you’ll see `0.4.4 (132.20.1)` for the App Store release or `0.4.3 (132)`
-for the GitHub download. Android shows `0.4.132`. If you installed
+you’ll see `0.4.4 (132.20.1)` for the App Store release or `0.4.5 (133)`
+for the GitHub download. Android shows `0.4.133`. If you installed
 Ozen from an app store, update it there.
 
 **Android build 129 (`0.4.129`) can close at startup.**
@@ -353,11 +353,11 @@ On iPhone or iPad, open **Settings** and tap **Previous conversations**
   History is empty. You can also use **Delete all** if none of the
   conversations open. This also deletes any new conversations.
 - To remove just one conversation, open it and choose **Delete**. This
-  leaves any sound clips you saved when marking a problem. You can
+  leaves, in versions before 0.4.5, any sound clips you saved when marking a problem. You can
   [delete those clips separately](privacy.md#how-to-delete-each-thing)
   in **Settings → Diagnostics → Sound from marked problems**.
-- **In development.** Deleting one conversation also deletes the sound
-  clips from problems marked in it. Clips saved by earlier versions stay.
+- From 0.4.5, deleting one conversation also deletes the sound clips
+  from problems marked in it. Clips saved by earlier versions stay.
 
 **Recordings and times**
 

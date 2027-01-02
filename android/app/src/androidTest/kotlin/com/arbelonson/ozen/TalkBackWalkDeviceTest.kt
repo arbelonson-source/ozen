@@ -430,7 +430,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
             val alert = SoundAlert(event = monoxide, confidence = 0.9, timestamp = heardAt)
             compose.runOnUiThread { app.captions.pipeline.onSoundAlert?.invoke(alert) }
             compose.waitUntil(10_000) { said.isNotEmpty() }
-            val name = if (rightToLeft) "גלאי פחמן חד-חמצני" else "Carbon monoxide alarm"
+            val name = if (rightToLeft) "גלאי פחמן חד־חמצני" else "Carbon monoxide alarm"
             assertEquals(listOf((if (rightToLeft) "שימו לב! " else "Attention! ") + name), said.toList())
             compose.runOnUiThread { CaptionState.sound(alert) }
             waitFor(name)

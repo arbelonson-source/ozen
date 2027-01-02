@@ -263,7 +263,7 @@ struct OnboardingView: View {
             EngineCard(
                 title: viewModel.settings.spokenLanguage == .hebrew ? tr("עברית מדויקת (מומלץ)", "Accurate Hebrew (recommended)") : tr("מדויק (מומלץ)", "Accurate (recommended)"),
                 destination: viewModel.settings.voiceDestination(.whisperKit),
-                subtitle: tr("הורדה חד־פעמית של קובץ בגודל של כ־%1 ב־Wi‑Fi, ואחריה כמה דקות של הכנה לטלפון. מאותו רגע הכול עובד גם בלי אינטרנט.", "Downloads a file of about %1 once, over Wi‑Fi, and takes a few minutes to set it up for the phone. After that it works without the internet.", args: ["\(modelSizeText)"]),
+                subtitle: tr("הורדה חד־פעמית של קובץ בגודל של כ־%1 ב־Wi‑Fi, ואחריה כמה דקות של התאמה לטלפון. מאותו רגע הכול עובד גם בלי אינטרנט.", "Downloads a file of about %1 once, over Wi‑Fi, and takes a few minutes to set it up for the phone. After that it works without the internet.", args: ["\(modelSizeText)"]),
                 symbol: "sparkles",
                 selected: viewModel.settings.engine == .whisperKit
             ) {
@@ -468,7 +468,7 @@ struct OnboardingView: View {
                 if current.needsDownload {
                     Text(tr("זה עשוי לקחת כמה דקות", "It can take a few minutes") + " · " + tr("השאירו את האפליקציה פתוחה", "Leave the app open"))
                     if !viewModel.settings.allowCellularModelDownload {
-                        Text(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
+                        Text(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר בהגדרות הורדה גם בחבילת הגלישה.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
                             .font(.body)
                             .foregroundStyle(.secondary)
                     }

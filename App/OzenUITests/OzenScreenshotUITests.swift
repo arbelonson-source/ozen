@@ -2848,7 +2848,7 @@ extension OzenScreenshotUITests {
     }
 
     func testCarbonMonoxideAlertAtLargestText() throws {
-        for (language, name) in [("english", "Carbon monoxide alarm"), ("hebrew", "גלאי פחמן חד-חמצני")] {
+        for (language, name) in [("english", "Carbon monoxide alarm"), ("hebrew", "גלאי פחמן חד־חמצני")] {
             let app = launchNewPiece(language, ["-uiTestAwaySound", "carbon_monoxide_alarm"])
             let banner = app.descendants(matching: .any)["awaySoundBanner"]
             XCTAssertTrue(banner.waitForExistence(timeout: 20), "\(language): the carbon monoxide banner never appeared")

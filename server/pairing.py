@@ -193,7 +193,8 @@ def pairing_instructions(address, pin):
         scan = "Automatic pairing needs an encrypted address."
     manual = "For manual entry, choose Home computer under Transcription engine in Ozen's Settings."
     if pin or not encrypted:
-        manual += " Typing a plain home address sends sound and the pairing code without encryption."
+        manual += (" When you type a plain home address, Ozen 0.4.5 or later tries to encrypt the connection "
+                   "and asks before connecting without encryption. Earlier versions send sound and the pairing code unencrypted.")
     return PairingInstructions(scan, manual, show_code=True, show_qr=encrypted, funnel=funnel)
 
 

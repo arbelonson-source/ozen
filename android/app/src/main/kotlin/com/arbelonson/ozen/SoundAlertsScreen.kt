@@ -249,7 +249,7 @@ private fun CameraLightRows(soundsOn: Boolean, on: Boolean, onChange: (Boolean) 
     if (available) {
         Footnote(
             tr(
-                "בזמן שאוזן מאזינה והטלפון נעול או שאוזן לא מוצגת על המסך, פנס המצלמה מהבהב כ־10 שניות כשיש התראה על צליל חירום או צליל חשוב: הבהובים ארוכים במקרה חירום, ושניים קצרים לדלת. בשעות השקטות הפנס מהבהב רק במקרה חירום. עובד הכי טוב כשהטלפון מונח עם המסך כלפי מטה. ההבהוב עלול להעיר גם אנשים אחרים בחדר.",
+                "בזמן שאוזן מאזינה והטלפון נעול או שאוזן לא מוצגת על המסך, פנס המצלמה מהבהב כ־10 שניות כשיש התראה על צליל חירום או צליל חשוב: הבהובים ארוכים במקרה חירום, ושניים קצרים לדלת. בשעות השקט הפנס מהבהב רק במקרה חירום. עובד הכי טוב כשהטלפון מונח עם המסך כלפי מטה. ההבהוב עלול להעיר גם אנשים אחרים בחדר.",
                 "While Ozen is listening and the phone is locked or Ozen isn’t on screen, the camera light blinks for about 10 seconds when an emergency or important sound alerts: long flashes for an emergency, two short ones for the door. During quiet hours, only emergencies flash. Works best with the phone face down. The light can wake others in the room too.",
             ),
         )

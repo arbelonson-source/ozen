@@ -3,6 +3,7 @@ package com.arbelonson.ozen
 import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HomeServerGuideTest {
@@ -12,16 +13,17 @@ class HomeServerGuideTest {
         assertTrue(heading.startsWith("Scan the QR code"), heading)
         val scan = body.indexOf("camera or QR scanner")
         val check = body.indexOf("connect only if the name or address matches")
-        val typing = body.indexOf("Typing a plain home address sends sound without encryption")
+        val typing = body.indexOf("The address and pairing code are below the square")
         assertTrue(scan >= 0 && check > scan && typing > check, body)
         assertTrue("Ozen - pair a phone" in body, body)
+        assertFalse("without encryption" in body, "Ozen asks before it connects without encryption: $body")
     }
 
     @Test
-    fun `the Hebrew guide offers the camera and warns about typing the address`() = Localization.withLanguage(UILanguage.Hebrew) {
+    fun `the Hebrew guide offers the camera and no longer says that a typed address is never encrypted`() = Localization.withLanguage(UILanguage.Hebrew) {
         val (heading, body) = HomeServerGuide.steps[3]
         assertTrue("לסרוק" in heading, heading)
-        assertTrue("המצלמה" in body && "בלי הצפנה" in body, body)
+        assertTrue("המצלמה" in body && "בלי הצפנה" !in body, body)
     }
 
     @Test

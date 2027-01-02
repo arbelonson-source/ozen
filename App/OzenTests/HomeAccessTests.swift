@@ -77,7 +77,7 @@ struct HomeAccessTests {
         var result: HomeServerCheck?
         let check = Task { result = HomeServerCheck(availability: await engine.checkAvailability(languageCode: "en"), seconds: 0) }
         defer { check.cancel() }
-        #expect(await eventually(within: .seconds(4)) { result != nil || access.question != nil })
+        #expect(await eventually { result != nil || access.question != nil })
         #expect(access.question == nil)
         #expect(result == .unreachable)
         #expect(await computer.attempts.isEmpty)

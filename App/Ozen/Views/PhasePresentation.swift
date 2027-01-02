@@ -62,7 +62,10 @@ struct PhasePresentation {
         }
     }
 
+    private(set) var waitingForApproval = false
+
     var warningInk: Color {
+        if waitingForApproval { return OzenPalette.amber }
         if action == .resume || action == .stopSpeaking { return OzenPalette.secondary }
         if tint == .red || (!isBusy && (action == .openEngineSettings || action == .openBackupSettings || action == .retry)) {
             return OzenPalette.danger
@@ -165,15 +168,15 @@ struct PhasePresentation {
             let (title, next): (String, String?) = switch microphoneReply {
             case .trying: (tr("מפעילים את המיקרופון", "Starting the microphone"), nil)
             case .busy: (tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
-                         tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again."))
+                         tr("סיימו את השיחה או סגרו את האפליקציה האחרת, והקישו שוב", "End the call or close that app, then tap again."))
             case .stuck: (tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
-                          tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."))
+                          tr("סגרו את אוזן לגמרי ופתחו אותה שוב", "Close Ozen completely, then open it again."))
             }
             // While the phone speaks or records, a tap on "Try again" for
             // sounds does nothing; taking the microphone back does.
             let sounds = soundsOnlyRequested && !soundsOnly && !pausedForSpeech && !pausedForRecording
             self.init(
-                title: sounds ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app") : title,
+                title: sounds ? tr("ההתראות על צלילים מושהות בגלל שיחת טלפון או אפליקציה אחרת", "Sound alerts paused for a call or another app") : title,
                 detail: sounds ? [title, next].compactMap { $0 }.joined(separator: ". ") : next,
                 systemImage: "phone.fill",
                 tint: .orange,
@@ -188,7 +191,7 @@ struct PhasePresentation {
            phase == .idle || phase == .paused || phase.isListening {
             self.init(
                 title: interruptedBySystem
-                    ? tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app")
+                    ? tr("ההתראות על צלילים מושהות בגלל שיחת טלפון או אפליקציה אחרת", "Sound alerts paused for a call or another app")
                     : tr("ההתראות על צלילים מופעלות מחדש", "Sound alerts are starting again"),
                 detail: interruptedBySystem
                     ? tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free")
@@ -215,7 +218,7 @@ struct PhasePresentation {
             // if the call is actually still going, iOS just refuses again
             // and she stays safely paused.
             self.init(
-                title: tr("הכתוביות מושהות בגלל שיחה או אפליקציה אחרת", "Captions paused for a call or another app"),
+                title: tr("הכתוביות מושהות בגלל שיחת טלפון או אפליקציה אחרת", "Captions paused for a call or another app"),
                 detail: tr("הכתוביות ימשיכו לבד כשהמיקרופון יתפנה · הקישו כדי לנסות עכשיו", "They’ll continue on their own once the microphone is free · Tap to try now"),
                 systemImage: "phone.fill",
                 tint: .orange,
@@ -231,9 +234,9 @@ struct PhasePresentation {
             // the transcription's, which can run the phone out of memory.
             self.init(
                 title: soundAlertsPaused
-                    ? tr("הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
+                    ? tr("הכתוביות וההתראות על צלילים מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
                     : tr("הכתוביות מושהות בזמן שהקלטה הופכת לטקסט", "Captions are paused while a recording is turned into text"),
-                detail: tr("הן יחזרו לבד כשהיא תסתיים", "They come back when it’s done"),
+                detail: tr("הן יחזרו מעצמן כשההמרה לטקסט תסתיים", "They come back when it’s done"),
                 systemImage: "pause.circle.fill",
                 tint: .orange,
                 action: .none
@@ -580,6 +583,7 @@ struct PhasePresentation {
             )
         case .homeServerUnreachable where engineFailure?.detail == HomeServer.waitingApproval:
             self.init(title: HomeServer.waitingText(), detail: nil, systemImage: "desktopcomputer", tint: .orange, action: .openEngineSettings)
+            waitingForApproval = true
         case .homeServerUnreachable where HomeServer.missingAddress(engineFailure):
             self.init(
                 title: HomeServer.rejectionTitle(detail: engineFailure?.detail),

@@ -125,11 +125,11 @@ class PhasePresentation private constructor(
         /** Sound alerts are paused with the captions for a recording only when no microphone is listening for sounds meanwhile. */
         private fun pausedForARecording(soundAlertsPaused: Boolean) = PhasePresentation(
             title = if (soundAlertsPaused) {
-                tr("הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
+                tr("הכתוביות וההתראות על צלילים מושהות בזמן שהקלטה הופכת לטקסט", "Captions and sound alerts are paused while a recording is turned into text")
             } else {
                 tr("הכתוביות מושהות בזמן שהקלטה הופכת לטקסט", "Captions are paused while a recording is turned into text")
             },
-            detail = tr("הן יחזרו לבד כשהיא תסתיים", "They come back when it’s done"),
+            detail = tr("הן יחזרו מעצמן כשההמרה לטקסט תסתיים", "They come back when it’s done"),
             systemImage = "pause.circle.fill",
             tint = PhaseTint.Attention,
         )
@@ -178,7 +178,7 @@ class PhasePresentation private constructor(
                 if (microphoneReply == MicrophoneReply.Stuck) {
                     return PhasePresentation(
                         title = tr("המיקרופון לא מגיב", "The microphone isn’t responding"),
-                        detail = tr("סגרו את Ozen לגמרי ופתחו שוב", "Close Ozen completely, then open it again."),
+                        detail = tr("סגרו את אוזן לגמרי ופתחו אותה שוב", "Close Ozen completely, then open it again."),
                         systemImage = "phone.fill",
                         tint = PhaseTint.Attention,
                         action = Action.Retry,
@@ -187,7 +187,7 @@ class PhasePresentation private constructor(
                 val trying = microphoneReply == MicrophoneReply.Trying
                 return PhasePresentation(
                     title = if (trying) tr("מפעילים את המיקרופון", "Starting the microphone") else tr("אפליקציה אחרת עדיין משתמשת במיקרופון", "Another app still has the microphone"),
-                    detail = if (trying) null else tr("סיימו את השיחה או סגרו את האפליקציה ונסו שוב בלחיצה", "End the call or close that app, then tap again."),
+                    detail = if (trying) null else tr("סיימו את השיחה או סגרו את האפליקציה האחרת, והקישו שוב", "End the call or close that app, then tap again."),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
                     action = Action.Retry,
@@ -202,7 +202,7 @@ class PhasePresentation private constructor(
             val onlySounds = soundsOnly && !pausedForSpeech && (phase == PipelinePhase.Idle || phase == PipelinePhase.Paused)
             if (onlySounds && interruptedBySystem) {
                 return PhasePresentation(
-                    title = tr("ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת", "Sound alerts paused for a call or another app"),
+                    title = tr("ההתראות על צלילים מושהות בגלל שיחת טלפון או אפליקציה אחרת", "Sound alerts paused for a call or another app"),
                     detail = tr("הן ימשיכו לבד כשהמיקרופון יתפנה", "They’ll continue on their own once the microphone is free"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,
@@ -234,7 +234,7 @@ class PhasePresentation private constructor(
                 // actually still going, the system just refuses again and the
                 // captions stay safely paused.
                 return PhasePresentation(
-                    title = tr("הכתוביות מושהות בגלל שיחה או אפליקציה אחרת", "Captions paused for a call or another app"),
+                    title = tr("הכתוביות מושהות בגלל שיחת טלפון או אפליקציה אחרת", "Captions paused for a call or another app"),
                     detail = tr("הכתוביות ימשיכו לבד כשהמיקרופון יתפנה · הקישו כדי לנסות עכשיו", "They’ll continue on their own once the microphone is free · Tap to try now"),
                     systemImage = "phone.fill",
                     tint = PhaseTint.Attention,

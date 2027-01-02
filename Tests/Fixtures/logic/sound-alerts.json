@@ -3,7 +3,7 @@
  "catalog": [
   {"identifier": "civil_defense_siren", "importance": 3, "sameSoundAs": "civil_defense_siren", "systemImage": "light.beacon.max.fill", "hebrew": "אזעקה", "english": "Air raid siren"},
   {"identifier": "smoke_detector", "importance": 3, "sameSoundAs": "smoke_detector", "systemImage": "flame.fill", "hebrew": "גלאי עשן", "english": "Smoke detector"},
-  {"identifier": "carbon_monoxide_alarm", "importance": 3, "sameSoundAs": "carbon_monoxide_alarm", "systemImage": "carbon.monoxide.cloud.fill", "hebrew": "גלאי פחמן חד-חמצני", "english": "Carbon monoxide alarm"},
+  {"identifier": "carbon_monoxide_alarm", "importance": 3, "sameSoundAs": "carbon_monoxide_alarm", "systemImage": "carbon.monoxide.cloud.fill", "hebrew": "גלאי פחמן חד־חמצני", "english": "Carbon monoxide alarm"},
   {"identifier": "fire", "importance": 3, "sameSoundAs": "fire", "systemImage": "flame", "hebrew": "אש", "english": "Fire"},
   {"identifier": "siren", "importance": 3, "sameSoundAs": "siren", "systemImage": "light.beacon.max", "hebrew": "סירנה", "english": "Siren"},
   {"identifier": "ambulance_siren", "importance": 3, "sameSoundAs": "ambulance_siren", "systemImage": "cross.case.fill", "hebrew": "סירנת אמבולנס", "english": "Ambulance siren"},

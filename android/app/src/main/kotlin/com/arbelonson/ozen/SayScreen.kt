@@ -297,7 +297,7 @@ internal fun SayScreen(
                         }
                         if (phrases.isNotEmpty()) {
                             Text(
-                                tr("לחיצה על משפט מאפשרת להזיז אותו או למחוק אותו.", "Tap a phrase to move it or delete it."),
+                                tr("הקשה על משפט מאפשרת להזיז אותו או למחוק אותו.", "Tap a phrase to move it or delete it."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp),

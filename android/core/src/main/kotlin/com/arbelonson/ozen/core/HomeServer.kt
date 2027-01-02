@@ -547,7 +547,7 @@ class HomeServerPairing private constructor(val address: String, val code: Strin
             )
         } else {
             tr(
-                "הקישור הזה שולח את הקול לכתוביות למחשב %1. התחברו רק אם סרקתם אותו עכשיו בדף הצימוד של מחשב שלכם או של המשפחה, והדף מציג את אותו השם.",
+                "הקישור הזה שולח את הקול למחשב %1, שיוצר ממנו את הכתוביות. התחברו רק אם סרקתם אותו עכשיו בדף הצימוד של מחשב שלכם או של המשפחה, והדף מציג את אותו השם.",
                 "This link sends the sound for captions to the computer %1. Only connect if you just scanned it on the pairing page of your own or your family’s computer, and that page shows the same name.",
                 listOf(computerName),
                 language,
