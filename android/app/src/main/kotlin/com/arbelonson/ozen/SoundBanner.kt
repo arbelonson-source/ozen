@@ -8,6 +8,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +34,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +65,7 @@ private fun Modifier.dismissSound(onDismiss: () -> Unit): Modifier =
         }
 
 @Composable
-internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
+internal fun SoundAlertBanner(alert: SoundAlert, bannerRoom: Dp = Dp.Infinity, onDismiss: () -> Unit) {
     val critical = alert.event.importance == SoundEvent.Importance.Critical
     NoticeBanner(
         soundTone(alert.event.importance),
@@ -70,6 +75,7 @@ internal fun SoundAlertBanner(alert: SoundAlert, onDismiss: () -> Unit) {
             .dismissSound(onDismiss)
             .semantics { contentDescription = tr("התראה: %1", "Alert: %1", listOf(alert.spokenName)) },
         sound = true,
+        bannerRoom = bannerRoom,
         promoteDetail = critical,
     ) { SoundCloseLabel() }
 }
@@ -78,13 +84,13 @@ internal fun missedSoundNote(at: String) =
     TimeArticle.agreeing(tr("נשמע ב־%1, כשהאפליקציה לא הייתה על המסך", "Heard at %1, while the app wasn’t on the screen", listOf(at)), at)
 
 @Composable
-internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
+internal fun MissedSoundBanner(missed: MissedSound, bannerRoom: Dp = Dp.Infinity, onDismiss: () -> Unit) {
     val critical = missed.alert.event.importance == SoundEvent.Importance.Critical
     val note = missedSoundNote(missed.at)
     NoticeBanner(
         soundTone(missed.alert.event.importance),
         missed.alert.displayName,
-        listOfNotNull(if (critical) missed.at else note, missed.alert.explanation).joinToString("\n"),
+        listOfNotNull(note, missed.alert.explanation).joinToString("\n"),
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss)
@@ -93,6 +99,7 @@ internal fun MissedSoundBanner(missed: MissedSound, onDismiss: () -> Unit) {
             } else Modifier),
         promoteDetail = critical,
         sound = true,
+        bannerRoom = bannerRoom,
     ) { SoundCloseLabel() }
 }
 
@@ -133,6 +140,7 @@ internal fun NoticeBanner(
     modifier: Modifier = Modifier,
     promoteDetail: Boolean = false,
     sound: Boolean = false,
+    bannerRoom: Dp = Dp.Infinity,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -146,6 +154,9 @@ internal fun NoticeBanner(
         tone == NoticeTone.Warning -> OzenColors.statusWarn(dark)
         else -> colors.onSurface
     }
+    val titleStyle = (if (alarm) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+        .copy(fontWeight = FontWeight.Bold)
+    val measure = if (alarm) rememberTextMeasurer() else null
     val detailStyle = MaterialTheme.typography.bodyMedium.let { if (alarm) it.copy(fontWeight = FontWeight.Bold) else it }
     Box(
         modifier = Modifier.fillMaxWidth()
@@ -156,7 +167,30 @@ internal fun NoticeBanner(
     ) {
         Layout(content = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                WholeWordsText(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), content)
+                if (measure == null) {
+                    WholeWordsText(title, titleStyle, content)
+                } else {
+                    BoxWithConstraints {
+                        // The parent gives a long name the full row first. Keep the same
+                        // budget for a live name and its time-stamped counterpart.
+                        val released = MaterialTheme.typography.titleMedium
+                        val available = constraints.copy(minWidth = 0)
+                        val large = measure.measure(title, titleStyle, constraints = available)
+                        val overhead = if (large.lineCount > 1) OzenSpacing.MinTouch + 18.dp else 6.dp
+                        val room = with(LocalDensity.current) { (bannerRoom - overhead).roundToPx() }
+                        val style = if (large.size.height <= room && !large.breaksAWord()) titleStyle else {
+                            (21 downTo 16).firstNotNullOf { size ->
+                                val candidate = titleStyle.copy(
+                                    fontSize = size.sp,
+                                    lineHeight = androidx.compose.ui.unit.lerp(released.lineHeight, titleStyle.lineHeight, (size - 16) / 6f),
+                                )
+                                val result = measure.measure(title, candidate, constraints = available)
+                                candidate.takeIf { size == 16 || (result.size.height <= room && !result.breaksAWord()) }
+                            }
+                        }
+                        Text(title, Modifier.fillMaxWidth(), style = style, color = content)
+                    }
+                }
                 if (!promoteDetail && detail.isNotBlank()) WholeWordsText(detail, detailStyle, content)
             }
             if (promoteDetail) WholeWordsText(detail, detailStyle, content)
@@ -179,23 +213,30 @@ internal fun NoticeBanner(
             val inlineWidth = width - textStart - textEnd
             // Reflow before WholeWordsText has to shrink the longest word. At
             // large type keep the compact layout only if both lines fit in full.
-            val required = if (fontScale > LARGE_TEXT_FONT_SCALE) {
+            val required = if (measure != null) {
+                measure.measure(title, titleStyle, softWrap = false).size.width
+            } else if (fontScale > LARGE_TEXT_FONT_SCALE) {
                 words.maxIntrinsicWidth(Constraints.Infinity)
             } else {
                 words.minIntrinsicWidth(Constraints.Infinity)
             }
             val promptWidth = prompt?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
-            val stacked = maxOf(required, promptWidth) > inlineWidth
+            // A long explanation need not push a short alarm name or its time
+            // below Close. Let the explanation use the full row underneath.
+            val belowAction = alarm && required <= inlineWidth && promptWidth > inlineWidth
+            val stacked = !belowAction && maxOf(required, promptWidth) > inlineWidth
             val room = (if (stacked) width - 2 * page else inlineWidth).coerceAtLeast(0)
             val text = words.measure(Constraints(maxWidth = room))
             // On a tall alarm, use the empty space beside Close for
             // “Attention!” to keep it away from the scroll fade.
             val besideAction = stacked && prompt != null && promptWidth <= inlineWidth
-            val cue = prompt?.measure(Constraints(maxWidth = if (besideAction) inlineWidth else room))
+            val cue = prompt?.measure(Constraints(maxWidth = if (belowAction) width - 2 * page else if (besideAction) inlineWidth else room))
             val controlsHeight = maxOf(action?.height ?: 0, cue?.takeIf { besideAction }?.height ?: 0)
             val gap = 2.dp.roundToPx()
             val wordsHeight = text.height + if (cue != null && !besideAction) gap + cue.height else 0
-            val height = if (stacked) {
+            val height = if (belowAction) {
+                2 * top + maxOf(controlsHeight, text.height) + gap + requireNotNull(cue).height
+            } else if (stacked) {
                 top + controlsHeight + inset + wordsHeight + 12.dp.roundToPx()
             } else {
                 2 * top + maxOf(controlsHeight, wordsHeight)
@@ -205,7 +246,9 @@ internal fun NoticeBanner(
                 val x = if (stacked) page else textStart
                 val y = if (stacked) top + controlsHeight + inset else top + ((controlsHeight - wordsHeight) / 2).coerceAtLeast(0)
                 text.placeRelative(x, y)
-                if (cue != null && besideAction) {
+                if (belowAction) {
+                    cue?.placeRelative(x, top + maxOf(controlsHeight, text.height) + gap)
+                } else if (cue != null && besideAction) {
                     cue.placeRelative(textStart, top + (controlsHeight - cue.height) / 2)
                 } else {
                     cue?.placeRelative(x, y + text.height + gap)

@@ -242,6 +242,10 @@ class PhoneSoundDeviceTest {
 
     private fun choosePhoneSound(openPicker: Boolean = true) {
         if (openPicker) {
+            // A slow start can outlast the toolbar. Reveal it just as a listener would.
+            if (compose.onAllNodesWithText("Show the buttons").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithContentDescription("Show the buttons").performClick()
+            }
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithContentDescription("Choose microphone").performClick()
         }

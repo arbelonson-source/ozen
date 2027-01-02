@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.graphics.luminance
+import com.arbelonson.ozen.ui.OzenColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -263,7 +265,7 @@ internal fun ChannelNote(
     androidx.compose.material3.Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        contentColor = OzenColors.statusWarn(MaterialTheme.colorScheme.surfaceVariant.luminance() < 0.5f),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(
