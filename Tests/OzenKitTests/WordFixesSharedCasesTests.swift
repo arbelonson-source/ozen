@@ -40,21 +40,34 @@ struct WordFixesSharedCasesTests {
         let file = Self.file.deletingLastPathComponent().appendingPathComponent("moved-words.tsv")
         for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
             let fields = row.components(separatedBy: "\t")
-            var shown = fields[0], reading = fields[2]
+            var shown = fields[0], fixes: [WordFix] = []
             for edit in fields[1].components(separatedBy: ",") {
                 let parts = edit.components(separatedBy: ":")
-                let i = Int(parts[0])!
-                let fix = WordFix(heard: WordFixes.wordsOf(shown)[i], written: parts[1], picked: i...i, tappedLine: shown)
-                reading = WordFixes.applyingEdit(fix, to: reading, replaying: true)
+                let bounds = parts[0].split(separator: "-").map { Int($0)! }
+                let range = bounds.first! ... bounds.last!
+                let fix = WordFix(heard: FixWordForm.pickedText(range, words: WordFixes.wordsOf(shown)), written: parts[1], picked: range, tappedLine: shown)
+                fixes.append(fix)
                 shown = WordFixes.applyingEdit(fix, to: shown)
             }
-            #expect(reading == fields[3], "\(row)")
+            #expect(WordFixes.applyingEdits(fixes, to: fields[2]) == fields[3], "\(row)")
         }
     }
 
     @Test func missingWordBeforeAndAfterSave() {
         let fix = WordFix(heard: "15", written: "50", picked: 1...1, tappedLine: "take 15")
         #expect(WordFixes.applyingEdit(fix, to: "take") == "take")
-        #expect(WordFixes.applyingEdit(fix, to: "take", replaying: true) == "take 50")
+        #expect(WordFixes.applyingEdit(fix, to: "please take 15") == "please take 50")
+    }
+
+    @Test func longRevisedLine() {
+        let words = (0..<300).map { String($0) }
+        let fix = WordFix(heard: "150", written: "500", picked: 150...150, tappedLine: words.joined(separator: " "))
+        let reading = "please " + words.dropLast().joined(separator: " ")
+        let expected = reading.replacingOccurrences(of: " 150 ", with: " 500 ")
+        let start = Date()
+        for _ in 0..<20 {
+            #expect(WordFixes.applyingEdit(fix, to: reading) == expected)
+        }
+        print("alignment ms", Date().timeIntervalSince(start) * 50)
     }
 }

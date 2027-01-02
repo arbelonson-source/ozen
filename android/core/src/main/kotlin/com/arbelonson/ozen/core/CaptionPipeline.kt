@@ -4403,7 +4403,7 @@ class CaptionPipeline(
 
     private fun withHandFixes(segment: TranscriptSegment): TranscriptSegment {
         val fixes = handFixes[segment.id] ?: return segment
-        return segment.copy(text = fixes.fold(segment.text) { text, fix -> WordFixes.applyingEdit(fix, text, replaying = true) })
+        return segment.copy(text = WordFixes.applyingEdits(fixes, segment.text))
     }
 
     private fun upsert(shown: TranscriptSegment) {

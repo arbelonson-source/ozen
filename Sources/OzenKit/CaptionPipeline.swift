@@ -4653,7 +4653,7 @@ public final class CaptionPipeline {
     private func withHandFixes(_ segment: TranscriptSegment) -> TranscriptSegment {
         guard let fixes = handFixes[segment.id] else { return segment }
         var fixed = segment
-        fixed.text = fixes.reduce(segment.text) { WordFixes.applyingEdit($1, to: $0, replaying: true) }
+        fixed.text = WordFixes.applyingEdits(fixes, to: segment.text)
         return fixed
     }
 

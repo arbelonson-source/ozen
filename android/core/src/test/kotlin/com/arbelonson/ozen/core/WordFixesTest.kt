@@ -381,21 +381,33 @@ class WordFixesTest {
         for (row in file.readLines()) {
             val (line, edits, final, expected) = row.split('\t')
             var shown = line
-            var reading = final
+            val fixes = mutableListOf<WordFix>()
             for (edit in edits.split(',')) {
                 val (index, written) = edit.split(':')
-                val i = index.toInt()
-                val fix = WordFix(WordFixes.wordsOf(shown)[i], written, i..i, shown)
-                reading = WordFixes.applyingEdit(fix, reading, replaying = true)
+                val bounds = index.split('-').map { it.toInt() }
+                val range = bounds.first()..bounds.last()
+                val fix = WordFix(WordFixes.wordsOf(shown).slice(range).joinToString(" "), written, range, shown)
+                fixes.add(fix)
                 shown = WordFixes.applyingEdit(fix, shown)
             }
-            assertEquals(expected, reading, row)
+            assertEquals(expected, WordFixes.applyingEdits(fixes, final), row)
         }
     }
 
     @Test fun missingWordBeforeAndAfterSave() {
         val fix = WordFix("15", "50", 1..1, "take 15")
         assertEquals("take", WordFixes.applyingEdit(fix, "take"))
-        assertEquals("take 50", WordFixes.applyingEdit(fix, "take", replaying = true))
+        assertEquals("please take 50", WordFixes.applyingEdit(fix, "please take 15"))
+    }
+
+    @Test fun longRevisedLine() {
+        val words = (0 until 300).map { it.toString() }
+        val fix = WordFix("150", "500", 150..150, words.joinToString(" "))
+        val reading = "please " + words.dropLast(1).joinToString(" ")
+        val expected = reading.replace(" 150 ", " 500 ")
+        repeat(10) { assertEquals(expected, WordFixes.applyingEdit(fix, reading)) }
+        val start = System.nanoTime()
+        repeat(20) { assertEquals(expected, WordFixes.applyingEdit(fix, reading)) }
+        println("alignment ms " + (System.nanoTime() - start) / 20e6)
     }
 }

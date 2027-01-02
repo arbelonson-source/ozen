@@ -139,6 +139,37 @@ struct WordFixesReviewTests {
         #expect(await eventually { pipeline.segments[safe: 0]?.text == "Take 4 then 1 today" })
     }
 
+    @Test func newestWordsAfterPause() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
+        await pipeline.start(settings: AppSettings.default)
+        let id = UUID()
+        engine.emit(TranscriptToken(utteranceID: id, text: "take 2 now", isFinal: false, timestamp: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 })
+        pipeline.commitStaleSegments(now: 1_000_000)
+        let fix = WordFix(heard: "2", written: "5", picked: 1...1)
+        #expect(pipeline.correctWord(inSegment: id, with: fix) == "take 5 now")
+        let final = "do not take any now"
+        engine.emit(TranscriptToken(utteranceID: id, text: final, isFinal: true, timestamp: 1_002))
+        #expect(await eventually { pipeline.segments.first?.text == final })
+        let lines = pipeline.segments
+        let texts = [final]
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TranscriptHistoryStore(directoryURL: dir)
+        let record = TranscriptSessionRecord(
+            id: UUID(), startedAt: 100, endedAt: 200, engine: .whisperKit, modelVariant: nil, inputName: "Mic",
+            segments: lines.map {
+                SavedSegment(id: $0.id, text: $0.text, speakerName: nil, speakerClusterID: $0.speakerClusterID,
+                             startTimestamp: $0.startTimestamp, isCommitted: $0.isCommitted)
+            }
+        )
+        #expect(try store.save(record))
+        let saved = try #require(store.load(id: record.id))
+        #expect(saved.segments.map(\.text) == texts)
+    }
+
     @Test func tappedDosesMoveWithTheWords() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
