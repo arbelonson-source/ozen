@@ -375,11 +375,12 @@ class EngineSettings(
         addressDraft: String,
         pairingCodeDraft: String = "",
         target: AppSettings = settings.current.value,
+        stillCurrent: () -> Boolean = { true },
         onStored: (EntriesStored) -> Unit = {},
     ): HomeServerCheck? {
         if (addressDraft.isNotEmpty() && HomeServer.url(addressDraft) == null) return null
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
-        onStored(stored)
+        if (stillCurrent()) onStored(stored)
         if (!stored.codeKept) return null
         val check = checkHomeComputer()
         // A saved code that would not open may open by now, and the test may just have used it:
