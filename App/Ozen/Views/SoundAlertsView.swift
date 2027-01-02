@@ -87,7 +87,8 @@ struct SoundAlertsView: View {
     }
 
     private var notificationSection: some View {
-        let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences)
+        let advice = Self.focusAdvice(for: viewModel.soundAlertPreferences,
+                                      canNotify: viewModel.notifyWhenInBackground && viewModel.notificationReach?.allowed == true)
         return Section {
             if viewModel.notifyWhenInBackground, let reach = viewModel.notificationReach, reach != .full,
                let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -115,9 +116,9 @@ struct SoundAlertsView: View {
         }
     }
 
-    static func focusAdvice(for preferences: SoundAlertPreferences) -> String? {
-        guard NightAlertsChecklist.warning(preferences) == nil else { return nil }
-        return tr("בהגדרות ← ריכוז, גם ב״שינה״ וגם ב״נא לא להפריע״: הקישו על ״יישומים״ והוסיפו את אוזן, כדי שאזעקת עשן עדיין תעיר אתכם.", "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.")
+    static func focusAdvice(for preferences: SoundAlertPreferences, canNotify: Bool) -> String? {
+        guard let example = NightAlertsChecklist.focusExample(preferences, canNotify: canNotify) else { return nil }
+        return tr("כדי לקבל התראות כמו ״%1״, בהגדרות ← ריכוז, אפשרו לאוזן לשלוח התראות ב״שינה״ וב״נא לא להפריע״.", "In Settings > Focus, allow Ozen in Sleep and Do Not Disturb for alerts like %1.", args: ["\(example.name)"])
     }
 
     private func soundGroup(_ importance: SoundEvent.Importance, events: [SoundEvent]) -> some View {

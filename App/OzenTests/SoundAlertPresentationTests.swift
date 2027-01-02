@@ -26,11 +26,11 @@ struct SoundAlertPresentationTests {
     @Test("Focus advice follows the night alerts link when sound alerts are turned off and back on")
     func focusAdviceRequiresSoundAlerts() throws {
         var preferences = SoundAlertPreferences(isEnabled: true)
-        let advice = try #require(SoundAlertsView.focusAdvice(for: preferences))
+        let advice = try #require(SoundAlertsView.focusAdvice(for: preferences, canNotify: true))
         preferences.isEnabled = false
-        #expect(SoundAlertsView.focusAdvice(for: preferences) == nil)
+        #expect(SoundAlertsView.focusAdvice(for: preferences, canNotify: true) == nil)
         preferences.isEnabled = true
-        #expect(SoundAlertsView.focusAdvice(for: preferences) == advice)
+        #expect(SoundAlertsView.focusAdvice(for: preferences, canNotify: true) == advice)
     }
 
     @Test("A silent group hides both the sensitivity offer and the saved undo action")
@@ -76,5 +76,49 @@ struct SoundAlertPresentationTests {
                 #expect(abs(narrow.height - wide.height) <= 1)
             }
         }
+    }
+}
+
+extension SoundAlertPresentationTests {
+    @Test func shortWindowKeepsAlarm() {
+        let shown = BannerStrip.height(banners: 400, screen: 240, controlBar: 116, fontSize: 64, currentAlarmBottom: 92, minimumAlarm: 92)
+        #expect(shown >= 92)
+        let both = BannerStrip.height(banners: 400, screen: 340, controlBar: 116, fontSize: 64,
+                                      firstPastSoundBottom: 180, minimumAlarm: 92)
+        #expect(both >= 92 && 340 - both - 116 >= 126.39)
+        #expect(BannerStrip.height(banners: 400, screen: 240, controlBar: 116, fontSize: 64, currentAlarmBottom: 92) == 0)
+    }
+
+    @Test func partialMuteKeepsFocusAdvice() {
+        var sounds = SoundAlertPreferences(isEnabled: true)
+        sounds.setMuted("glass_breaking", true)
+        let smoke = SoundEventCatalog.event(for: "smoke_detector")!
+        #expect(SoundAlertsView.focusAdvice(for: sounds, canNotify: true)?.contains(smoke.name) == true)
+        sounds.setMuted(smoke.identifier, true)
+        #expect(SoundAlertsView.focusAdvice(for: sounds, canNotify: true)?.contains(smoke.name) == false)
+        for sound in SoundEventCatalog.listed where sound.importance == .critical {
+            sounds.setMuted(sound.identifier, true)
+        }
+        #expect(SoundAlertsView.focusAdvice(for: sounds, canNotify: true) == nil)
+    }
+
+    @Test func focusNeedsNotificationAccess() {
+        for state in [NightAlertsChecklist.Notifications.offInOzen, .notAsked, .off, .hidden, .provisional] {
+            #expect(SoundAlertsView.focusAdvice(for: .init(), canNotify: state.canNotify) == nil)
+        }
+        for state in [NightAlertsChecklist.Notifications.allowed, .quiet, .hiddenWhenLocked, .quietUnlockedOnly] {
+            #expect(SoundAlertsView.focusAdvice(for: .init(), canNotify: state.canNotify) != nil)
+        }
+    }
+
+    @Test func shortPastKeepsItsDetailSize() throws {
+        let fire = try #require(SoundEventCatalog.event(for: "fire"))
+        let past = SoundAlertBanner(alert: SoundAlert(event: fire, confidence: 1, timestamp: 0), heardAt: "11:59") {}
+        func height<V: View>(_ view: V) -> CGFloat {
+            UIHostingController(rootView: view.dynamicTypeSize(.accessibility5))
+                .sizeThatFits(in: CGSize(width: 650, height: CGFloat.infinity)).height
+        }
+        let expected = past.fitted(SoundScale(title: .accessibility2, detail: .accessibility5))
+        #expect(height(past.environment(\.currentAlarmSize, .accessibility2)) == height(expected))
     }
 }

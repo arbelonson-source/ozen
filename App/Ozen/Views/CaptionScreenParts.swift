@@ -379,6 +379,25 @@ extension EnvironmentValues {
     @Entry var currentAlarmSize = DynamicTypeSize.accessibility5
 }
 
+struct AlarmHeaderHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+extension View {
+    func alarmHeader(topInset: CGFloat?) -> some View {
+        background {
+            if let topInset {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: AlarmHeaderHeight.self, value: ceil(proxy.size.height + topInset + 8))
+                }
+            }
+        }
+    }
+}
+
 struct AlarmSizeKey: PreferenceKey {
     static let defaultValue = DynamicTypeSize.accessibility5
     static func reduce(value: inout DynamicTypeSize, nextValue: () -> DynamicTypeSize) {
@@ -386,9 +405,9 @@ struct AlarmSizeKey: PreferenceKey {
     }
 }
 
-// The scroll view offers unbounded height. Offer the real room to
-// ViewThatFits, but report the chosen child's entire height for scrolling.
-struct SoundProposal: Layout {
+// Offer the real room to ViewThatFits, but report only the chosen
+// child's height. A hidden jump button must take no space.
+struct HeightProposal: Layout {
     let room: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -455,26 +474,36 @@ struct SoundAlertBanner: View {
     func fitted(_ scale: SoundScale) -> some View {
         let close = Text(tr("סגירה", "Close")).font(.headline.bold()).fixedSize(horizontal: false, vertical: true)
         return VStack(alignment: .leading, spacing: 2) {
-            if let heardWhileAway {
-                HStack(alignment: .top, spacing: 4) {
-                    timeText(heardWhileAway)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    close
+            if alert.event.importance == .critical && scale.detail <= .large {
+                HStack(alignment: .top, spacing: 8) {
+                    stackedName.dynamicTypeSize(scale.title).frame(maxWidth: .infinity, alignment: .leading)
+                    close.fixedSize()
                 }
-            }
-            stackedName.dynamicTypeSize(scale.title)
-            if scale.separateClose {
-                explanation
-                close.padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
-            } else if heardAt == nil {
-                HStack {
+                .alarmHeader(topInset: 5)
+                if let heardWhileAway { timeText(heardWhileAway) }
+                if heardAt == nil || alert.explanation != nil { explanation }
+            } else {
+                if let heardWhileAway {
+                    HStack(alignment: .top, spacing: 4) {
+                        timeText(heardWhileAway)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        close
+                    }
+                }
+                stackedName.dynamicTypeSize(scale.title)
+                if scale.separateClose {
                     explanation
-                    Spacer()
-                    close
+                    close.padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                } else if heardAt == nil {
+                    HStack {
+                        explanation
+                        Spacer()
+                        close
+                    }
+                } else if alert.explanation != nil {
+                    explanation
                 }
-            } else if alert.explanation != nil {
-                explanation
             }
         }
         .bold()
@@ -483,15 +512,16 @@ struct SoundAlertBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, scale.separateClose ? 12 : 5)
         .fixedSize(horizontal: false, vertical: true)
+        .alarmHeader(topInset: alert.event.importance == .critical && scale.detail > .large ? 0 : nil)
         .preference(key: AlarmSizeKey.self, value: heardAt == nil ? scale.title : .accessibility5)
     }
 
     private var fittedSound: some View {
-        let requested = heardAt == nil ? size : min(size, currentSize)
-        return SoundProposal(room: room) {
+        HeightProposal(room: room) {
             ViewThatFits(in: .vertical) {
-                ForEach(SoundScale.choices(at: requested, minimum: heardAt == nil ? .accessibility2 : .large), id: \.self) { scale in
-                    fitted(scale)
+                ForEach(SoundScale.choices(at: size, minimum: heardAt == nil ? .accessibility2 : .large), id: \.self) { scale in
+                    fitted(SoundScale(title: heardAt == nil ? scale.title : min(scale.title, currentSize),
+                                      detail: scale.detail, separateClose: scale.separateClose))
                 }
             }
         }
@@ -563,6 +593,7 @@ struct AwaySoundBanner: View {
 struct AlertFlashOverlay: View {
     let alert: SoundAlert?
     var standIn: BuzzStandIn? = nil
+    var edgeWidth: CGFloat = 22
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var flashing: Run?
@@ -601,7 +632,7 @@ struct AlertFlashOverlay: View {
 
     var body: some View {
         Rectangle()
-            .strokeBorder(colour, lineWidth: 22)
+            .strokeBorder(colour, lineWidth: edgeWidth)
             .background(colour.opacity(0.2))
             .ignoresSafeArea()
             .opacity(isLit ? 1 : 0)
