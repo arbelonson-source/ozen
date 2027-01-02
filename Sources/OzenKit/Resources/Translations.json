@@ -1,7 +1,7 @@
 {
  "amharic": {
   "Alerts are off for: %1": "ለእነዚህ ድምፆች ማንቂያዎች ጠፍተዋል፦ %1",
-  "Sound alerts are off.": "የድምፅ ማንቂያዎች ጠፍተዋል።",
+  "Sound alerts are off.": "የድምጽ ማንቂያዎች ጠፍተዋል።",
   "Turn on: %1": "አብሩ፦ %1",
   "Loud bang": "ከፍተኛ ድምፅ",
   "Could be a shot or an explosion": "የተኩስ ወይም የፍንዳታ ድምፅ ሊሆን ይችላል",
@@ -1361,7 +1361,7 @@
  },
  "arabic": {
   "Alerts are off for: %1": "التنبيهات متوقفة للأصوات التالية: %1",
-  "Sound alerts are off.": "تنبيهات الأصوات متوقفة.",
+  "Sound alerts are off.": "تنبيهات الصوت متوقفة.",
   "Turn on: %1": "تشغيل: %1",
   "Loud bang": "دويّ قوي",
   "Could be a shot or an explosion": "قد يكون طلقة أو انفجارًا",
@@ -4081,7 +4081,7 @@
  },
  "french": {
   "Alerts are off for: %1": "Les alertes sont désactivées pour les sons suivants : %1",
-  "Sound alerts are off.": "Les alertes sonores sont désactivées.",
+  "Sound alerts are off.": "Les alertes de sons sont désactivées.",
   "Turn on: %1": "Activer : %1",
   "Loud bang": "Forte détonation",
   "Could be a shot or an explosion": "Peut-être un tir ou une explosion",
@@ -5441,7 +5441,7 @@
  },
  "german": {
   "Alerts are off for: %1": "Für diese Geräusche sind die Warnungen ausgeschaltet: %1",
-  "Sound alerts are off.": "Geräuschwarnungen sind ausgeschaltet.",
+  "Sound alerts are off.": "Geräuschhinweise sind aus.",
   "Turn on: %1": "Einschalten: %1",
   "Loud bang": "Lauter Knall",
   "Could be a shot or an explosion": "Möglicherweise ein Schuss oder eine Explosion",
@@ -6801,7 +6801,7 @@
  },
  "hindi": {
   "Alerts are off for: %1": "इन आवाज़ों के लिए अलर्ट बंद हैं: %1",
-  "Sound alerts are off.": "आवाज़ों के अलर्ट बंद हैं।",
+  "Sound alerts are off.": "आवाज़ के अलर्ट बंद हैं।",
   "Turn on: %1": "चालू करें: %1",
   "Loud bang": "तेज़ धमाका",
   "Could be a shot or an explosion": "गोली चलने या विस्फोट की आवाज़ हो सकती है",
@@ -8161,7 +8161,7 @@
  },
  "portuguese": {
   "Alerts are off for: %1": "Os alertas estão desativados para os seguintes sons: %1",
-  "Sound alerts are off.": "Os alertas de sons estão desativados.",
+  "Sound alerts are off.": "Os avisos de sons estão desligados.",
   "Turn on: %1": "Ativar: %1",
   "Loud bang": "Estrondo forte",
   "Could be a shot or an explosion": "Pode ser um tiro ou uma explosão",
@@ -10881,7 +10881,7 @@
  },
  "spanish": {
   "Alerts are off for: %1": "Las alertas están desactivadas para estos sonidos: %1",
-  "Sound alerts are off.": "Las alertas de sonidos están desactivadas.",
+  "Sound alerts are off.": "Las alertas de sonido están desactivadas.",
   "Turn on: %1": "Activar: %1",
   "Loud bang": "Estruendo fuerte",
   "Could be a shot or an explosion": "Podría ser un disparo o una explosión",
@@ -12241,7 +12241,7 @@
  },
  "ukrainian": {
   "Alerts are off for: %1": "Сповіщення про ці звуки вимкнено: %1",
-  "Sound alerts are off.": "Сповіщення про звуки вимкнено.",
+  "Sound alerts are off.": "Сповіщення про звуки вимкнені.",
   "Turn on: %1": "Увімкнути: %1",
   "Loud bang": "Гучний гуркіт",
   "Could be a shot or an explosion": "Можливо, постріл або вибух",
