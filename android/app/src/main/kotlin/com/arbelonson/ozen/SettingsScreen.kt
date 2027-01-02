@@ -880,8 +880,8 @@ private fun CloudConsentDialog(service: CloudProvider, onAllow: () -> Unit, onCa
                 ),
             )
         },
-        confirmButton = { TextButton(onClick = onAllow) { Text(tr("לאשר ולשמור", "Allow and save")) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text(tr("ביטול", "Cancel")) } },
+        confirmButton = { TextButton(onClick = onAllow, modifier = Modifier.padding(vertical = 6.dp)) { Text(tr("לאשר ולשמור", "Allow and save")) } },
+        dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.padding(vertical = 6.dp)) { Text(tr("ביטול", "Cancel")) } },
     )
 }
 
