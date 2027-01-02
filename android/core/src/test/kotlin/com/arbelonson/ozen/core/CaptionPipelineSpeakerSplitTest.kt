@@ -39,6 +39,28 @@ class CaptionPipelineSpeakerSplitTest {
     }
 
     @Test
+    fun handEditBeforeSplit() = runTest {
+        val file = File(System.getProperty("ozen.fixtures"), "logic/split-hand.json")
+        for (row in Json.decodeFromString<List<List<String>>>(file.readText())) {
+            val (pipeline, audio, engine) = start()
+            pipeline.start(AppSettings.default)
+            val id = UUID.randomUUID()
+            engine.say(id, row[0])
+            audio.window(voiceA)
+            val full = row[0] + " " + row[1]
+            engine.say(id, full)
+            pipeline.commitStaleSegments(1000.0 + CaptionStabilizer.DEFAULT_SILENCE_COMMIT_THRESHOLD)
+            assertEquals(row[4] + " " + row[5], pipeline.correctWord(id, WordFix(row[2], row[3], 4..4)))
+            audio.window(voiceB)
+            audio.window(voiceB)
+            assertEquals(row.takeLast(2), pipeline.segments.map { it.text })
+            engine.say(id, full, final = true)
+            assertEquals(row.takeLast(2), pipeline.segments.map { it.text })
+            pipeline.stop()
+        }
+    }
+
+    @Test
     fun revisedReply() = runTest {
         for (reply in listOf("yes please", "yes", "of course", "")) {
             val (pipeline, audio, engine) = start()
