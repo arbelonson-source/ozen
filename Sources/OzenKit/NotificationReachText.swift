@@ -10,7 +10,7 @@ public enum NotificationReachText {
 
     public static var hidden: String {
         tr(
-            "ההתראות של אוזן מאושרות, אבל מסך הנעילה והבאנרים כבויים בהגדרות הטלפון, ולכן כשהמסך כבוי שום התראה לא תופיע.",
+            "ההתראות של אוזן מאושרות, אבל ההצגה שלהן במסך הנעילה וכבאנרים כבויה בהגדרות הטלפון, ולכן כשהמסך כבוי שום התראה לא תופיע.",
             "Ozen’s notifications are allowed, but the lock screen and banners are turned off in the phone’s settings, so no alert will show when the screen is off."
         )
     }
@@ -46,7 +46,7 @@ public enum NotificationReachText {
         case .provisional?, .quiet?:
             let status = reach == .provisional ? provisional : tr("מאושרות, אבל מגיעות בשקט", "Allowed, but arrive quietly")
             return working ? status : status + " · " + failed
-        case nil, .notAsked?: return tr("עוד לא נשאל", "Not asked yet")
+        case nil, .notAsked?: return tr("עוד לא ביקשנו אישור", "Not asked yet")
         case .full?: return working ? tr("תקינות", "Working") : failed
         }
     }

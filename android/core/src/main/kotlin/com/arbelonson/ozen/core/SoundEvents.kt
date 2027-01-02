@@ -64,7 +64,7 @@ object SoundEventCatalog {
             // Israel, which is why it sits at the top.
             SoundEvent("civil_defense_siren", tr("אזעקה", "Air raid siren"), SoundEvent.Importance.Critical, "light.beacon.max.fill"),
             SoundEvent("smoke_detector", tr("גלאי עשן", "Smoke detector"), SoundEvent.Importance.Critical, "flame.fill"),
-            SoundEvent("carbon_monoxide_alarm", tr("גלאי פחמן חד-חמצני", "Carbon monoxide alarm"), SoundEvent.Importance.Critical, "carbon.monoxide.cloud.fill"),
+            SoundEvent("carbon_monoxide_alarm", tr("גלאי פחמן חד־חמצני", "Carbon monoxide alarm"), SoundEvent.Importance.Critical, "carbon.monoxide.cloud.fill"),
             SoundEvent("fire", tr("אש", "Fire"), SoundEvent.Importance.Critical, "flame"),
             SoundEvent("siren", tr("סירנה", "Siren"), SoundEvent.Importance.Critical, "light.beacon.max"),
             SoundEvent("ambulance_siren", tr("סירנת אמבולנס", "Ambulance siren"), SoundEvent.Importance.Critical, "cross.case.fill"),

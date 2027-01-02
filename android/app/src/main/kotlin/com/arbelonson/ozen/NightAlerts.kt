@@ -51,7 +51,7 @@ object NightAlerts {
 
     fun soundsText(on: Boolean): String =
         if (on) {
-            tr("השאירו את אוזן מאזינה כשהולכים לישון, כדי שתשמע צלילים כמו אזעקה.", "Leave Ozen listening when you go to sleep, so it hears sounds like a smoke alarm.")
+            tr("השאירו את אוזן מאזינה כשהולכים לישון, כדי שתשמע צלילים כמו צפצוף של גלאי עשן.", "Leave Ozen listening when you go to sleep, so it hears sounds like a smoke alarm.")
         } else {
             tr("הפעילו את ״צלילים בבית״, והשאירו את אוזן מאזינה כשהולכים לישון.", "Turn on Sounds at home, and leave Ozen listening when you go to sleep.")
         }
@@ -66,7 +66,7 @@ object NightAlerts {
      * can be another, and then its own names would not be on the screen.
      */
     fun batteryText(exempt: Boolean, sdk: Int = Build.VERSION.SDK_INT, phoneLabel: (String) -> String? = { null }): String {
-        if (exempt) return tr("Android מאפשר לאוזן להמשיך לפעול בזמן שהטלפון במצב שינה.", "Android lets Ozen keep running while the phone sleeps.")
+        if (exempt) return tr("אנדרואיד מאפשר לאוזן להמשיך לפעול בזמן שהטלפון במצב שינה.", "Android lets Ozen keep running while the phone sleeps.")
         if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             val allow = label(SystemLabels.ALLOW_BACKGROUND, tr("הרשאה לשימוש ברקע", "Allow background usage"), phoneLabel)
             val unrestricted = label(SystemLabels.UNRESTRICTED, tr("ללא הגבלות", "Unrestricted"), phoneLabel)
@@ -90,7 +90,7 @@ object NightAlerts {
         val override = label(SystemLabels.OVERRIDE_DND, tr("התעלמות ממצב 'נא לא להפריע'", "Override Do Not Disturb"), phoneLabel)
         return if (!alarmsAllowed && alarmsSilent) {
             tr(
-                "התראות ״חירום״ של אוזן במצב שקט בטלפון. הגבירו אותן, ובאותו דף הפעילו גם את ״%1״.",
+                "התראות ״חירום״ של אוזן במצב שקט בטלפון. הפעילו שוב את הצליל שלהן, ובאותו דף הפעילו גם את ״%1״.",
                 "Ozen’s Emergency alerts are set to silent in the phone. Turn the sound back on, then turn on %1 on the same page.",
                 listOf(override),
             )

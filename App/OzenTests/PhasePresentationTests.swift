@@ -436,7 +436,7 @@ struct PhasePresentationTests {
         }
         Localization.$override.withValue(.hebrew) {
             let presentation = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: true)
-            #expect(presentation.title == "הכתוביות מושהות בגלל שיחה או אפליקציה אחרת")
+            #expect(presentation.title == "הכתוביות מושהות בגלל שיחת טלפון או אפליקציה אחרת")
             #expect(presentation.detail == "הכתוביות ימשיכו לבד כשהמיקרופון יתפנה · הקישו כדי לנסות עכשיו")
         }
     }

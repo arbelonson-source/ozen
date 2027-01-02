@@ -167,7 +167,7 @@ struct DiagnosticsView: View {
                 } header: {
                     Text(tr("הקלטות של בעיות שסומנו", "Sound from marked problems"))
                 } footer: {
-                    Text(tr("כשמסמנים בעיה, 30 השניות האחרונות של הקול נשמרות בטלפון בלבד, כדי להשוות בין מה שנאמר למה שהוצג. נשמרות עד 5 הקלטות, והן נשלחות רק כשמקישים על אחת מהן. כדי למחוק, מחליקים.", "Marking a problem keeps the last 30 seconds of sound, on the phone only, to compare what was said with what was shown. Up to 5 are kept, and they’re sent only when you tap one. Swipe to delete."))
+                    Text(tr("כשמסמנים בעיה, 30 השניות האחרונות של הקול נשמרות בטלפון בלבד, כדי להשוות בין מה שנאמר למה שהוצג. נשמרות עד 5 הקלטות, והקלטה נשלחת רק כשמקישים עליה. כדי למחוק הקלטה, מחליקים אותה הצידה.", "Marking a problem keeps the last 30 seconds of sound, on the phone only, to compare what was said with what was shown. Up to 5 are kept, and they’re sent only when you tap one. Swipe to delete."))
                 }
             }
 

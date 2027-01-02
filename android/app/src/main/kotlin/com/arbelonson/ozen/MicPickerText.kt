@@ -32,7 +32,7 @@ internal object MicPickerText {
 
     fun notices(refused: String?, phoneSoundStopped: Boolean, routed: RoutedElsewhere? = null): List<String> = listOfNotNull(
         refused?.let { name ->
-            tr("הטלפון לא עבר ל־״%1״. נסו לחבר אותו מחדש. המיקרופון המסומן עדיין בשימוש.", "The phone did not switch to “%1”. Try reconnecting it. The marked microphone is still the one in use.", listOf(name))
+            tr("הטלפון לא עבר ל״%1״. נסו לחבר אותו מחדש. המיקרופון המסומן עדיין בשימוש.", "The phone did not switch to “%1”. Try reconnecting it. The marked microphone is still the one in use.", listOf(name))
         },
         routed?.title,
         routed?.detail,

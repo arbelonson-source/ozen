@@ -63,7 +63,7 @@ struct SoundsOnlyPresentationTests {
         model.systemInterruptionChanged(began: true)
         #expect(!audio.isCapturing && !model.isListeningForSoundsOnly)
         let call = screen.presentation
-        #expect(call.title == "ההתראות על צלילים מושהות בגלל שיחה או אפליקציה אחרת")
+        #expect(call.title == "ההתראות על צלילים מושהות בגלל שיחת טלפון או אפליקציה אחרת")
         #expect(call.detail == "הן ימשיכו לבד כשהמיקרופון יתפנה")
         #expect(call.actionLabel == "נסו שוב")
         screen.perform(call.action)

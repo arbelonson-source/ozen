@@ -218,7 +218,7 @@ private fun ReadyPage(transcriber: FileTranscriber, ready: FileTranscription.Rea
         interruptedName?.let {
             Text(
                 tr(
-                    "אוזן נסגרה לפני שההקלטה ״%1״ הסתיימה. הטקסט שנכתב עד אז נשמר בהיסטוריה.",
+                    "אוזן נסגרה לפני שההמרה לטקסט של ״%1״ הסתיימה. הטקסט שנכתב עד אז נשמר בהיסטוריה.",
                     "Ozen was closed before “%1” finished. The text written so far is saved in History.",
                     listOf(it),
                 ),

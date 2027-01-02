@@ -438,7 +438,7 @@ class StoppedCaptionsNoticeTest {
     fun `when the phone ended the app and it cannot listen again the notice says the phone refused and what to tap`() {
         val content = StoppedCaptionsNotice.content(StoppedCaptionsNotice.Cause.EndedByPhone)
         assertEquals(
-            tr("הטלפון לא איפשר לאוזן להאזין. לחצו על התחלת כתוביות כדי לנסות שוב.", "The phone wouldn’t let Ozen listen. Tap Start captions to try again."),
+            tr("הטלפון לא איפשר לאוזן להאזין. הקישו על ״התחלת כתוביות״ כדי לנסות שוב.", "The phone wouldn’t let Ozen listen. Tap Start captions to try again."),
             content.body,
         )
         assertEquals(StoppedCaptionsNotice.IDENTIFIER, content.identifier)

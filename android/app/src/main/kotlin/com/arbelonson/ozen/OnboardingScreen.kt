@@ -401,7 +401,7 @@ private fun SummaryPage(
         if (needsDownload) {
             Body(tr("זה עשוי לקחת כמה דקות", "It can take a few minutes") + " · " + tr("השאירו את האפליקציה פתוחה", "Leave the app open"))
             if (!settings.allowCellularModelDownload) {
-                Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
+                Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר בהגדרות הורדה גם בחבילת הגלישה.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."))
             }
         } else if (settings.engine.firstRunNote == FirstRunNote.HomeComputer) {
             Body(tr("התחברתם בעזרת הקוד שסרקתם. הכתוביות מגיעות מהמחשב בבית.", "Connected with the code you scanned. Captions come from the computer at home."))
@@ -651,7 +651,7 @@ private fun ModelPage(settings: AppSettings, models: PhoneModels, onKept: () -> 
         Body(PhoneModelLanguage.modelPageIntro(settings.spokenLanguage, tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון. היא בודקת כמה הטלפון הזה מהיר ובוחרת מודל שמתאים לו. אפשר לבחור מודל אחר.", "Ozen writes the captions with a model that runs inside the phone. It tests how fast this phone is and chooses a model that suits it. You can pick another."), tr("אוזן כותבת את הכתוביות בעזרת מודל שפועל בתוך הטלפון.", "Ozen writes the captions with a model that runs inside the phone.")))
         PhoneModelPicker(settings, models, chooseBestAfterTest = true)
         if (OnboardingModelNote.showsWifiNote(chosen, installed, settings.allowCellularModelDownload)) {
-            Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר הורדה גם בחבילת הגלישה בהגדרות.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."), Modifier.testTag("model-page-wifi"))
+            Body(tr("ההורדה דורשת Wi‑Fi. אפשר לאשר בהגדרות הורדה גם בחבילת הגלישה.", "The download needs Wi‑Fi. Downloads on mobile data can be allowed in Settings."), Modifier.testTag("model-page-wifi"))
         }
         missing?.let {
             Warning(

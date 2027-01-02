@@ -66,7 +66,7 @@ class SavingTroubleNotice {
 
         val unreadableSettingsDetail: String
             get() = tr(
-                "האפליקציה לא מצליחה לקרוא כרגע את ההגדרות השמורות. הן לא אבדו: עד שאפשר יהיה לקרוא אותן, האפליקציה משתמשת בהגדרות הרגילות. שינויים שעושים עכשיו נשארים כל עוד האפליקציה פתוחה, ונשמרים עם השינוי הבא כשאפשר יהיה לקרוא אותן.",
+                "אוזן לא מצליחה לקרוא כרגע את ההגדרות השמורות. הן לא אבדו: עד שאפשר יהיה לקרוא אותן, אוזן משתמשת בהגדרות הרגילות. שינויים שעושים עכשיו נשארים כל עוד אוזן פתוחה, ונשמרים עם השינוי הבא כשאפשר יהיה לקרוא אותן.",
                 "Ozen can’t read its saved settings right now. They aren’t lost: until it can, Ozen uses the standard settings. Changes made now stay while Ozen is open, and are saved with the next change once it can read them.",
             )
     }

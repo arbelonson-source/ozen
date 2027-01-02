@@ -2243,7 +2243,7 @@ struct LiveCaptionView: View {
         guard let closing = CaptionCover.closingForBigLetters(openCovers, recordingKeepsItsScreen: RecordingOnScreen.shared.keepsItsScreen) else {
             showingBigText = false
             RecordingScreenPresenter.alert(tr(
-                "אי אפשר לפתוח אותיות גדולות מעל המסך הזה. סיימו קודם כאן ונסו שוב.",
+                "אי אפשר לפתוח את ״טקסט גדול״ מעל המסך הזה. סיימו קודם כאן ונסו שוב.",
                 "Big letters can’t open over this screen. Finish here first, then try again."
             ))
             return

@@ -50,7 +50,7 @@ object VoiceNotice {
         if (installed == null) return null
         if (installed.isEmpty()) {
             return tr(
-                "לא מותקנים בטלפון מנוע הקראה או קול, ולכן אי אפשר להקריא את המשפטים.",
+                "לא מותקן בטלפון מנוע הקראה או קול, ולכן אי אפשר להקריא את המשפטים.",
                 "No speech engine or voice is installed on this phone, so phrases can’t be read aloud.",
             )
         }

@@ -54,7 +54,7 @@ class VoiceNoticeTest {
             assertEquals(emptyList(), VoiceNotice.forSay(UILanguage.English, setOf(UILanguage.English, UILanguage.Hebrew)))
         }
         Localization.withLanguage(UILanguage.Hebrew) {
-            assertEquals(listOf("לא מותקנים בטלפון מנוע הקראה או קול, ולכן אי אפשר להקריא את המשפטים."), VoiceNotice.forSay(UILanguage.Hebrew, emptySet()))
+            assertEquals(listOf("לא מותקן בטלפון מנוע הקראה או קול, ולכן אי אפשר להקריא את המשפטים."), VoiceNotice.forSay(UILanguage.Hebrew, emptySet()))
         }
     }
 }

@@ -14,7 +14,7 @@ struct RecordingPausePresentationTests {
     func soundsOnly() {
         let status = shown(.paused, soundsOnly: true)
         #expect(status.title == "הכתוביות מושהות בזמן שהקלטה הופכת לטקסט")
-        #expect(status.detail == "הן יחזרו לבד כשהיא תסתיים")
+        #expect(status.detail == "הן יחזרו מעצמן כשההמרה לטקסט תסתיים")
         #expect(status.action == .none)
         #expect(shown(.idle, soundsOnly: true).action == .none)
         #expect(status.detailFitsInStatus)
@@ -23,7 +23,7 @@ struct RecordingPausePresentationTests {
     @Test("sound alerts that are not listening are named too")
     func alertsPaused() {
         let status = shown(.paused, alertsPaused: true)
-        #expect(status.title == "הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט")
+        #expect(status.title == "הכתוביות וההתראות על צלילים מושהות בזמן שהקלטה הופכת לטקסט")
     }
 
     @Test("a start stopped for a recording says captions are paused and come back, not that they are off")
@@ -31,7 +31,7 @@ struct RecordingPausePresentationTests {
         let status = shown(.idle)
         #expect(status.title == "הכתוביות מושהות בזמן שהקלטה הופכת לטקסט")
         #expect(status.action == .none)
-        #expect(shown(.idle, alertsPaused: true).title == "הכתוביות והתראות הצליל מושהות בזמן שהקלטה הופכת לטקסט")
+        #expect(shown(.idle, alertsPaused: true).title == "הכתוביות וההתראות על צלילים מושהות בזמן שהקלטה הופכת לטקסט")
     }
 
     @Test("while captions are held for a recording the tile offers no tap, and the usual one is back once the hold ends")
