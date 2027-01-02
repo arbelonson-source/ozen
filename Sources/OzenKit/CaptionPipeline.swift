@@ -4486,6 +4486,7 @@ public final class CaptionPipeline {
         if historyExcludedIDs.contains(line) { historyExcludedIDs.insert(newID) }
         var kept = cutLine.kept
         let rest = cutLine.rest
+        splitHandEdit(kept, rest)
         let spoken = (splitRoutes[engineID]?.spoken ?? []) + sent.prefix(cut)
         if splitRoutes.count > 16 { splitRoutes = splitRoutes.filter { $0.key == engineID } }
         let earlier = splitRoutes[engineID]
@@ -4649,6 +4650,27 @@ public final class CaptionPipeline {
             stats.segmentsCommitted += 1
             committedLineCount += 1
         }
+    }
+
+    // The old ID now names only the first speaker. Re-anchor a single
+    // changed word only if the two readings still reconstruct the edit.
+    private func splitHandEdit(_ head: TranscriptSegment, _ tail: TranscriptSegment) {
+        guard let edits = handFixes.removeValue(forKey: head.id) else { return }
+        let reading = head.text + " " + tail.text
+        guard reading.utf8.elementsEqual(edits.reading.utf8) else { return }
+        let corrected = edits.replay(on: reading)
+        let heard = WordFixes.wordsOf(reading), written = WordFixes.wordsOf(corrected)
+        guard heard.count == written.count else { return }
+        let changes = heard.indices.filter { !heard[$0].utf8.elementsEqual(written[$0].utf8) }
+        guard changes.count == 1, let index = changes.first else { return }
+        let cut = WordFixes.wordsOf(head.text).count
+        let part = index < cut ? head : tail
+        let local = index < cut ? index : index - cut
+        var moved = WordFixes.HandEdits(part.text)
+        let fix = WordFix(heard: heard[index], written: written[index], picked: local...local)
+        let text = moved.apply(fix, to: part.text)
+        let joined = index < cut ? text + " " + tail.text : head.text + " " + text
+        if joined.utf8.elementsEqual(corrected.utf8) { handFixes[part.id] = moved }
     }
 
     private func withHandFixes(_ segment: TranscriptSegment, remember: Bool = false) -> TranscriptSegment {

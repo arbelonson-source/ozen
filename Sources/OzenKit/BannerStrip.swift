@@ -4,6 +4,12 @@ public enum BannerStrip {
     public static let shareOfScreen = 0.55
     public static let floorShareOfScreen = 0.25
 
+    public static let minimumReadback = 44.0
+
+    public static func readbackBottom(remaining: Double, controls: Double) -> Double {
+        min(controls, max(0, remaining - minimumReadback))
+    }
+
     public static func captionRoom(fontSize: Double) -> Double {
         24 + 2 * fontSize * 1.6 + max(12, fontSize * 0.6)
     }
