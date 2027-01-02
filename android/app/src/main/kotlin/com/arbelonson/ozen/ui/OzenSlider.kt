@@ -8,6 +8,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -35,17 +36,17 @@ fun OzenSlider(
     val active = MaterialTheme.colorScheme.primary
     val inactive = MaterialTheme.colorScheme.outline
     val outline = MaterialTheme.colorScheme.outline
+    val slider = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    slider.value = value
     Slider(
-        value = value,
+        state = slider,
         onValueChange = onValueChange,
         modifier = modifier,
-        valueRange = valueRange,
-        steps = steps,
         onValueChangeFinished = onValueChangeFinished,
         thumb = { SliderDefaults.Thumb(interactionSource = remember { MutableInteractionSource() }, thumbSize = DpSize(20.dp, 20.dp)) },
         track = { state ->
-            val span = state.valueRange.endInclusive - state.valueRange.start
-            val fraction = if (span == 0f) 0f else ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f)
+            val span = valueRange.endInclusive - valueRange.start
+            val fraction = if (span == 0f) 0f else ((state.value - valueRange.start) / span).coerceIn(0f, 1f)
             Canvas(Modifier.fillMaxWidth().height(4.dp)) {
                 val corner = CornerRadius(size.height / 2)
                 val rtl = layoutDirection == LayoutDirection.Rtl
