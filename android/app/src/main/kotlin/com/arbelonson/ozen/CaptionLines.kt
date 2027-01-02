@@ -227,6 +227,21 @@ private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
 }
 
 @Composable
+internal fun CaptionViewport(fontSize: Double, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content = content, modifier = Modifier.fillMaxSize()) { children, bounds ->
+        val line = (fontSize * 1.25).sp.roundToPx()
+        val button = children.getOrNull(1)?.measure(bounds.copy(minWidth = 0, minHeight = 0))
+            ?.takeIf { it.height + line <= bounds.maxHeight }
+        val height = bounds.maxHeight - (button?.height ?: 0)
+        val captions = children.first().measure(bounds.copy(minHeight = height, maxHeight = height))
+        layout(bounds.maxWidth, bounds.maxHeight) {
+            captions.place(0, 0)
+            button?.place((bounds.maxWidth - button.width) / 2, height)
+        }
+    }
+}
+
+@Composable
 internal fun JumpToLatest(title: String, look: CaptionTheme, modifier: Modifier, onTap: () -> Unit) {
     CaptionJump(
         title, look, modifier.padding(bottom = 8.dp),
