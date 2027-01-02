@@ -21,10 +21,10 @@ struct ReplyLayoutTests {
 
     @Test func buttons() throws {
         let model = makeModel()
-        for language in [UILanguage.hebrew, .english, .german, .russian] {
+        for language in [UILanguage.hebrew, .english, .german, .french, .russian, .arabic] {
             try Localization.$override.withValue(language) {
-                for size in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
-                    for width: CGFloat in [402, 320, 568, 768, 1024] {
+                for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+                    for width: CGFloat in [1032, 1376, 320, 375, 440, 402, 568, 768, 1024] {
                         let view = TypeToSpeakView(viewModel: model)
                             .environment(\.verticalSizeClass, width == 568 ? .compact : .regular)
                             .environment(\.horizontalSizeClass, width >= 768 ? .regular : .compact)
@@ -36,6 +36,7 @@ struct ReplyLayoutTests {
                         host.view.layoutIfNeeded()
                         let name = "\(language)-\(size)-\(Int(width))"
                         _ = try check(host, size: size, name: name)
+                        try checkBar(width: width, size: size, name: name)
                     }
                 }
             }
@@ -66,7 +67,7 @@ struct ReplyLayoutTests {
         let image = UIGraphicsImageRenderer(bounds: row.bounds, format: format).image { _ in
             row.drawHierarchy(in: row.bounds, afterScreenUpdates: true)
         }
-        let line: CGFloat = size == .large ? 21 : size == .xxxLarge ? 29 : 63
+        let line: CGFloat = size == .large ? 21 : size == .xxxLarge ? 29 : size == .accessibility1 ? 34 : 63
         let frames = try checkDrawing(#require(image.cgImage), line: line, name: name)
 
         // Leave only the area above a keyboard. Scroll the lowest button
@@ -167,13 +168,28 @@ struct ReplyLayoutTests {
                 guard bottom - y >= 40 else { continue }
                 count += 1
                 if count == 1 { continue }
-                let midY = (y + bottom) / 2
+                // Measure at the end of the top corner, above the lettering.
+                // Overflowing words can join two fills at their centre.
+                let edgeY = y + 11
                 var left = middle
                 var right = middle
-                while left > 0 && brightness(left - 1, midY) > 15 { left -= 1 }
-                while right < width && brightness(right, midY) > 15 { right += 1 }
+                while left > 0 && brightness(left - 1, edgeY) > 15 { left -= 1 }
+                while right < width && brightness(right, edgeY) > 15 { right += 1 }
 
                 try #require(right - left > 16)
+                // Ten points of padding, allowing one pixel for rounding.
+                let background = brightness(left + 5, y + 12)
+                var touchesMargin = false
+                // Only the straight sides have the fill color all the way to the edge.
+                let radius = 12
+                for row in (y + radius)..<(bottom - radius) {
+                    for edge in 1...9 {
+                        for column in [left + edge, right - 1 - edge] {
+                            if abs(Int(brightness(column, row)) - Int(background)) > 18 { touchesMargin = true }
+                        }
+                    }
+                }
+                #expect(!touchesMargin, "\(name) button \(count - 1) missing side padding, width \(right - left)")
                 var ink = CGRect.null
                 // Exclude the red outline on the active Stop button.
                 for row in (y + 8)..<(bottom - 8) {
@@ -192,5 +208,57 @@ struct ReplyLayoutTests {
         }
         Issue.record("Missing reply buttons in \(name)")
         return frames
+    }
+
+    private func checkBar(width: CGFloat, size: DynamicTypeSize, name: String) throws {
+        let sideways = width == 1376 || width == 568
+        let pad = width == 320 || width >= 768
+        let guide: DynamicTypeSize = sideways ? .large : .xxxLarge
+        let words = [tr("הגדרות", "Settings"), tr("להגיד", "Say"), tr("היסטוריה", "History"), tr("ניקוי", "Clear")]
+        let buttons = words.map { word in
+            Button(word) {}
+                .buttonStyle(OzenButtonStyle(barGuide: pad ? guide : nil, kind: .bar, wide: true, height: 60))
+                .dynamicTypeSize(pad ? size : min(size, guide))
+        }
+        let ideal = buttons.map { UIHostingController(rootView: $0.fixedSize()).sizeThatFits(in: CGSize(width: 2000, height: 500)).width }
+        let columns = CaptionBarLayout(sideways: sideways).widths(ideal, in: width - 24 - (sideways ? 164 : 0))
+        for (i, button) in buttons.enumerated() {
+            try checkColumn(button, width: columns[i % columns.count], name: "\(name) \(words[i])")
+        }
+        if sideways {
+            let pause = PhasePresentation(phase: .listening, engine: .whisperKit, interruptedBySystem: false)
+            let label = Button {} label: {
+                if pad {
+                    Text(pause.actionWord).font(.body).dynamicTypeSize(...DynamicTypeSize.large).hidden()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay { CaptionBarWords(label: Text(pause.actionWord)) }
+                } else {
+                    CaptionActionText(current: pause, sideways: true)
+                }
+            }
+            .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+            .dynamicTypeSize(pad ? size : min(size, .large))
+            try checkColumn(label, width: 156, name: "\(name) pause")
+            let paused = PhasePresentation(phase: .paused, engine: .whisperKit, interruptedBySystem: false)
+            let resume = LandscapeStatusControl(current: paused, message: "", perform: {}).dynamicTypeSize(min(size, .large))
+            try checkColumn(resume, width: 156, name: "\(name) resume")
+        }
+    }
+
+    private func checkColumn(_ button: some View, width: CGFloat, name: String) throws {
+        let view = button.frame(width: width).padding(.horizontal, 16).background(Color.black).environment(\.colorScheme, .dark)
+        let image = try #require(ImageRenderer(content: view).cgImage)
+        let context = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        defer { withExtendedLifetime(context) {} }
+        var ink = CGRect.null
+        for y in 0..<image.height {
+            for x in 0..<image.width where data[4 * (y * image.width + x)] > 100 {
+                ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        #expect(!ink.isNull && ink.minX >= 25 && ink.maxX <= width + 7, "\(name) ink \(ink), width \(width)")
     }
 }
