@@ -850,7 +850,7 @@ class CaptionPipeline(
      */
     private var analyzingVoiceRun: UUID? = null
     private var silencePhraseGuard = SilencePhraseGuard()
-    private val handFixes = HashMap<UUID, MutableList<WordFix>>()
+    private val handFixes = HashMap<UUID, WordFixes.HandEdits>()
 
     /** [print] is null when the window may be the end of that person's own line: the reply after it can be anybody's. */
     private class RecentSpeechCluster(val id: Int, val at: Double, val print: VoicePrint?)
@@ -4401,13 +4401,14 @@ class CaptionPipeline(
         shownLines = shownLines.replacing(index, segment)
     }
 
-    private fun withHandFixes(segment: TranscriptSegment): TranscriptSegment {
+    private fun withHandFixes(segment: TranscriptSegment, remember: Boolean = false): TranscriptSegment {
         val fixes = handFixes[segment.id] ?: return segment
-        return segment.copy(text = WordFixes.applyingEdits(fixes, segment.text))
+        if (remember) fixes.reading = segment.text
+        return segment.copy(text = fixes.replay(segment.text))
     }
 
     private fun upsert(shown: TranscriptSegment) {
-        val segment = withHandFixes(shown)
+        val segment = withHandFixes(shown, remember = true)
         val index = segments.indexOfLast { it.id == segment.id }
         if (index >= 0) {
             // The voice analysis and the person name the speaker on the shown
@@ -4477,10 +4478,10 @@ class CaptionPipeline(
         val index = segments.indexOfLast { it.id == id }
         if (index < 0 || !segments[index].isCommitted) return null
         val current = segments[index].text
-        val text = WordFixes.applyingEdit(fix, current)
+        val edits = handFixes[id] ?: WordFixes.HandEdits(current)
+        val text = edits.correct(fix, current)
         if (text == current) return null
-        val saved = if (fix.picked != null && fix.tappedLine == null) fix.copy(tappedLine = current) else fix
-        handFixes.getOrPut(id) { mutableListOf() }.add(saved)
+        if (edits.isEmpty) handFixes.remove(id) else handFixes[id] = edits
         setSegment(index, segments[index].copy(text = text))
         keywordHitSegmentIDs = if (keywordMatcher.matches(text).isEmpty()) keywordHitSegmentIDs - id else keywordHitSegmentIDs + id
         onCaptionsChanged?.invoke()

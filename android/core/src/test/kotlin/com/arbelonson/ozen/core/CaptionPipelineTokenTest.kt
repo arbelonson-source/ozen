@@ -251,6 +251,20 @@ class CaptionPipelineTokenTest {
         }
     }
 
+    @Test fun nestedDoseLeavesTimeAlone() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.emit(token(id, "take 2 now", at = 1_000.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.commitStaleSegments(now = 1_000_000.0)
+        assertEquals("take 5 mg now", pipeline.correctWord(id, WordFix("2", "5 mg", 1..1)))
+        assertEquals("take 7 mg now", pipeline.correctWord(id, WordFix("5", "7", 1..1)))
+        engine.emit(token(id, "take 2 at 5 now", final = true, at = 1_002.0))
+        assertTrue(eventually { pipeline.segments[0].text == "take 7 mg at 5 now" })
+    }
+
     @Test fun tappedDosesMoveWithTheWords() = runTest {
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })

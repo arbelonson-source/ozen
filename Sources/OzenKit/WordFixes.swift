@@ -198,39 +198,90 @@ public enum WordFixes {
         return replacing(range, in: text, heard: revised ? nil : fix.heard, written: fix.written)
     }
 
-    // A later tap sees earlier replacements. Undo those in its comparison
-    // copy only, so they cannot make two indistinguishable doses look unique.
-    static func applyingEdits(_ fixes: [WordFix], to text: String) -> String {
-        guard fixes.count > 1, fixes.allSatisfy({ $0.picked != nil && $0.tappedLine != nil }) else {
-            return fixes.reduce(text) { applyingEdit($1, to: $0) }
+    struct HandEdits {
+        private struct Edit {
+            let reading: String
+            let range: ClosedRange<Int>
+            let written: String
         }
-        var changes: [(ClosedRange<Int>, String)] = []
-        for (index, fix) in fixes.enumerated() {
-            guard var range = fix.picked, var source = fix.tappedLine else { continue }
-            for prior in fixes[..<index].reversed() {
-                guard let line = prior.tappedLine, let old = prior.picked,
-                      applyingEdit(prior, to: line) == source else { break }
-                let count = wordsOf(prior.written).count
-                if range.lowerBound >= old.lowerBound + count {
-                    let shift = old.count - count
-                    range = (range.lowerBound + shift)...(range.upperBound + shift)
-                } else if range.upperBound >= old.lowerBound {
-                    guard range.lowerBound == old.lowerBound, range.count == count else { break }
-                    range = old
-                }
-                source = line
+
+        var reading: String
+        private var edits: [Edit] = []
+        var isEmpty: Bool { edits.isEmpty }
+
+        init(_ reading: String) { self.reading = reading }
+
+        private func placements(on text: String) -> [(index: Int, range: ClosedRange<Int>)] {
+            var placed: [(index: Int, range: ClosedRange<Int>)] = []
+            for (index, edit) in edits.enumerated() {
+                guard let range = edit.reading == text ? edit.range : locate(edit.range, in: edit.reading, now: text) else { continue }
+                placed.removeAll { $0.range.overlaps(range) }
+                placed.append((index, range))
             }
-            guard let target = locate(range, in: source, now: text) else { continue }
-            changes.removeAll { $0.0.overlaps(target) }
-            changes.append((target, fix.written))
+            return placed.sorted { $0.range.lowerBound < $1.range.lowerBound }
         }
-        return changes.sorted { $0.0.lowerBound > $1.0.lowerBound }.reduce(text) { line, change in
-            replacing(change.0, in: line, heard: nil, written: change.1)
+
+        func replay(on text: String) -> String {
+            placements(on: text).reversed().reduce(text) { line, placement in
+                replacing(placement.range, in: line, heard: nil, written: edits[placement.index].written)
+            }
+        }
+
+        mutating func apply(_ fix: WordFix, to shown: String) -> String {
+            if let picked = fix.picked {
+                let source = fix.tappedLine ?? shown
+                guard let range = source == shown ? picked : locate(picked, in: source, now: shown) else { return shown }
+                return record(range, in: shown, heard: source == shown ? fix.heard : nil, written: fix.written)
+            }
+            let result = rewrite([fix], shown)
+            var line = shown
+            for span in result.spans.reversed() {
+                let first = result.tokens[..<span.first].filter(\.hasWord).count
+                line = record(first...(first + span.last - span.first), in: line, heard: nil, written: span.replacement)
+            }
+            return line
+        }
+
+        // Project the selected scalar boundaries through the visible replacements.
+        // Keep the untouched ends of any phrase the selection cuts through.
+        private mutating func record(_ range: ClosedRange<Int>, in shown: String, heard: String?, written: String) -> String {
+            let visible = wordSpans(shown)
+            guard range.lowerBound >= 0, range.upperBound < visible.count else { return shown }
+            let start = visible[range.lowerBound].lowerBound, end = visible[range.upperBound].upperBound
+            let chars = Array(shown.unicodeScalars)
+            if let heard, FixWordForm.cleaned(String(String.UnicodeScalarView(chars[start..<end]))) != heard { return shown }
+            let raw = wordSpans(reading)
+            var lower = start, upper = end, shift = 0
+            var merged = written
+            var touched = Set<Int>()
+            for (index, target) in placements(on: reading) {
+                let a = raw[target.lowerBound].lowerBound, b = raw[target.upperBound].upperBound
+                let left = a + shift, right = left + edits[index].written.unicodeScalars.count
+                let delta = right - left - (b - a)
+                shift += delta
+                if right <= start { lower -= delta; upper -= delta; continue }
+                if left >= end { break }
+                touched.insert(index)
+                if left <= start {
+                    lower = a
+                    merged = String(String.UnicodeScalarView(chars[left..<start])) + merged
+                }
+                if right >= end {
+                    upper = b
+                    merged += String(String.UnicodeScalarView(chars[end..<right]))
+                } else { upper -= delta }
+            }
+            guard let first = raw.firstIndex(where: { $0.lowerBound == lower }),
+                  let last = raw.firstIndex(where: { $0.upperBound == upper }), first <= last else { return shown }
+            for index in touched.sorted(by: >) { edits.remove(at: index) }
+            let original = String(String.UnicodeScalarView(Array(reading.unicodeScalars)[lower..<upper]))
+            if merged != original { edits.append(Edit(reading: reading, range: first...last, written: merged)) }
+            return replacing(range, in: shown, heard: nil, written: written)
         }
     }
 
-    private static func replacing(_ range: ClosedRange<Int>, in text: String, heard: String?, written: String) -> String {
-        var scalars = Array(text.unicodeScalars)
+    private static func wordSpans(_ text: String) -> [Range<Int>] {
+        let scalars = Array(text.unicodeScalars)
         var offset = 0
         var spans: [Range<Int>] = []
         for token in Token.split(scalars) {
@@ -239,6 +290,12 @@ public enum WordFixes {
             }
             offset += token.scalars.count + token.gap.count
         }
+        return spans
+    }
+
+    private static func replacing(_ range: ClosedRange<Int>, in text: String, heard: String?, written: String) -> String {
+        let spans = wordSpans(text)
+        var scalars = Array(text.unicodeScalars)
         guard range.lowerBound >= 0, range.upperBound < spans.count else { return text }
         let span = spans[range.lowerBound].lowerBound..<spans[range.upperBound].upperBound
         if let heard, FixWordForm.cleaned(String(String.UnicodeScalarView(scalars[span]))) != heard { return text }
