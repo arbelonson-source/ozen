@@ -12,8 +12,16 @@ struct HiddenVoiceLifecycleTests {
         return value
     }
 
+    @Test func correctedReaderPrefix() async throws {
+        try await checkPrefix(reader: true, anotherAlreadyHidden: false, edit: true)
+    }
+
     @Test("Enabling hiding mid-sentence freezes only the reader's visible words", arguments: [true, false], [true, false])
     func enableWhileSpeaking(reader: Bool, anotherAlreadyHidden: Bool) async throws {
+        try await checkPrefix(reader: reader, anotherAlreadyHidden: anotherAlreadyHidden, edit: false)
+    }
+
+    private func checkPrefix(reader: Bool, anotherAlreadyHidden: Bool, edit: Bool) async throws {
         let clock = TestClock()
         let (pipeline, audio, _) = makePipeline(now: { clock.now })
         defer { pipeline.stop() }
@@ -25,10 +33,10 @@ struct HiddenVoiceLifecycleTests {
         initial.speakerProfiles[0].hidden = false
         await pipeline.start(settings: initial)
         let id = UUID()
-        let prefix = "The bus"
+        let heard = "The bus"
         let finalText = "The bus leaves in ten minutes"
         let window = [Float](repeating: reader ? 0.5 : -0.5, count: 24_000)
-        pipeline.handle(token: token(id, prefix))
+        pipeline.handle(token: token(id, heard))
         if anotherAlreadyHidden {
             #expect(pipeline.segments.isEmpty)
             let before = pipeline.speakerClusters.reduce(0) { $0 + $1.sampleCount }
@@ -39,9 +47,15 @@ struct HiddenVoiceLifecycleTests {
             clock.advance(HiddenVoice.longestWait)
             pipeline.commitStaleSegments()
         }
-        try #require(pipeline.segments.map(\.text) == [prefix])
+        try #require(pipeline.segments.map(\.text) == [heard])
         try #require(pipeline.segments.first?.isCommitted == false)
 
+        let prefix = edit ? "The bus stop" : heard
+        if edit {
+            pipeline.commitStaleSegments(now: 1_000 + CaptionStabilizer.defaultSilenceCommitThreshold)
+            let fix = WordFix(heard: "bus", written: "bus stop")
+            try #require(pipeline.correctWord(inSegment: id, with: fix) == prefix)
+        }
         var snapshots: [[String]] = []
         pipeline.onCaptionsChanged = { [weak pipeline] in
             snapshots.append(pipeline?.segments.map(\.text) ?? [])
@@ -64,7 +78,16 @@ struct HiddenVoiceLifecycleTests {
         #expect(snapshots.allSatisfy { $0 == [prefix] || $0 == [expected] })
         #expect(snapshots.last == [expected])
         #expect(pipeline.segments.map(\.id) == [id])
-        #expect(pipeline.committedLineCount == 1)
+        #expect(pipeline.committedLineCount == (edit ? 2 : 1))
+        if edit {
+            #expect(pipeline.segments.first?.isSettled == true)
+            #expect(pipeline.stats.segmentsCommitted == 1)
+            // Replay can be idempotent even if the edited text replaced the original reading.
+            let edits = Mirror(reflecting: pipeline).children.compactMap {
+                $0.value as? [UUID: WordFixes.HandEdits]
+            }.first
+            #expect(edits?[id]?.reading == heard)
+        }
     }
 
     @Test("Turning hiding off keeps an identified reader's unfinished line private through its final")
