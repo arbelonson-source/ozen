@@ -1990,6 +1990,8 @@ struct LiveCaptionView: View {
 
     private var controlBar: some View {
         let sideways = wideLandscape || verticalSizeClass == .compact
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let guide: DynamicTypeSize = sideways ? .large : .xxxLarge
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
         return VStack(spacing: sideways ? 3 : 5) {
             if sideways {
@@ -2017,8 +2019,9 @@ struct LiveCaptionView: View {
                     historyButton
                     clearButton
                 }
-                .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
-                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
+                .buttonStyle(OzenButtonStyle(barGuide: pad ? guide : nil,
+                                             kind: .bar, wide: true, height: 60))
+                .dynamicTypeSize(...(pad ? DynamicTypeSize.accessibility5 : guide))
             }
         }
         .accessibilityElement(children: .contain)

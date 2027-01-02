@@ -155,3 +155,15 @@ struct OzenGlassAppearanceTests {
         }
     }
 }
+
+extension OzenGlassAppearanceTests {
+    @Test func wideBarUsesAvailableHeight() {
+        let button = CaptionBarWords(label: Text("Settings"))
+            .fontWeight(.semibold)
+            .dynamicTypeSize(.accessibility5)
+        let size = UIHostingController(rootView: button).sizeThatFits(in: CGSize(width: 142, height: 44))
+        #expect(size.height >= 28)
+        #expect(size.height <= 44)
+        #expect(size.width <= 142)
+    }
+}

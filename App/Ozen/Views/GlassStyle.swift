@@ -37,8 +37,24 @@ extension EnvironmentValues {
     @Entry var ozenDisplay = DisplayPreferences.default
 }
 
+struct CaptionBarWords<Label: View>: View {
+    let label: Label
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        ViewThatFits {
+            ForEach(DynamicTypeSize.allCases.reversed().filter { $0 <= size && $0 >= min(size, .large) }, id: \.self) { step in
+                label.font(.body).dynamicTypeSize(step).fixedSize()
+            }
+            label.font(.system(size: 15)).fixedSize()
+            label.font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct OzenButtonStyle: ButtonStyle {
     enum Kind { case word, row, bar, main, grey, primaryAction, toolbar, uncertainty }
+    var barGuide: DynamicTypeSize?
     var kind: Kind = .word
     var labelColor: Color?
     var wide = false
@@ -67,10 +83,18 @@ struct OzenButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 12)
         return Group {
             if kind == .bar {
-                ViewThatFits(in: .horizontal) {
+                let words = ViewThatFits(in: .horizontal) {
                     configuration.label.font(.body).fixedSize()
                     configuration.label.font(.system(size: 15)).fixedSize()
                     configuration.label.font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                }
+                if let barGuide {
+                    // Keep the original column measurements and touch areas.
+                    words.dynamicTypeSize(...barGuide).hidden()
+                        .frame(maxWidth: .infinity, minHeight: height - (strong ? 16 : 0))
+                        .overlay { CaptionBarWords(label: configuration.label) }
+                } else {
+                    words
                 }
             } else {
                 configuration.label
