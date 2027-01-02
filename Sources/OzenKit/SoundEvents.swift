@@ -68,7 +68,7 @@ public enum SoundEventCatalog {
             // Israel, which is why it sits at the top.
             SoundEvent(identifier: "civil_defense_siren", name: tr("אזעקה", "Air raid siren"), importance: .critical, systemImage: "light.beacon.max.fill"),
             SoundEvent(identifier: "smoke_detector", name: tr("גלאי עשן", "Smoke detector"), importance: .critical, systemImage: "flame.fill"),
-            SoundEvent(identifier: "carbon_monoxide_alarm", name: tr("גלאי פחמן חד-חמצני", "Carbon monoxide alarm"), importance: .critical, systemImage: "carbon.monoxide.cloud.fill"),
+            SoundEvent(identifier: "carbon_monoxide_alarm", name: tr("גלאי פחמן חד־חמצני", "Carbon monoxide alarm"), importance: .critical, systemImage: "carbon.monoxide.cloud.fill"),
             SoundEvent(identifier: "fire", name: tr("אש", "Fire"), importance: .critical, systemImage: "flame"),
             SoundEvent(identifier: "siren", name: tr("סירנה", "Siren"), importance: .critical, systemImage: "light.beacon.max"),
             SoundEvent(identifier: "ambulance_siren", name: tr("סירנת אמבולנס", "Ambulance siren"), importance: .critical, systemImage: "cross.case.fill"),

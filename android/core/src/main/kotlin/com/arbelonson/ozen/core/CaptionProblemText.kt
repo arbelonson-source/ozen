@@ -35,7 +35,7 @@ object CaptionProblemText {
         tr("%1 לא זמין", "%1 isn’t available", listOf(engineName(engine)))
 
     fun startRefused(): String = tr(
-        "הטלפון לא איפשר לאוזן להאזין. לחצו על התחלת כתוביות כדי לנסות שוב.",
+        "הטלפון לא איפשר לאוזן להאזין. הקישו על ״התחלת כתוביות״ כדי לנסות שוב.",
         "The phone wouldn’t let Ozen listen. Tap Start captions to try again.",
     )
 }

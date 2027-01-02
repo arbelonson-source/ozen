@@ -666,7 +666,7 @@ class PhasePresentationTest {
         }
         Localization.withLanguage(UILanguage.Hebrew) {
             val presentation = present(PipelinePhase.Listening, TranscriptionEngineKind.WhisperKit, interruptedBySystem = true)
-            assertEquals("הכתוביות מושהות בגלל שיחה או אפליקציה אחרת", presentation.title)
+            assertEquals("הכתוביות מושהות בגלל שיחת טלפון או אפליקציה אחרת", presentation.title)
             assertEquals("הכתוביות ימשיכו לבד כשהמיקרופון יתפנה · הקישו כדי לנסות עכשיו", presentation.detail)
         }
     }

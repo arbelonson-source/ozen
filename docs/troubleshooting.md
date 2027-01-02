@@ -15,9 +15,9 @@ credit. It opens a draft in their messaging app. They choose whether to send it.
 
 ## iPhone and Android
 
-These steps cover [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
-and the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
-for iPhone and iPad **0.4.3 (132)** and Android **0.4.132**.
+These steps cover [App Store version 0.4.4](https://apps.apple.com/app/id6821325968)
+and the [GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+for iPhone and iPad **0.4.5 (133)** and Android **0.4.133**.
 Open Settings **in Ozen** unless a step says
 to open the phone’s settings. For a new installation, see
 [the first launch](getting-started.md#the-first-launch).
@@ -68,10 +68,10 @@ or [home computer](home-computer.md) for captions.
   menu can also include that line if it’s older.
 - While captioning, Ozen keeps the last 30 seconds of sound in memory,
   or less if you just started. Marking a problem with saving on can
-  save that sound as a separate clip. If you turned saving back on
-  before marking, both the lines and the clip can include speech from
-  when saving was off. **In development:** the clip holds only sound heard
-  since saving came back on. With saving off when you mark the problem, Ozen
+  save that sound as a separate clip. Before 0.4.5, if you turned saving
+  back on before marking, both the lines and the clip could include speech
+  from when saving was off. From 0.4.5 they don’t, and reports also leave
+  out lines from deleted conversations. With saving off when you mark the problem, Ozen
   adds neither new caption lines nor a clip.
 - **Sound from marked problems** holds up to five clips, excluded from
   backups. Tap one to share it separately. To delete one, swipe it on
@@ -107,6 +107,8 @@ running. Check the second line to see which engine is handling them.
 | “Sound alerts paused for a call or another app” | A phone call or another app has the microphone. | Ozen tries to resume sound alerts when the microphone is free. On iPhone with Ozen 0.4.3, tap **Try again** if the message stays after the call. |
 | "Transcription stopped" | The speech engine ended by itself. Ozen usually tries again on its own. | If the line stays, tap it to continue. If it keeps coming back, send the report (above). |
 | "Paused" (mushhe) | Paused by a tap. | Tap it to continue. |
+| “Waiting for your approval to connect to the home computer without encryption.” | The computer didn’t offer an encrypted connection. | Best: update Ozen on the computer and scan its QR code. Approve only on a network you trust. |
+| “The connection isn’t encrypted. Scan the QR code again or update Ozen on the computer.” | Someone chose not to connect without encryption. | Scan the QR code, or update Ozen on the computer. |
 | "The phone is talking" (ha-telefon medaber) | Captions pause while the phone reads a reply aloud. | Wait for captions to resume or tap to stop the voice. |
 | "Captions are off" (ha-ktuviyot kvuyot) | Stopped (for example by Siri). | Tap it to start. |
 | "Captions paused for a call or another app" (ha-ktuviyot mushhot biglal sicha o aplikatzia acheret) | Another app is using the microphone. | Wait for the call or recording to end. If captions stay paused, open Ozen and tap to retry. A **Captions paused** notification can appear after a minute away from Ozen if another app keeps the microphone. Open Ozen to resume captions and sound alerts. |

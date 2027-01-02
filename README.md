@@ -153,11 +153,11 @@ A copy signed with a free Apple ID usually needs weekly renewal.
 ## Status
 
 [Ozen 0.4.4](https://apps.apple.com/app/id6821325968) is on the App Store for iPhone and iPad.
-The latest GitHub release, [build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132),
-includes Ozen 0.4.3 for iPhone and iPad and 0.4.132 for Android.
-Ozen 0.4.3 is also on TestFlight.
+The latest GitHub release, [build 133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133),
+includes Ozen 0.4.5 for iPhone and iPad and 0.4.133 for Android.
+Ozen 0.4.5 is also on TestFlight.
 
-[What changed in 0.4.3](docs/release-notes/0.4.3.md) ·
+[What changed in 0.4.5](docs/release-notes/0.4.5.md) ·
 [Latest release](https://github.com/arbelonson-source/ozen/releases/latest) ·
 [What we’ve tested](docs/status.md)
 

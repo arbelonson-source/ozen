@@ -364,7 +364,7 @@ public struct StoppedCaptionsNotice: Sendable, Equatable {
 
     public static var soundAlertsNotWorkingDetail: String {
         tr(
-            "הזיהוי של צלילים לא עובד כרגע, ולכן ייתכן שלא תקבלו התראה על צלצול בדלת, אזעקה או בכי של תינוק. אוזן ממשיכה לנסות.",
+            "זיהוי הצלילים לא עובד כרגע, ולכן ייתכן שלא תקבלו התראה על צלצול בדלת, אזעקה או בכי של תינוק. אוזן ממשיכה לנסות.",
             "Ozen can’t recognize sounds right now, so you may miss a doorbell, an alarm or a baby crying. It keeps trying."
         )
     }

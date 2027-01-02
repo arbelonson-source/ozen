@@ -41,7 +41,7 @@ object EmergencyChannelNotice {
 
     fun detail(warning: Warning): String = when (warning) {
         Warning.Silent -> tr(
-            "התראות חירום במצב שקט בהגדרות הטלפון, ולכן התראה על אזעקת עשן לא תצלצל ולא תרטוט. הקישו כדי לתקן.",
+            "התראות חירום במצב שקט בהגדרות הטלפון, ולכן התראה על צפצוף של גלאי עשן לא תצלצל ולא תרטוט. הקישו כדי לתקן.",
             "Emergency alerts are set to silent in the phone’s settings, so a smoke alarm won’t sound or buzz. Tap to fix.",
         )
         Warning.NoBuzz -> tr(
@@ -49,7 +49,7 @@ object EmergencyChannelNotice {
             "Emergency alerts won’t buzz: vibration is off for them in the phone’s settings. Tap to fix.",
         )
         else -> tr(
-            "התראות חירום כבויות בהגדרות הטלפון, ולכן התראה על אזעקת עשן לא תגיע אליכם. הקישו כדי להפעיל אותן.",
+            "התראות חירום כבויות בהגדרות הטלפון, ולכן התראה על צפצוף של גלאי עשן לא תגיע אליכם. הקישו כדי להפעיל אותן.",
             "Emergency alerts are turned off in the phone’s settings, so a smoke alarm won’t reach you. Tap to turn them on.",
         )
     }

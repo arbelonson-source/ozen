@@ -30,14 +30,14 @@ struct HomeServerGuideView: View {
         Step(
             id: 3, systemImage: "hand.tap",
             title: tr("ללחוץ עליו פעמיים ולענות על השאלות", "Double-click it and answer its questions"),
-            text: tr("הקובץ בודק קודם שכרטיס המסך מתאים, ואז מתקין הכול לבד (10 עד 30 דקות). אם Windows שואל אם לאפשר לו לפעול, עונים ״כן״. בהמשך הוא ישאל אם להשתמש במחשב גם כשאתם מחוץ לבית.", "It first checks that the graphics card is good enough, then installs everything by itself (10 to 30 minutes). If Windows asks whether to allow it, say yes. It asks whether to use the computer away from home too."),
+            text: tr("הקובץ בודק קודם שכרטיס המסך מתאים, ואז מתקין הכול לבד (10 עד 30 דקות). אם Windows שואל אם לאפשר לו לפעול, עונים ״כן״. בהמשך ההתקנה תשאל אם להשתמש במחשב גם כשאתם מחוץ לבית.", "It first checks that the graphics card is good enough, then installs everything by itself (10 to 30 minutes). If Windows asks whether to allow it, say yes. It asks whether to use the computer away from home too."),
             fileName: HomeServer.setupFileName,
-            detail: tr("השאלות שלו כתובות באנגלית: בבית עונים על כולן ״כן״ (Yes). על האחרונה אפשר לענות גם ״לא״ (No): מריצים את ההתקנה שוב אחר כך כדי להוסיף את זה.", "Its questions are in English: at home, answer “Yes” to each. To the last one, “No” is fine too: running the setup again later adds it.")
+            detail: tr("השאלות שלו כתובות באנגלית: בבית עונים על כולן ״כן״ (Yes). על האחרונה אפשר לענות גם ״לא״ (No): אם תרצו בזה בהמשך, פשוט מריצים שוב את ההתקנה.", "Its questions are in English: at home, answer “Yes” to each. To the last one, “No” is fine too: running the setup again later adds it.")
         ),
         Step(
             id: 4, systemImage: "qrcode.viewfinder",
             title: tr("לסרוק את הריבוע במצלמת ה־%1", "Scan the square code with the %1 camera", args: ["\(DeviceWord.brand)"]),
-            text: tr("בסוף מופיע במחשב ריבוע שחור־לבן. פותחים את המצלמה ב־%1, מכוונים אליו, לוחצים על הקישור של Ozen ומאשרים. אפשר להציג אותו שוב מתפריט התחל, בשורה \u{2068}Ozen\u{00A0}-\u{00A0}pair\u{00A0}a\u{00A0}phone\u{2069}.", "At the end the computer shows a black-and-white square. Open the Camera on the %1, point it at the square, tap the Ozen link and confirm. To show it again: Start menu, “Ozen - pair a phone”.", args: ["\(DeviceWord.brand)"])
+            text: tr("בסוף מופיע במחשב ריבוע שחור־לבן. פותחים את המצלמה ב־%1, מכוונים אליו, לוחצים על הקישור של Ozen ומאשרים. אפשר להציג את הריבוע שוב מתפריט התחל, בשורה \u{2068}Ozen\u{00A0}-\u{00A0}pair\u{00A0}a\u{00A0}phone\u{2069}.", "At the end the computer shows a black-and-white square. Open the Camera on the %1, point it at the square, tap the Ozen link and confirm. To show it again: Start menu, “Ozen - pair a phone”.", args: ["\(DeviceWord.brand)"])
         ),
     ] }
 

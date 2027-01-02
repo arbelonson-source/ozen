@@ -12,6 +12,9 @@ struct OzenGlassAppearanceTests {
                 let theme = CaptionTheme(choice, system: system)
                 let scheme = theme.colorScheme
                 #expect(ContrastRatio.between(rgb(OzenPalette.alarm, in: scheme), BannerPalette.white) >= 7)
+                let waiting = OzenButtonStyle(kind: .primaryAction, labelColor: OzenPalette.amber)
+                #expect(ContrastRatio.between(rgb(OzenPalette.amber, in: scheme),
+                                              rgb(waiting.normalBackground(in: scheme), in: scheme)) >= 4.5)
                 for ink in [OzenPalette.danger, OzenPalette.amber] {
                     for base in [theme.background, OzenPalette.paper] {
                         #expect(ContrastRatio.between(rgb(ink, in: scheme), rgb(base, in: scheme)) >= 4.5)

@@ -69,7 +69,7 @@ internal fun SupportScreen(onClose: () -> Unit) {
                 ) {
                     Text(
                         tr(
-                            "אוזן חינמית ותישאר חינמית, בלי פרסומות ובלי שום דבר נעול. תרומה היא לגמרי לפי רצונכם: אל תרגישו שום מחויבות, ותרמו רק אם המצב הכלכלי שלכם מאפשר זאת בנוחות. עצם השימוש באוזן והמלצה עליה לאחרים כבר עוזרים מאוד.",
+                            "אוזן חינמית ותישאר חינמית, בלי פרסומות ובלי שום דבר נעול. תרומה היא לגמרי לפי רצונכם: אל תרגישו שום מחויבות, ותרמו רק אם זה לא מכביד עליכם כלכלית. עצם השימוש באוזן והמלצה עליה לאחרים כבר עוזרים מאוד.",
                             "Ozen is free and will stay free, with no ads and nothing locked. Donating is entirely up to you: please never feel obligated, and only donate if you’re in a financial position where you can comfortably afford it. Using Ozen and telling others about it already helps a lot.",
                         ),
                         style = MaterialTheme.typography.bodyMedium,

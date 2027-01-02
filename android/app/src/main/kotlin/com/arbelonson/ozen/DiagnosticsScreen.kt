@@ -220,7 +220,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
             value(tr("שיחת טלפון תופסת את האודיו", "Phone call is using the audio"), if (now.interruptedBySystem) tr("כן", "Yes") else tr("לא", "No"))
             value(tr("שמירת הגדרות", "Settings save"), if (now.settingsSaveFailed) tr("נכשלה", "Failed") else tr("תקינה", "Working"))
             value(tr("שמירת שיחות", "Saving conversations"), if (now.historySaveFailure != null) tr("נכשלה", "Failed") else tr("תקינה", "Working"))
-            value(tr("התראות בטלפון", "Phone notifications"), if (now.notificationsAllowed) tr("תקינות", "Working") else tr("כבויות בהגדרות של Android", "Turned off in Android settings"))
+            value(tr("התראות בטלפון", "Phone notifications"), if (now.notificationsAllowed) tr("תקינות", "Working") else tr("כבויות בהגדרות של אנדרואיד", "Turned off in Android settings"))
             value(tr("רטט להתראות", "Alert vibration"), if (now.canVibrate) tr("תקין", "Working") else tr("לא נתמך במכשיר הזה", "Not supported on this device"))
             value(tr("חיבור לאינטרנט", "Internet connection"), DiagnosticsReport.network(now.network))
         }
@@ -279,7 +279,7 @@ internal fun DiagnosticsScreen(source: DiagnosticsSource, onClose: () -> Unit) {
                 }
             }
             Footnote(
-                tr("כשמסמנים בעיה, 30 השניות האחרונות של הקול נשמרות בטלפון בלבד, כדי להשוות בין מה שנאמר למה שהוצג. נשמרות עד 5 הקלטות, והן נשלחות רק כשמקישים על אחת מהן. כדי למחוק הקלטה, לוחצים עליה לחיצה ארוכה.", "Marking a problem keeps the last 30 seconds of sound, on the phone only, to compare what was said with what was shown. Up to 5 are kept, and they’re sent only when you tap one. Hold one to delete it."),
+                tr("כשמסמנים בעיה, 30 השניות האחרונות של הקול נשמרות בטלפון בלבד, כדי להשוות בין מה שנאמר למה שהוצג. נשמרות עד 5 הקלטות, והקלטה נשלחת רק כשמקישים עליה. כדי למחוק הקלטה, לוחצים עליה לחיצה ארוכה.", "Marking a problem keeps the last 30 seconds of sound, on the phone only, to compare what was said with what was shown. Up to 5 are kept, and they’re sent only when you tap one. Hold one to delete it."),
             )
         }
 

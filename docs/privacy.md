@@ -2,9 +2,9 @@
 
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
-[App Store version 0.4.1](https://apps.apple.com/app/id6821325968) and the
-[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
-of Ozen 0.4.3 (132) for iPhone and iPad and 0.4.132 for Android.
+[App Store version 0.4.4](https://apps.apple.com/app/id6821325968) and the
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+of Ozen 0.4.5 (133) for iPhone and iPad and 0.4.133 for Android. Where the two differ, the text names the version.
 
 ## The short version
 
@@ -77,7 +77,7 @@ both options to keep those details off the lock screen.
 | The phone number of whoever set up the phone (build 132), if you add one | A separate file in Ozen's storage, outside backups | Until you clear it, or delete the app |
 | Cloud keys and the home computer's pairing code | Apple Keychain or encrypted Android storage outside backups | Until you delete them |
 | Up to three sounds heard while you were away | Sound type, time and an internal number in Ozen's storage | Up to 12 hours or until you return to the app |
-| Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion. **In development:** a clip also goes when its conversation is deleted |
+| Sound from a marked problem | Short clips in Ozen's storage | The newest 5, subject to automatic deletion. From 0.4.5, a clip also goes when its conversation is deleted |
 | The journal | One log file | About 500 lines, with older entries dropped first |
 | Speech models | Ozen's storage | Until you delete the model |
 
@@ -90,6 +90,11 @@ after a restart until the first unlock.
 **Save conversations** (shmirat shichot) in **History** (historia) controls
 automatic saving to History. Turning it off leaves earlier conversations,
 problem clips and [journal entries](#the-journal) in place.
+
+From 0.4.5, turning saving off keeps that conversation as it was shown at
+that moment. Later corrections from speech recognition can still appear on
+screen but don’t change the saved copy. You can still correct a saved word,
+star a line or rename a speaker.
 
 In **Settings → Saved speakers**, [**Don't caption this person**](getting-started.md#when-someone-reads-the-captions-aloud)
 is off by default. It filters live captions only. Ozen compares voices
@@ -181,12 +186,11 @@ nothing sends it anywhere by itself.
 Ozen checks **Save conversations** when you mark a problem. If it’s on,
 the journal can keep up to four of the newest lines from the caption
 screen, even a line that’s still changing. Marking an older line from its
-menu can add it as a fifth line. If you turned saving back on,
-the lines and any [sound clip](#recent-sound) Ozen saves can include
-speech from when saving was off. **In development:** the sound clip no
-longer does. It holds only sound heard since the current conversation
-began, and turning saving on or off begins a new one. So do clearing the
-captions and a long pause.
+menu can add it as a fifth line. Before 0.4.5, if you had turned saving
+back on, the lines and any [sound clip](#recent-sound) could include
+speech from when saving was off. From 0.4.5 they don’t. The clip holds
+only sound heard since the current conversation began, and turning saving
+on or off begins a new one. So do clearing the captions and a long pause.
 
 With saving off at the time of the mark, Ozen adds technical details
 without new caption lines or a clip. Earlier marks can still appear in
@@ -222,7 +226,7 @@ diagnostics reports and problem marks.
 
 | To delete | Where |
 | --- | --- |
-| One conversation | In **History** (historia), swipe on iPhone or iPad or press and hold on Android, then choose **Delete** (mechika). **In development:** this also deletes sound clips from problems marked in it |
+| One conversation | In **History** (historia), swipe on iPhone or iPad or press and hold on Android, then choose **Delete** (mechika). From 0.4.5 this also deletes sound clips from problems marked in it |
 | Every conversation | **History** → **Delete all** (mechikat ha-kol). This also deletes marked clips and caption lines in the journal |
 | Old conversations, automatically | **History**, then **Automatic deletion** (mechika otomatit). Choosing a shorter time asks first when it would delete something now |
 | One saved speaker's voice prints | **Settings** (hagdarot) → **Saved speakers** (dovrim shmurim). On iPhone or iPad, swipe the name to reveal **Delete**. On Android, look beside or below the name. Tap **Delete**, then confirm with **Delete** |
@@ -233,23 +237,20 @@ diagnostics reports and problem marks.
 | The home computer's pairing code | **Settings** → **Home computer** (ha-machshev ba-bayit) → **Delete code** (mechikat ha-kod) |
 | A speech model | Stop captions. On iPhone or iPad, open **Settings** → **Model**, swipe the model and choose **Delete**. On Android, use **Delete** under **Speech model on the phone** in Settings |
 
-If **Delete all** leaves marked clips on your phone, Ozen doesn’t retry
-automatically. You can try deleting the clips one at a time in
-**Diagnostics**.
-
-From 0.4.3, you can retry **Delete all** even
-when History is empty. Clear the search and any speaker filter first.
-**Trying again also deletes any conversations saved since the first
-attempt.** **In development:** Ozen also tries again by itself, and your
-words are deleted even if the phone can’t open the folder with the clips.
+From 0.4.3, if **Delete all** leaves marked clips on your phone, you can
+retry it even when History is empty. Clear the search and any speaker filter
+first. **Trying again also deletes any conversations saved since the first
+attempt.** From 0.4.5, Ozen also tries again by itself, and your words are
+deleted even if the phone can’t open the folder with the clips. In earlier
+versions you can delete the clips one at a time in **Diagnostics**.
 
 Deleting one conversation also asks Ozen to remove its caption lines
 from the journal. In 0.4.1 and 0.4.2, if the phone cannot finish that step, the
 lines can remain in Diagnostics after the conversation disappears from
 History. Build 132 retries the cleanup if it fails. Check the text before
-sharing a report. Delete any problem clip separately.
+sharing a report. Before 0.4.5, delete any problem clip separately.
 
-**In development.** Deleting one conversation, by hand or by its age, also
+From 0.4.5, deleting one conversation, by hand or by its age, also
 deletes the sound clips from problems marked in it. If the phone can’t
 remove a clip, the words still go, History says **Deletion failed** and
 Ozen tries again later. Clips saved by earlier versions don’t say which
@@ -303,10 +304,16 @@ use it.
 - **At home**, the setup's encrypted Wi-Fi QR code includes the computer's
   certificate fingerprint. The phone checks that certificate on the encrypted
   connection (port 8766 by default) before sending the code or audio.
-  Typing just a home address uses unencrypted `ws://` on port 8765. Older
-  pairings can also send audio, names and the code unencrypted. Scan the
-  new QR code to upgrade. Ozen restricts plain connections to local and
-  Tailscale addresses.
+- **A typed home address or an older pairing**, from 0.4.5, also tries an
+  encrypted connection first. The phone accepts the certificate it gets on
+  that first connection and remembers it, so it can't check then that the
+  computer is yours. Scanning the QR code can.
+- **If no encrypted connection is available**, Ozen asks before it connects
+  without one. If you refuse, it sends no sound or code. If you agree,
+  someone on the network who can read the traffic could get the audio, names
+  and code. Ozen remembers your yes for that address, also on other networks.
+  Before 0.4.5, typed addresses and older pairings are unencrypted without a
+  question. Ozen restricts plain connections to local and Tailscale addresses.
 - **Away from home**, Tailscale Funnel makes a public `wss://` address.
   The encrypted connection ends at Funnel on your computer. The pairing
   code is still required. See the [home computer guide](home-computer.md)
@@ -339,6 +346,9 @@ journal, which can contain caption lines from several problems. The
 includes caption lines only from the most recent mark. You can
 [delete the journal's caption lines](#how-to-delete-each-thing) before
 creating a report.
+From 0.4.5, reports leave out lines from deleted conversations, from
+conversations closed when you turned saving off, and words said while
+saving was off.
 
 Reports contain technical details and recent events. Depending on the
 device these include the app and system versions, device type, install

@@ -25,21 +25,16 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 131 (v0.4.131)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.131)
-has the same server as build 130. Changes to pairing under WSL and
-startup options in `options.txt` are still in development. On Windows,
-use the installer from build 131. On Linux, download its source code
-and open the `server` folder. The Windows server ZIP omits `setup.sh`.
+[Build 133 (v0.4.133)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+is the current release. On Windows, use its installer. On Linux, download
+its source code and open the `server` folder. The Windows server ZIP omits
+`setup.sh`.
 
-Build 131 shows the server version at the bottom of the pairing
-page and sends it to the phone on connection. Linux setup uses the Git
-description when available. A copy without version information shows
-`dev`. Build 129 has no version line on the pairing page.
-
-**In development**, Linux setup can also read the version from the name
-of a release’s **Source code** folder. Keep the `ozen-X.Y.Z` folder name
-until setup finishes. A Git checkout or a supplied `server/VERSION` file
-takes precedence. Renaming the folder can change the version shown.
+The server version shows at the bottom of the pairing page and is sent to
+the phone on connection. Linux setup reads it from a Git checkout, a supplied
+`server/VERSION` file or the name of the release’s **Source code** folder
+(`ozen-X.Y.Z`, so keep that name until setup finishes). A copy without version
+information shows `dev`. Build 129 has no version line on the pairing page.
 
 ## Running it on Windows
 
@@ -396,9 +391,9 @@ out of date. The following messages and retry rules apply to this version.
 Open `pairing.html` in the install folder. Scan the QR code with the
 iPhone Camera or an Android camera or QR scanner. Tap the Ozen link,
 check the computer's address and confirm. Scanning lets Ozen verify the
-computer's certificate on your home network. Typing the plain home address
-and code by hand in **Settings → Transcription engine → Home computer**
-uses an unencrypted connection. See [connecting the phone](../docs/home-computer.md#connecting-the-phone)
+computer's certificate on your home network. From 0.4.5, typing the plain home
+address and code in **Settings → Transcription engine → Home computer** also
+tries the encrypted port first, and asks before connecting without it. See [connecting the phone](../docs/home-computer.md#connecting-the-phone)
 for details.
 
 To regenerate the page, use **Ozen - pair a phone** on Windows or run
@@ -434,8 +429,9 @@ with your actual Funnel address.
   port can't open, check the pairing page and log. If another program
   is using 8766, close it and restart Ozen. If `cryptography` is missing,
   run setup again. Phones paired to the encrypted port need it to work.
-  Older pairings keep using the plain port until you scan the QR code
-  again. To disable encryption, pass `--tls-port 0` to both the server
+  From 0.4.5 older pairings move to
+  the encrypted port by themselves when it answers; earlier versions keep the
+  plain port until you scan the QR code again. To disable encryption, pass `--tls-port 0` to both the server
   and the pairing script.
 - **Away from home.** Tailscale Funnel gives the server a public `wss://`
   address with a trusted certificate. Only the computer needs Tailscale.
@@ -461,11 +457,11 @@ with your actual Funnel address.
   `wss://` with the computer's own certificate. Ozen exposes no web
   page, admin port or file access. The Windows firewall rules are for private
   networks only, and Linux setup adds no rule.
-- **The plain port is open on the home network too.** A phone that was paired
-  by typing the address in, or before the encrypted port existed, sends the
-  code and the sound over it unencrypted. The QR code defaults to 8766 for a
-  home address. Someone on the same Wi-Fi who can see the traffic could read
-  that. To close both ports to the home network, first move every phone to the
+- **The plain port is open on the home network too.** Before 0.4.5, a phone
+  paired by typing the address in, or before the encrypted port existed, sends
+  the code and the sound over it unencrypted. From 0.4.5 it does so only after
+  someone agrees on the phone. The QR code defaults to 8766 for a home address.
+  Someone on the same Wi-Fi who can see plain traffic could read it. To close both ports to the home network, first move every phone to the
   Funnel address. Turn Funnel on, make a new QR code with `pairing.py` and scan
   it again on every phone, because a phone paired with a home-network code
   keeps that address. Only then run the server with `--host 127.0.0.1`, which

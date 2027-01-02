@@ -673,7 +673,7 @@ final class VoiceOverWalkUITests: XCTestCase {
     func testWalkLoadingConversationHebrew() { loadingConversation(Self.hebrew, name: "loading-he") }
 
     private func monoxideAlarm(_ words: Words, name: String) {
-        let announcement = words.rightToLeft ? "שימו לב! גלאי פחמן חד-חמצני" : "Attention! Carbon monoxide alarm"
+        let announcement = words.rightToLeft ? "שימו לב! גלאי פחמן חד־חמצני" : "Attention! Carbon monoxide alarm"
         let label = announcement + ", " + words.close
         let app = launch(words.variant, walk: "monoxideAlarm", name: name)
         XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 20), "\(name): no alarm banner reads '\(label)'")

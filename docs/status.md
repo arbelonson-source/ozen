@@ -3,8 +3,8 @@
 Ozen is available for iPhone and iPad on the [App Store](https://apps.apple.com/app/id6821325968).
 The [latest GitHub release](https://github.com/arbelonson-source/ozen/releases/latest)
 includes `Ozen.apk` for [Android](../README.md#installing-on-android) and an unsigned
-`Ozen.ipa` for iPhone and iPad. [Release v0.4.132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
-was released on 1 January 2027. It pairs Android 0.4.132 with iOS 0.4.3 (132). [Ozen 0.4.3](release-notes/0.4.3.md) is also on TestFlight.
+`Ozen.ipa` for iPhone and iPad. [Release v0.4.133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+was released on 1 January 2027. It pairs Android 0.4.133 with iOS 0.4.5 (133). [Ozen 0.4.5](release-notes/0.4.5.md) is also on TestFlight.
 Apple released
 [iPhone and iPad version 0.4.4](release-notes/0.4.4.md) on 1 January 2027.
 Its build number in **Settings → About → Version** is 132.20.1.

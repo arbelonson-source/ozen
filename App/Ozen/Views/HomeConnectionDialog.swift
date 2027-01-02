@@ -27,7 +27,7 @@ struct HomeConnectionDialog: ViewModifier {
                 Button(tr("ביטול", "Cancel"), role: .cancel) { access.answer(false) }
             } message: { address in
                 Text(tr(
-                    "להתחבר בלי הצפנה? כל מחשב בכתובת %1 עלול לקבל את השמע של השיחות שלכם, גם ברשתות אחרות. הדרך הבטוחה להתחבר היא לסרוק את קוד ה־QR שעל מסך המחשב שלכם.",
+                    "להתחבר בלי הצפנה? כל מחשב בכתובת %1 עלול לקבל את הקול מהשיחות שלכם, גם ברשתות אחרות. הדרך הבטוחה להתחבר היא לסרוק את קוד ה־QR שעל מסך המחשב שלכם.",
                     "Connect without encryption? Any computer at %1 could receive the sound of your conversations, even on other networks. The safe way to connect is to scan the QR code on your computer.",
                     args: ["\u{2066}\(address)\u{2069}"]
                 ))
