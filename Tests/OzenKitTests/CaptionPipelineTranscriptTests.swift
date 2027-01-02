@@ -683,7 +683,7 @@ struct CaptionPipelineTokenTests {
         #expect(await eventually { pipeline.segments.map(\.text) == ["הרופא שלך"] })
         #expect(pipeline.segments.first?.isCommitted == false)
         engine.emit(token(open, "עם המספר של", final: true))
-        #expect(await eventually(within: .seconds(2)) { pipeline.segments.first?.isCommitted == true })
+        #expect(await eventually { pipeline.segments.first?.isCommitted == true })
         #expect(pipeline.segments.map(\.text) == ["הרופא שלך"])
     }
 

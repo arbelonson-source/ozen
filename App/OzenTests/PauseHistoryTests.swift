@@ -35,7 +35,7 @@ struct PauseHistoryTests {
             model.waitForHistorySaves()
             #expect(history.listSummaries().isEmpty)
         } else {
-            #expect(await eventually(within: .seconds(3)) {
+            #expect(await eventually {
                 model.waitForHistorySaves()
                 return history.load(id: id)?.segments.map(\.text) == ["Is it Monday?", "No, Tuesday."]
             })

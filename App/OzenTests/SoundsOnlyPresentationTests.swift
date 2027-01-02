@@ -67,7 +67,7 @@ struct SoundsOnlyPresentationTests {
         #expect(call.detail == "הן ימשיכו לבד כשהמיקרופון יתפנה")
         #expect(call.actionLabel == "נסו שוב")
         screen.perform(call.action)
-        try #require(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        try #require(await eventually { model.isListeningForSoundsOnly })
 
         let beforeLoss = screen.presentation.action
         audio.onCaptureLost?()
@@ -82,7 +82,7 @@ struct SoundsOnlyPresentationTests {
         let attempts = audio.preparedFor.count
         screen.perform(beforeLoss)
         screen.perform(waiting.action)
-        try #require(await eventually(within: .seconds(5)) {
+        try #require(await eventually {
             audio.preparedFor.count > attempts && pipeline.soundsOnlyRetryTask != nil
         })
         #expect(!audio.isCapturing && pipeline.soundsOnlyShown)
@@ -93,13 +93,13 @@ struct SoundsOnlyPresentationTests {
         } else {
             screen.perform(waiting.action)
         }
-        try #require(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        try #require(await eventually { model.isListeningForSoundsOnly })
         #expect(audio.isCapturing && !model.isListening)
         #expect(pipeline.soundsOnlyShown && engine.prepareCount == prepares)
         #expect(screen.presentation.title == "מאזינה לצלילים בלבד")
         #expect(screen.presentation.action == (fromCaptions ? .resume : .start))
         screen.perform(screen.presentation.action)
-        #expect(await eventually(within: .seconds(5)) { model.isListening && !pipeline.soundsOnlyShown })
+        #expect(await eventually { model.isListening && !pipeline.soundsOnlyShown })
     }
 
     @Test("Trying again during a long call keeps sound alerts waiting for its end", .timeLimit(.minutes(1)), arguments: [false, true])
@@ -130,7 +130,7 @@ struct SoundsOnlyPresentationTests {
         audio.startError = nil
         calls.onChange?(false)
         await model.finishReclaimAfterCall()
-        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(await eventually { model.isListeningForSoundsOnly })
         #expect(audio.isCapturing && !pipeline.soundsOnlyStoppedByItself)
     }
 
@@ -152,12 +152,12 @@ struct SoundsOnlyPresentationTests {
         model.systemInterruptionChanged(began: true)
         audio.startError = NSError(domain: "FakeAudio", code: 5)
         screen.perform(screen.presentation.action)
-        #expect(await eventually(within: .seconds(5)) { !model.isInterruptedBySystem })
+        #expect(await eventually { !model.isInterruptedBySystem })
         #expect(!model.isListeningForSoundsOnly)
 
         audio.startError = nil
         await free.open()
-        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(await eventually { model.isListeningForSoundsOnly })
         #expect(audio.isCapturing && !pipeline.soundsOnlyStoppedByItself)
     }
 
@@ -190,7 +190,7 @@ struct SoundsOnlyPresentationTests {
         audio.startError = nil
         model.phoneCallsChanged(inProgress: false)
         await model.finishReclaimAfterCall()
-        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(await eventually { model.isListeningForSoundsOnly })
         #expect(audio.isCapturing && !pipeline.soundsOnlyStoppedByItself)
     }
 

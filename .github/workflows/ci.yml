@@ -387,10 +387,9 @@ jobs:
         # budget of 44 minutes. Leave another 3 minutes for a late poll,
         # the exit grace period and stopping the processes.
         #
-        # A test with no limit of its own gets 5 minutes, not 2. GitHub's Macs
-        # stop for up to 150 seconds at a time, and a test's clock runs on:
-        # one that only hashes a certificate went over 2 minutes in a nightly
-        # run that paused for 81 and 150 seconds (51752059943).
+        # Xcode stopped the entire app when one test ran over five minutes.
+        # Its diagnostics then took another nine minutes. Leave individual
+        # limits to Swift Testing and keep the silence and total budgets above.
         timeout-minutes: 47
         env:
           WATCHDOG_UDID: ${{ steps.sim.outputs.udid }}
@@ -410,9 +409,8 @@ jobs:
             -scheme Ozen \
             -destination "platform=iOS Simulator,id=@UDID@" \
             -resultBundlePath Ozen-tests-@ATTEMPT@.xcresult \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 300 \
-            -maximum-test-execution-time-allowance 300 \
+            -test-timeouts-enabled NO \
+            -collect-test-diagnostics never \
             ${SKIP[@]+"${SKIP[@]}"}
       - name: The app carries its privacy manifest
         # App Store Connect turns away a build whose use of disk space,

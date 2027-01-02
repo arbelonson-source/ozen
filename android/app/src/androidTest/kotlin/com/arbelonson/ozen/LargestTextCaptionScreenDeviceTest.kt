@@ -185,7 +185,21 @@ class LargestTextCaptionScreenDeviceTest {
         for (language in listOf(AppLanguage.Russian, AppLanguage.English, AppLanguage.German, AppLanguage.French)) {
             atTheLargestText("720x1080", language = language)
             showCaptions(interrupted = true)
-            assertTrue("Continue clipped in $language", wholly(compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()))
+            fun checkButton(where: String) {
+                val button = compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()
+                val font = app.settings.current.value.display.fontSize
+                assertTrue("Continue clipped in $language $where: ${button.size}, shown ${button.boundsInRoot}, font $font", wholly(button))
+            }
+            checkButton("after a call")
+            compose.runOnUiThread { CaptionState.battery(BatteryWarning.Low(19)) }
+            val warning = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(warning), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(warning), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            checkButton("with a battery warning")
+            app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+            compose.waitForIdle()
+            checkButton("with a battery warning and maximum pinch")
+            app.settings.change { it.display = before.display.copy(autoHideControls = false) }
         }
     }
 

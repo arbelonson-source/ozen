@@ -93,15 +93,20 @@ class KeepScreenOnDeviceTest {
         val before = app.settings.current.value.copy()
         val fetcherBefore = app.captions.modelFetcher
         val networkBefore = app.captions.networkNow
+        val fetching = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
             app.settings.change {
                 it.engine = TranscriptionEngineKind.HomeServer
                 it.spokenLanguage = UILanguage.English
+                // The walkthrough can leave a smaller file selected and already
+                // installed. Use the English file checked at the start of this test.
+                it.phoneModelFile = null
                 it.allowCellularModelDownload = true
             }
             app.captions.modelFetcher = object : ReleaseFileFetching {
                 override fun fetch(url: URI, from: Long, appendingTo: File, received: (Long) -> Unit) {
+                    fetching.countDown()
                     release.await(30, TimeUnit.SECONDS)
                     received(1)
                     throw IOException("ended by the test")
@@ -111,7 +116,8 @@ class KeepScreenOnDeviceTest {
             }
             show(PipelinePhase.Idle)
             compose.waitUntil(5_000) { !screenKeptOn() }
-            compose.runOnUiThread { app.captions.downloadBackup() }
+            compose.runOnUiThread { check(app.captions.downloadBackup()) }
+            compose.waitUntil(10_000) { fetching.count == 0L }
             compose.waitUntil(5_000) { app.captions.backupStatus.value is BackupModelStatus.Downloading }
             compose.waitUntil(5_000) { screenKeptOn() }
             // Ended as Wi-Fi going with cellular downloads off does, which
@@ -130,6 +136,7 @@ class KeepScreenOnDeviceTest {
             app.settings.change {
                 it.engine = before.engine
                 it.spokenLanguage = before.spokenLanguage
+                it.phoneModelFile = before.phoneModelFile
                 it.allowCellularModelDownload = before.allowCellularModelDownload
             }
         }

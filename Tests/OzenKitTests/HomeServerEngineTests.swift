@@ -2831,7 +2831,7 @@ struct PauseAnswerTests {
             #expect(finished == 0)
         }
         if mode == "timeout" {
-            #expect(await eventually(within: .seconds(5)) { finished == 1 })
+            #expect(await eventually { finished == 1 })
         }
         let id = UUID()
         old.yield(TranscriptToken(utteranceID: id, text: words[0], isFinal: true, timestamp: 1_000))

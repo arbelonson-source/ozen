@@ -333,7 +333,7 @@ struct BuiltInWhileWaitingPipelineTests {
         try await Task.sleep(for: .milliseconds(150))
         #expect(model.heldPrepares == 1, "the same model was prepared twice at once")
         #expect(model.prepareCount == 1, "the model was prepared again while it was getting ready")
-        let captioning = await eventually(within: .seconds(3)) { pipeline.phase == .listening && pipeline.activeEngineKind == .appleSpeech }
+        let captioning = await eventually { pipeline.phase == .listening && pipeline.activeEngineKind == .appleSpeech }
         #expect(captioning, "captions went off until the model is ready: \(pipeline.phase)")
         #expect(pipeline.isCoveringForCloud && pipeline.waitingModelGettingReady)
 
