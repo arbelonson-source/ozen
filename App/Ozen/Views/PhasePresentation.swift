@@ -62,7 +62,10 @@ struct PhasePresentation {
         }
     }
 
+    private(set) var waitingForApproval = false
+
     var warningInk: Color {
+        if waitingForApproval { return OzenPalette.amber }
         if action == .resume || action == .stopSpeaking { return OzenPalette.secondary }
         if tint == .red || (!isBusy && (action == .openEngineSettings || action == .openBackupSettings || action == .retry)) {
             return OzenPalette.danger
@@ -580,6 +583,7 @@ struct PhasePresentation {
             )
         case .homeServerUnreachable where engineFailure?.detail == HomeServer.waitingApproval:
             self.init(title: HomeServer.waitingText(), detail: nil, systemImage: "desktopcomputer", tint: .orange, action: .openEngineSettings)
+            waitingForApproval = true
         case .homeServerUnreachable where HomeServer.missingAddress(engineFailure):
             self.init(
                 title: HomeServer.rejectionTitle(detail: engineFailure?.detail),

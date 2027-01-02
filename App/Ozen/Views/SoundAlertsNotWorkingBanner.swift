@@ -2,50 +2,39 @@ import SwiftUI
 import OzenKit
 
 struct SoundAlertsNotWorkingBanner: View {
-    var compact = false
+    @Environment(\.soundBannerRoom) private var room
     let microphoneSilent: Bool
     private var detail: String {
         microphoneSilent ? StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail : StoppedCaptionsNotice.soundAlertsNotWorkingDetail
     }
     let claim: () -> Bool
-    @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 26
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var iconLayout: AnyLayout {
-        BannerIconLayout.layout(at: dynamicTypeSize)
-    }
+    @Environment(\.dynamicTypeSize) private var size
 
     private var spoken: String {
         "\(StoppedCaptionsNotice.soundAlertsNotWorkingTitle). \(detail)"
     }
 
-    @ViewBuilder private var message: some View {
-        if compact {
-            (Text(StoppedCaptionsNotice.soundAlertsNotWorkingTitle).bold() + Text(" · " + detail))
-                .font(.system(size: 14))
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            regularMessage
-        }
-    }
+    var heading: some View { Text(StoppedCaptionsNotice.soundAlertsNotWorkingTitle).font(.headline.bold()) }
+    var explanation: some View { Text(detail).font(.subheadline) }
 
-    private var regularMessage: some View {
-        iconLayout {
-            VStack(alignment: .leading, spacing: 2) {
-                BannerTitle(StoppedCaptionsNotice.soundAlertsNotWorkingTitle)
-                Text(detail)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .opacity(BannerPalette.subtitleOpacity)
-            }
+    var message: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            heading
+            explanation
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
     }
 
     var body: some View {
-        message
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(compact ? 6 : 16)
-            .frame(maxWidth: .infinity)
+        SoundProposal(room: room) {
+            ViewThatFits(in: .vertical) {
+                ForEach(SoundScale.choices(at: size, minimum: .large, together: true), id: \.self) { scale in
+                    message.dynamicTypeSize(scale.title)
+                }
+            }
+        }
             .background(OzenPalette.paper)
             .foregroundStyle(OzenPalette.danger)
             .accessibilityElement(children: .ignore)

@@ -20,6 +20,7 @@ struct LiveCaptionView: View {
     /// them for its download, so it waits for a yes.
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
+    @State private var alarmSize = DynamicTypeSize.accessibility5
     @State private var currentAlarmBottom: CGFloat = 0
     @State private var firstPastSoundBottom: CGFloat = 0
     @State private var bannerHeight: CGFloat = 0
@@ -244,7 +245,7 @@ struct LiveCaptionView: View {
         return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bar,
                                   fontSize: liveDisplay.fontSize,
                                   firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil,
-                                  currentAlarmBottom: currentSound?.event.importance == .critical ? currentAlarmBottom : nil)
+                                  currentAlarmBottom: currentSound != nil || viewModel.pipeline.soundAlertsNotWorking ? currentAlarmBottom : nil)
     }
 
     private var currentSound: SoundAlert? {
@@ -282,12 +283,16 @@ struct LiveCaptionView: View {
             // shows its scroll bar and fades at the bottom, so the rest
             // of the warning reads as there to scroll to.
             GeometryReader { space in
+                let available = BannerStrip.maximum(screen: space.size.height, controlBar: foldSplit != nil ? 16 : controlBarHeight + 16,
+                                                    fontSize: liveDisplay.fontSize)
                 let strip = bannerStripHeight(screen: space.size.height)
                 let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
                 VStack(spacing: 0) {
                     ScrollViewReader { reader in
                         ScrollView {
                             topBanners
+                                .environment(\.soundBannerRoom, max(0, available - 16))
+                                .onPreferenceChange(AlarmSizeKey.self) { alarmSize = $0 }
                                 .coordinateSpace(name: "bannerStack")
                                 .id("bannerTop")
                                 .background {
@@ -448,11 +453,10 @@ struct LiveCaptionView: View {
             // rather than as heard just now. An older banner, kept up by
             // VoiceOver, stays beside it.
             if let alert = currentSound {
-                SoundAlertBanner(alert: alert, stackedWithDanger: alert.event.importance == .critical && !viewModel.awaySoundsShown.isEmpty) {
+                SoundAlertBanner(alert: alert) {
                     withAnimation(reduceMotion ? nil : .default) { visibleSoundAlert = nil }
                     viewModel.dismissSoundAlert(id: alert.id)
                 }
-                .dynamicTypeSize(...(viewModel.awaySoundsShown.isEmpty || alert.event.importance == .critical ? DynamicTypeSize.accessibility5 : .large))
                 .onGeometryChange(for: CGFloat.self) { geometry in
                     geometry.frame(in: .named("bannerStack")).maxY
                 } action: { bottom in
@@ -466,14 +470,17 @@ struct LiveCaptionView: View {
             // was heard while away (which stays until closed), so at large
             // text it is never pushed below the visible part.
             if viewModel.pipeline.soundAlertsNotWorking {
-                SoundAlertsNotWorkingBanner(compact: !viewModel.awaySoundsShown.isEmpty, microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent, claim: viewModel.claimSoundAlertsWarningAnnouncement)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("bannerStack")).maxY } action: { bottom in
+                        if currentSound == nil { currentAlarmBottom = bottom }
+                    }
                     .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
             // Each different sound heard while away has its own banner,
             // the most important first, so a baby crying isn't lost behind
             // the doorbell that came after it.
             ForEach(viewModel.awaySoundsShown, id: \.alert.id) { away in
-                AwaySoundBanner(heard: away, belowDanger: currentSound?.event.importance == .critical) {
+                AwaySoundBanner(heard: away) {
                     withAnimation(reduceMotion ? nil : .default) {
                         // Closing it closes that sound: its own banner, kept
                         // behind it, came back without the time.
@@ -491,6 +498,7 @@ struct LiveCaptionView: View {
                         firstPastSoundBottom = bottom
                     }
                 }
+                .environment(\.currentAlarmSize, currentSound == nil ? .accessibility5 : alarmSize)
                 .padding(.horizontal, away.alert.event.importance == .critical ? -16 : 0)
                 .transition(.banner(from: .top, reduceMotion: reduceMotion))
             }
@@ -2098,7 +2106,7 @@ struct LiveCaptionView: View {
                 Button { perform(current.action) } label: {
                     CaptionActionText(current: current, sideways: sideways)
                 }
-                    .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+                    .buttonStyle(OzenButtonStyle(kind: .primaryAction, labelColor: current.waitingForApproval ? current.warningInk : nil, wide: true, height: 60))
                     .accessibilityLabel(current.spokenAction)
                     .accessibilityValue([current.actionLabel == nil ? reason : current.title, externalInput].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                     .accessibilityHint(reason.isEmpty ? statusDetail(current) ?? "" : "")
@@ -2509,7 +2517,7 @@ struct LandscapeStatusControl: View {
                         .minimumScaleFactor(13 / 17)
                 }
             }
-            .buttonStyle(OzenButtonStyle(kind: .primaryAction, wide: true, height: 60))
+            .buttonStyle(OzenButtonStyle(kind: .primaryAction, labelColor: current.waitingForApproval ? current.warningInk : nil, wide: true, height: 60))
             .accessibilityLabel(spokenButton(current.landscapeAction, message))
             .accessibilityShowsLargeContentViewer()
         }
