@@ -7,6 +7,12 @@ import UIKit
 @Suite("Reviewing a caption correction")
 @MainActor
 struct WordCorrectionPresentationTests {
+    @Test func movedDoseAfterPreview() {
+        let fix = WordFix(heard: "15", written: "50", picked: 1...1)
+        let preview = WordFixFeedback(line: "take 15 at 8", fix: fix, fixes: [])
+        #expect(WordFixes.applyingEdit(preview.fix, to: "please take 15 at 8") == "please take 50 at 8")
+    }
+
     @Test func secondDosePreview() {
         let line = "Take 2 in the morning and 2 at night"
         let range = 6...6

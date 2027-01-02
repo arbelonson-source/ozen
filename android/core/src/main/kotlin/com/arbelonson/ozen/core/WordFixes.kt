@@ -1,6 +1,6 @@
 package com.arbelonson.ozen.core
 
-data class WordFix(val heard: String, val written: String, val picked: IntRange? = null)
+data class WordFix(val heard: String, val written: String, val picked: IntRange? = null, val tappedLine: String? = null)
 
 object WordFixes {
     const val MAXIMUM_FIXES = 100
@@ -479,14 +479,38 @@ object WordFixes {
         return if (changed) out.toString() else null
     }
 
-    /** A new reading may have removed the tapped words. Never fall back to another match. */
-    fun applyingEdit(fix: WordFix, text: String): String {
-        val range = fix.picked ?: return apply(listOf(fix), text)
+    private fun locate(range: IntRange, original: String, text: String): IntRange? {
+        val old = wordsOf(original)
+        val new = wordsOf(text)
+        if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
+        val selected = old.slice(range)
+        fun matches(words: List<String>) = words.indices.filter { i ->
+            i + selected.size <= words.size && words.subList(i, i + selected.size) == selected
+        }
+        val before = matches(old)
+        val after = matches(new)
+        fun span(i: Int) = i until i + selected.size
+        if (before.size == after.size && range.first in after) return range
+        if (after.size == 1) return span(after.first())
+        if (before.size == after.size) return span(after[before.indexOf(range.first)])
+        val nearby = after.singleOrNull { i ->
+            (range.first == 0 || new.getOrNull(i - 1) == old[range.first - 1]) &&
+                (range.last == old.lastIndex || new.getOrNull(i + selected.size) == old[range.last + 1])
+        }
+        return nearby?.let(::span)
+    }
+
+    /** An ambiguous rereading must not silently undo a person's correction. */
+    fun applyingEdit(fix: WordFix, text: String, replaying: Boolean = false): String {
+        val picked = fix.picked ?: return apply(listOf(fix), text)
+        val original = fix.tappedLine?.takeIf { it != text }
+        fun unresolved() = if (replaying && original != null) applyingEdit(fix, original) else text
+        val range = if (original == null) picked else locate(picked, original, text) ?: return unresolved()
         val words = words(text)
         if (range.isEmpty() || range.first < 0 || range.last >= words.size) return text
         val start = words[range.first].start
         val end = words[range.last].replacedEnd
-        if (text.substring(start, end) != fix.heard) return text
+        if (text.substring(start, end) != fix.heard) return unresolved()
         return text.replaceRange(start, end, fix.written)
     }
 

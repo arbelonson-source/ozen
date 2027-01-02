@@ -7,10 +7,12 @@ public struct WordFix: Codable, Hashable, Sendable {
     public var written: String
 
     public var picked: ClosedRange<Int>?
+    public var tappedLine: String?
 
     private enum CodingKeys: String, CodingKey { case heard, written }
 
-    public init(heard: String, written: String, picked: ClosedRange<Int>? = nil) {
+    public init(heard: String, written: String, picked: ClosedRange<Int>? = nil, tappedLine: String? = nil) {
+        self.tappedLine = tappedLine
         self.picked = picked
         self.heard = heard
         self.written = written
@@ -122,10 +124,39 @@ public enum WordFixes {
         Token.split(Array(text.unicodeScalars)).filter(\.hasWord).map { String(String.UnicodeScalarView($0.scalars[$0.coreStart..<$0.replacedEnd])) }
     }
 
-    /// Only hand edits carry tile positions. Never search for a substitute
-    /// when a later reading has changed the selected words.
-    public static func applyingEdit(_ fix: WordFix, to text: String) -> String {
-        guard let range = fix.picked else { return apply([fix], to: text) }
+    private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String) -> ClosedRange<Int>? {
+        let old = wordsOf(original), new = wordsOf(text)
+        guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
+        let selected = old[range]
+        func matches(_ words: [String]) -> [Int] {
+            words.indices.filter { i in
+                i + selected.count <= words.count && words[i..<(i + selected.count)].elementsEqual(selected)
+            }
+        }
+        let before = matches(old), after = matches(new)
+        func span(_ i: Int) -> ClosedRange<Int> { i...(i + selected.count - 1) }
+        if before.count == after.count && after.contains(range.lowerBound) { return range }
+        if after.count == 1 { return span(after[0]) }
+        if before.count == after.count, let index = before.firstIndex(of: range.lowerBound) {
+            return span(after[index])
+        }
+        let nearby = after.filter { i in
+            let end = i + selected.count
+            return (range.lowerBound == 0 || (i > 0 && new[i - 1] == old[range.lowerBound - 1]))
+                && (range.upperBound + 1 == old.count || (end < new.count && new[end] == old[range.upperBound + 1]))
+        }
+        return nearby.count == 1 ? span(nearby[0]) : nil
+    }
+
+    /// An ambiguous rereading must not silently undo a person's correction.
+    public static func applyingEdit(_ fix: WordFix, to text: String, replaying: Bool = false) -> String {
+        guard var range = fix.picked else { return apply([fix], to: text) }
+        if let original = fix.tappedLine, original != text {
+            guard let moved = locate(range, in: original, now: text) else {
+                return replaying ? applyingEdit(fix, to: original) : text
+            }
+            range = moved
+        }
         var scalars = Array(text.unicodeScalars)
         var offset = 0
         var spans: [Range<Int>] = []
@@ -138,7 +169,10 @@ public enum WordFixes {
         guard range.lowerBound >= 0, range.upperBound < spans.count else { return text }
         let span = spans[range.lowerBound].lowerBound..<spans[range.upperBound].upperBound
         let current = String(String.UnicodeScalarView(scalars[span]))
-        guard FixWordForm.cleaned(current) == fix.heard else { return text }
+        guard FixWordForm.cleaned(current) == fix.heard else {
+            if replaying, let original = fix.tappedLine, original != text { return applyingEdit(fix, to: original) }
+            return text
+        }
         scalars.replaceSubrange(span, with: fix.written.unicodeScalars)
         return String(String.UnicodeScalarView(scalars))
     }

@@ -3083,6 +3083,7 @@ public final class LiveCaptionViewModel {
     public func applyWordFix(_ fix: WordFix, always: Bool, lineID: UUID, sessionID: UUID?) -> WordFixResult {
         guard var fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
         fixed.picked = fix.picked
+        fixed.tappedLine = fix.tappedLine
         defer { refreshSavingTrouble() }
         let frozen = closedHistorySessions.last { $0.frozen && $0.lines.contains { $0.id == lineID } }
         if let frozen {

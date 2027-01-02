@@ -220,7 +220,7 @@ struct WordFixFeedback {
     let prompt: String?
 
     init(line: String, fix input: WordFix, fixes: [WordFix]) {
-        let fix = WordFix(heard: FixWordForm.cleaned(input.heard), written: input.written.trimmingCharacters(in: .whitespacesAndNewlines), picked: input.picked)
+        let fix = WordFix(heard: FixWordForm.cleaned(input.heard), written: input.written.trimmingCharacters(in: .whitespacesAndNewlines), picked: input.picked, tappedLine: input.picked == nil ? nil : line)
         self.fix = fix
         let corrected = WordFixes.applyingEdit(fix, to: line)
         canSave = corrected != line && FixWordForm.changes(line: line, heard: fix.heard, written: fix.written)

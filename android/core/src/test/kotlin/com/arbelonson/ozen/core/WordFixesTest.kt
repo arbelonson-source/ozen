@@ -375,4 +375,27 @@ class WordFixesTest {
             assertEquals(expected, WordFixes.applyingEdit(fix, line))
         }
     }
+
+    @Test fun movedWords() {
+        val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/moved-words.tsv")
+        for (row in file.readLines()) {
+            val (line, edits, final, expected) = row.split('\t')
+            var shown = line
+            var reading = final
+            for (edit in edits.split(',')) {
+                val (index, written) = edit.split(':')
+                val i = index.toInt()
+                val fix = WordFix(WordFixes.wordsOf(shown)[i], written, i..i, shown)
+                reading = WordFixes.applyingEdit(fix, reading, replaying = true)
+                shown = WordFixes.applyingEdit(fix, shown)
+            }
+            assertEquals(expected, reading, row)
+        }
+    }
+
+    @Test fun missingWordBeforeAndAfterSave() {
+        val fix = WordFix("15", "50", 1..1, "take 15")
+        assertEquals("take", WordFixes.applyingEdit(fix, "take"))
+        assertEquals("take 50", WordFixes.applyingEdit(fix, "take", replaying = true))
+    }
 }

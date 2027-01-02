@@ -139,6 +139,21 @@ struct WordFixesReviewTests {
         #expect(await eventually { pipeline.segments[safe: 0]?.text == "Take 4 then 1 today" })
     }
 
+    @Test func tappedDosesMoveWithTheWords() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
+        await pipeline.start(settings: AppSettings.default)
+        let id = UUID()
+        engine.emit(TranscriptToken(utteranceID: id, text: "Take 2 then 2", isFinal: false, timestamp: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 })
+        pipeline.commitStaleSegments(now: 1_000_000)
+        #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "2", written: "1", picked: 3...3)) == "Take 2 then 1")
+        #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "2", written: "4", picked: 1...1)) == "Take 4 then 1")
+        engine.emit(TranscriptToken(utteranceID: id, text: "Please Take 2 then 2 today", isFinal: true, timestamp: 1_002))
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "Please Take 4 then 1 today" })
+    }
+
     @Test("a second correction of the same word stays when the engine rewrites the line")
     func secondCorrectionOfSameWordStays() async throws {
         let engine = FakeEngine()

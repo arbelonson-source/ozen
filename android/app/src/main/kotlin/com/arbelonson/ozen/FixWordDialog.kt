@@ -180,7 +180,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                 onClick = {
                     submittedHeard = heard
                     submittedWritten = written.trim()
-                    onSave(WordFix(heard, written.trim(), pick), keeps)
+                    onSave(WordFix(heard, written.trim(), pick, pick?.let { shown }), keeps)
                 },
                 enabled = ready,
             ) { Text(tr("שמירה", "Save")) }

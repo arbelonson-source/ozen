@@ -35,4 +35,26 @@ struct WordFixesSharedCasesTests {
             #expect(WordFixes.applyingEdit(fix, to: fields[0]) == fields[4])
         }
     }
+
+    @Test func movedWords() throws {
+        let file = Self.file.deletingLastPathComponent().appendingPathComponent("moved-words.tsv")
+        for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            let fields = row.components(separatedBy: "\t")
+            var shown = fields[0], reading = fields[2]
+            for edit in fields[1].components(separatedBy: ",") {
+                let parts = edit.components(separatedBy: ":")
+                let i = Int(parts[0])!
+                let fix = WordFix(heard: WordFixes.wordsOf(shown)[i], written: parts[1], picked: i...i, tappedLine: shown)
+                reading = WordFixes.applyingEdit(fix, to: reading, replaying: true)
+                shown = WordFixes.applyingEdit(fix, to: shown)
+            }
+            #expect(reading == fields[3], "\(row)")
+        }
+    }
+
+    @Test func missingWordBeforeAndAfterSave() {
+        let fix = WordFix(heard: "15", written: "50", picked: 1...1, tappedLine: "take 15")
+        #expect(WordFixes.applyingEdit(fix, to: "take") == "take")
+        #expect(WordFixes.applyingEdit(fix, to: "take", replaying: true) == "take 50")
+    }
 }
