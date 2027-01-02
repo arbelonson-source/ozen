@@ -132,6 +132,7 @@ struct TypeToSpeakView: View {
                 if let notice, !showingBigText { Announcement.post(notice) }
             }
         }
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .fullScreenCover(isPresented: $showingBigText) {
             BigTextView(
@@ -323,13 +324,13 @@ struct TypeToSpeakView: View {
     private var replyActions: some View {
         let canPlay = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && viewModel.canSay(text)
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            ReplyColumns {
                 playbackButtons(canPlay: canPlay, stacked: false)
                 bigTextButton(inline: true)
             }
             VStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    ReplyColumns {
                         playbackButtons(canPlay: canPlay, stacked: false)
                     }
                     VStack(spacing: 8) {
@@ -339,6 +340,7 @@ struct TypeToSpeakView: View {
                 bigTextButton(inline: false)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .labelStyle(ListActionLabel())
         .controlSize(.large)
         .buttonBorderShape(.roundedRectangle(radius: Self.actionRadius))
@@ -542,5 +544,27 @@ private struct QuickPhrasesEditor: View {
         viewModel.addQuickPhrase(newPhrase)
         newPhrase = ""
         if isNew { Announcement.added(phrase) }
+    }
+}
+
+// ViewThatFits asks for the ideal width. A sum of unequal ideals can fit
+// even though the longest label would overrun its equal share.
+private struct ReplyColumns: Layout {
+    private let spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let column = ceil(sizes.map(\.width).max() ?? 0)
+        let minimum = (column + spacing) * CGFloat(sizes.count) - spacing
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimum
+        return CGSize(width: max(minimum, width), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let stride = (bounds.width + spacing) / CGFloat(subviews.count)
+        for (index, child) in subviews.enumerated() {
+            child.place(at: CGPoint(x: bounds.minX + CGFloat(index) * stride, y: bounds.minY),
+                        proposal: ProposedViewSize(width: stride - spacing, height: bounds.height))
+        }
     }
 }

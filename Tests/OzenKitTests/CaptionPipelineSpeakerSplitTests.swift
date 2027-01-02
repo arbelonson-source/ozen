@@ -39,6 +39,27 @@ struct CaptionPipelineSpeakerSplitTests {
         #expect(saved.segments.map(\.speakerClusterID) == speakers)
     }
 
+    @Test func handEditBeforeSplit() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/logic/split-hand.json")
+        for row in try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url)) {
+            let (pipeline, engine, audio) = await start()
+            defer { pipeline.stop() }
+            let id = await startLine(pipeline, engine, audio, text: row[0], voice: voiceA)
+            let full = row[0] + " " + row[1]
+            pipeline.handle(token: token(id, full))
+            pipeline.commitStaleSegments(now: 1_000 + CaptionStabilizer.defaultSilenceCommitThreshold)
+            let fix = WordFix(heard: row[2], written: row[3], picked: 4...4)
+            try #require(pipeline.correctWord(inSegment: id, with: fix) == row[4] + " " + row[5])
+            audio.push(voiceB)
+            audio.push(voiceB)
+            try #require(await eventually { pipeline.segments.count == 2 })
+            #expect(pipeline.segments.map(\.text) == Array(row.suffix(2)))
+            pipeline.handle(token: token(id, full, final: true))
+            #expect(pipeline.segments.map(\.text) == Array(row.suffix(2)))
+        }
+    }
+
     @Test("a final price wins even after two agreeing previews", arguments: [" dollars", ""])
     func correctedPrice(_ unit: String) async throws {
         let (pipeline, engine, audio) = await start()

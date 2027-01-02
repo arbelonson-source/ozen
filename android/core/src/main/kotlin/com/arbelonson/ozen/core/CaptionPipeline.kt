@@ -4213,6 +4213,7 @@ class CaptionPipeline(
             shownWords.drop(shownCut).joinToString(" "),
             allowFinished = true,
         ) ?: return false
+        splitHandEdit(head, tail)
         onLineSplit?.invoke(line, tailID)
         // The engine's final may have come while the second voice was still being
         // measured: both parts are then finished and nothing more is routed.
@@ -4399,6 +4400,26 @@ class CaptionPipeline(
 
     private fun setSegment(index: Int, segment: TranscriptSegment) {
         shownLines = shownLines.replacing(index, segment)
+    }
+
+    // The old ID now names only the first speaker. Re-anchor a single
+    // changed word only if the two readings still reconstruct the edit.
+    private fun splitHandEdit(head: TranscriptSegment, tail: TranscriptSegment) {
+        val edits = handFixes.remove(head.id) ?: return
+        val reading = head.text + " " + tail.text
+        if (reading != edits.reading) return
+        val corrected = edits.replay(reading)
+        val heard = WordFixes.wordsOf(reading)
+        val written = WordFixes.wordsOf(corrected)
+        if (heard.size != written.size) return
+        val index = heard.indices.singleOrNull { heard[it] != written[it] } ?: return
+        val cut = WordFixes.wordsOf(head.text).size
+        val part = if (index < cut) head else tail
+        val local = if (index < cut) index else index - cut
+        val moved = WordFixes.HandEdits(part.text)
+        val text = moved.correct(WordFix(heard[index], written[index], local..local), part.text)
+        val joined = if (index < cut) text + " " + tail.text else head.text + " " + text
+        if (joined == corrected) handFixes[part.id] = moved
     }
 
     private fun withHandFixes(segment: TranscriptSegment, remember: Boolean = false): TranscriptSegment {

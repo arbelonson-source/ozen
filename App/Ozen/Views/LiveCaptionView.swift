@@ -245,6 +245,10 @@ struct LiveCaptionView: View {
             viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical } ? 22 : 0
     }
 
+    private var readingBack: Bool {
+        !isPinnedToBottom && !viewModel.segments.isEmpty
+    }
+
     // The measured header already overrides the caption limit. Keep the
     // same proposal even while the controls slide out from under it.
     private var bannerBar: CGFloat {
@@ -349,11 +353,11 @@ struct LiveCaptionView: View {
                                 if viewModel.segments.isEmpty { Color.black } else { scrollFadeMask(top: strip <= 0) }
                             }
                     } jump: {
-                        if !isPinnedToBottom && !viewModel.segments.isEmpty {
+                        if readingBack {
                             // Scrolling to the end still resumes live captions when
                             // the button would take the last readable line.
                             CaptionJump(room: jumpRoom) { jumpToLatestPill }
-                                .padding(.bottom, reservedBottomSpace)
+                                .padding(.bottom, BannerStrip.readbackBottom(remaining: space.size.height - strip, controls: reservedBottomSpace))
                         }
                     }
                 }
@@ -380,7 +384,8 @@ struct LiveCaptionView: View {
                 hidingControlBar.fixedSize(horizontal: false, vertical: true)
                 ScrollView { hidingControlBar }
             }
-            .padding(.top, foldSplit == nil ? alarmHeader + flashInset : 0)
+            .padding(.top, foldSplit == nil ? alarmHeader + flashInset + (readingBack ? BannerStrip.minimumReadback : 0) : 0)
+            .allowsHitTesting(!controlsHidden)
             .padding(controlsPadding)
 
             if controlsHidden {
@@ -1983,8 +1988,13 @@ struct LiveCaptionView: View {
 
     // MARK: - Control bar
 
+    @State private var barLimits: [Int: DynamicTypeSize] = [:]
+
     private var controlBar: some View {
         let sideways = wideLandscape || verticalSizeClass == .compact
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let statusLimit: DynamicTypeSize = pad && presentation.action == .pause ? .accessibility5 : .large
+        let guide: DynamicTypeSize = sideways ? .large : .xxxLarge
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 5))
         return VStack(spacing: sideways ? 3 : 5) {
             if sideways {
@@ -2003,20 +2013,26 @@ struct LiveCaptionView: View {
             }
             layout {
                 statusControl(sideways: sideways)
-                    .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : primaryStatusMaximumSize))
+                    .dynamicTypeSize(...(sideways ? statusLimit : primaryStatusMaximumSize))
                     .frame(width: sideways ? 156 : nil)
                     .accessibilitySortPriority(1)
                 CaptionBarLayout(sideways: sideways) {
-                    settingsButton
-                    typeToSpeakButton
-                    historyButton
-                    clearButton
+                    settingsButton.environment(\.barIndex, 1)
+                    typeToSpeakButton.environment(\.barIndex, 2)
+                    historyButton.environment(\.barIndex, 3)
+                    clearButton.environment(\.barIndex, 4)
                 }
-                .buttonStyle(OzenButtonStyle(kind: .bar, wide: true, height: 60))
-                .dynamicTypeSize(...(sideways ? DynamicTypeSize.large : .xxxLarge))
+                .buttonStyle(OzenButtonStyle(barGuide: pad ? guide : nil,
+                                             kind: .bar, wide: true, height: 60))
+                .dynamicTypeSize(...(pad ? DynamicTypeSize.accessibility5 : guide))
             }
         }
         .accessibilityElement(children: .contain)
+        .coordinateSpace(name: "captionBar")
+        .environment(\.barLimits, barLimits)
+        .onPreferenceChange(BarFitKey.self) { fits in
+            barLimits = BarFit.limits(fits)
+        }
         .accessibilityIdentifier("controlBar")
         .padding(.horizontal, 12)
         .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
@@ -2132,7 +2148,13 @@ struct LiveCaptionView: View {
                 .accessibilityHint(statusDetail(current) ?? "")
             } else {
                 Button { perform(current.action) } label: {
-                    CaptionActionText(current: current, sideways: sideways)
+                    if sideways && current.action == .pause && UIDevice.current.userInterfaceIdiom == .pad {
+                        Text(current.actionWord).font(.body).dynamicTypeSize(...DynamicTypeSize.large).hidden()
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay { CaptionBarWords(label: Text(current.actionWord)) }
+                    } else {
+                        CaptionActionText(current: current, sideways: sideways)
+                    }
                 }
                     .buttonStyle(OzenButtonStyle(kind: .primaryAction, labelColor: current.waitingForApproval ? current.warningInk : nil, wide: true, height: 60))
                     .accessibilityLabel(current.spokenAction)

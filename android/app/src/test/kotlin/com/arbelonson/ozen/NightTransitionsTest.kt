@@ -68,6 +68,7 @@ class NightTransitionsTest {
         assertEquals(listOf(DoNotDisturb), restored.refresh(both))
         val open = NightHistory().apply { restore(restored.save()) }
         assertEquals(listOf(DoNotDisturb), open.refresh(both))
+        open.presented()
         assertEquals(emptyList(), open.refresh(battery))
         open.dismiss()
         open.nightStart(false)
@@ -75,11 +76,23 @@ class NightTransitionsTest {
     }
 
     @Test
-    fun aWarningHiddenWhileOpenCountsAsSeenUntilItClears() {
+    fun aWarningHiddenBeforeAnnouncementOrReadingReturns() {
+        val history = NightHistory()
+        fun read(enabled: Boolean) =
+            history.refresh(NightStartCheck.reading(true, true, true, true, alarmsBuzz = false, ozenAlerts = enabled))
+        assertEquals(listOf(EmergencyNoBuzz), read(true))
+        assertEquals(listOf(OffInOzen), read(false))
+        history.dismiss()
+        assertEquals(listOf(EmergencyNoBuzz), read(true))
+    }
+
+    @Test
+    fun aWarningHiddenAfterPresentationCountsAsSeenUntilItClears() {
         val history = NightHistory()
         fun read(enabled: Boolean, buzz: Boolean) =
             history.refresh(NightStartCheck.reading(true, true, true, true, alarmsBuzz = buzz, ozenAlerts = enabled))
         assertEquals(listOf(EmergencyNoBuzz), read(true, false))
+        history.presented()
         assertEquals(listOf(OffInOzen), read(false, false))
         history.dismiss()
         assertEquals(emptyList(), read(true, false))

@@ -1305,8 +1305,15 @@ class CaptionScreenDeviceTest {
         assertTrue(problems.joinToString("; "), problems.isEmpty())
     }
 
+    private fun stopNotificationTest(app: OzenApplication) {
+        val pipeline = app.captions.pipeline
+        pipeline.stop()
+        assertEquals("speech models left behind", 0, pipeline.loadedModelCount + pipeline.loadingModelCount)
+    }
+
     @Test
     fun theListeningNotificationShowsTheNewestLineOnTheLockScreenOnlyWhileSheWantsCaptionsThere() {
+        modelFiles.hold()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val manager = app.getSystemService(NotificationManager::class.java)
         val listening = { manager.activeNotifications.firstOrNull { it.notification.channelId == ListeningService.CHANNEL_ID }?.notification }
@@ -1329,7 +1336,7 @@ class CaptionScreenDeviceTest {
             app.settings.change { it.display = it.display.copy(lockScreenCaptions = true) }
             assertWithin(5_000, { "never back: ${text()}" }) { text() != null && listening()?.visibility == Notification.VISIBILITY_PUBLIC }
         } finally {
-            compose.runOnUiThread { app.captions.pipeline.stop() }
+            compose.runOnUiThread { stopNotificationTest(app) }
             app.settings.change { it.display = before }
         }
     }
@@ -1577,6 +1584,7 @@ class CaptionScreenDeviceTest {
     // listening notification is up, so the phone talking must not end it.
     @Test
     fun whileThePhoneTalksTheListeningNotificationStaysAndSaysSoAndOnlyAPauseSheChoseEndsIt() {
+        modelFiles.hold()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as OzenApplication
         val manager = app.getSystemService(NotificationManager::class.java)
         val listening = { manager.activeNotifications.firstOrNull { it.notification.channelId == ListeningService.CHANNEL_ID }?.notification }
@@ -1608,7 +1616,7 @@ class CaptionScreenDeviceTest {
             assertTrue("a pause she chose kept it", within(5_000) { listening() == null })
         } finally {
             compose.runOnUiThread {
-                app.captions.pipeline.stop()
+                stopNotificationTest(app)
                 CaptionState.clear()
             }
         }

@@ -389,6 +389,35 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun readingBackLeavesRoomForWordsAndScrollingToTheEndResumesFollowing() {
+        val lines = talkBeforeVoiceMatch()
+        for (scale in listOf(1f, 2f)) for (sideways in listOf(false, true)) {
+            resizeWindow("720x1600", sideways, AppLanguage.English, scale)
+            compose.runOnUiThread { CaptionState.clear() }
+            showTalk(lines)
+            val list = compose.onNode(hasScrollToIndexAction())
+            list.performScrollToIndex(2)
+            compose.waitForIdle()
+            val viewport = list.fetchSemanticsNode().boundsInRoot
+            val buttons = compose.onAllNodes(hasText(jumpToLatestTitle(0))).fetchSemanticsNodes()
+            if (!sideways) assertTrue(buttons.isNotEmpty())
+            for (button in buttons) {
+                assertTrue("overlap at $scale sideways=$sideways", viewport.bottom <= button.boundsInRoot.top)
+            }
+            list.performScrollToIndex(lines.lastIndex)
+            // At double text sideways, even the last line can be taller than the viewport.
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
+            compose.waitForIdle()
+            val at = lines.last().lastUpdateTimestamp + 2.0
+            val next = TranscriptSegment(UUID.randomUUID(), "Next", isCommitted = false, startTimestamp = at, lastUpdateTimestamp = at)
+            showTalk(lines + next)
+            val words = compose.onNode(hasText(next.text), useUnmergedTree = true).fetchSemanticsNode()
+            assertEquals("following at $scale sideways=$sideways", list.fetchSemanticsNode().boundsInRoot.bottom,
+                words.positionInRoot.y + words.size.height, 1f)
+        }
+    }
+
+    @Test
     fun aLateNameWhileRereadingKeepsTheReadingPositionUntilJumpingBack() {
         val lines = talkBeforeVoiceMatch()
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
@@ -396,6 +425,8 @@ class LargestTextCaptionScreenDeviceTest {
         val anchor = compose.onNode(hasText(lines[2].text))
         val top = anchor.fetchSemanticsNode().positionInRoot.y
         val jump = compose.onNode(hasText(jumpToLatestTitle(0)))
+        val viewport = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("the button covers caption words", viewport.bottom <= jump.fetchSemanticsNode().boundsInRoot.top)
         jump.assertIsDisplayed()
         showTalk(lines.toMutableList().apply { this[3] = lines[3].copy(speakerClusterID = 1) })
         compose.onNode(hasText(speaker), useUnmergedTree = true).assertIsDisplayed()
