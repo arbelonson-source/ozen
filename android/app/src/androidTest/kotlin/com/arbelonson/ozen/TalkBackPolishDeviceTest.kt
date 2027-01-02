@@ -178,7 +178,7 @@ class TalkBackPolishDeviceTest(private val language: UILanguage) {
 
     @Test
     fun theTitleOfFixingAWordIsAHeading() {
-        show { FixWordDialog("Dina is here", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+        show { FixWordDialog("Dina is here", "en", emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         walk().assertHeading(tr("תיקון מילה", "Fix a word"))
     }
 

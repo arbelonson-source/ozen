@@ -43,7 +43,7 @@ struct FixWordSheet: View {
     /// As on Android: a comma or full stop after a word stays off its tile,
     /// and a name's ending geresh stays on it and in what Save keeps.
     private var words: [String] { WordFixes.wordsOf(text) }
-    private var fix: WordFix { WordFix(heard: heard, written: written) }
+    private var fix: WordFix { WordFix(heard: heard, written: written, picked: picked) }
 
     private func correctionForm(_ feedback: WordFixFeedback, keeps: Bool) -> some View {
         ScrollViewReader { proxy in
@@ -220,12 +220,12 @@ struct WordFixFeedback {
     let prompt: String?
 
     init(line: String, fix input: WordFix, fixes: [WordFix]) {
-        let fix = WordFix(heard: FixWordForm.cleaned(input.heard), written: input.written.trimmingCharacters(in: .whitespacesAndNewlines))
+        let fix = WordFix(heard: FixWordForm.cleaned(input.heard), written: input.written.trimmingCharacters(in: .whitespacesAndNewlines), picked: input.picked)
         self.fix = fix
-        canSave = FixWordForm.changes(line: line, heard: fix.heard, written: fix.written)
+        let corrected = WordFixes.applyingEdit(fix, to: line)
+        canSave = corrected != line && FixWordForm.changes(line: line, heard: fix.heard, written: fix.written)
         if canSave {
-            let corrected = WordFixes.apply([fix], to: line)
-            preview = corrected == line ? nil : corrected
+            preview = corrected
             keepNote = WordFixes.refusalNote(FixWordForm.keepRefusal(line: line, heard: fix.heard, written: fix.written, to: fixes))
             problem = nil
             prompt = nil

@@ -7,6 +7,15 @@ import UIKit
 @Suite("Reviewing a caption correction")
 @MainActor
 struct WordCorrectionPresentationTests {
+    @Test func secondDosePreview() {
+        let line = "Take 2 in the morning and 2 at night"
+        let range = 6...6
+        let heard = FixWordForm.pickedText(range, words: WordFixes.wordsOf(line))
+        let fix = WordFix(heard: heard, written: "1", picked: range)
+        let feedback = WordFixFeedback(line: line, fix: fix, fixes: [])
+        #expect(feedback.preview == "Take 2 in the morning and 1 at night")
+    }
+
     @Test("VoiceOver describes the next tap on a word before and after selection")
     func wordSelectionHint() {
         #expect(FixWordSheet.wordHint(index: 0, picked: nil, in: .english) == "Marks the word to fix")

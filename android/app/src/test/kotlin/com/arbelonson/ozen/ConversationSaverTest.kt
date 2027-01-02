@@ -949,6 +949,19 @@ class ConversationSaverTest {
         assertEquals("I saw Avi", store.load(conversation)!!.segments.single().text)
     }
 
+    @Test fun tappedDoseInHistory() {
+        val earlier = oldConversation(clock - 3_600)
+        val line = store.load(earlier)!!.segments.single().id
+        store.fixText(line, earlier, "Take 2 then 2")
+        val fix = WordFix("2", "1", 3..3)
+        fun save() = saver.fixLine(earlier, line, fix) { _, _ -> error("Old conversation") }
+        assertEquals(WordFixResult.Saved, save())
+        assertEquals(WordFixResult.LineChanged, save())
+        val saved = store.load(earlier)!!
+        assertEquals("Take 2 then 1", saved.segments.single().text)
+        assertTrue(TranscriptHistoryStore.exportText(saved).contains("Take 2 then 1"))
+    }
+
     @Test
     fun `a word fixed in History on an earlier conversation is written to the text saved now and never asks the screen`() {
         val earlier = oldConversation(clock - 3_600)

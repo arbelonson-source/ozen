@@ -1,6 +1,6 @@
 package com.arbelonson.ozen.core
 
-data class WordFix(val heard: String, val written: String)
+data class WordFix(val heard: String, val written: String, val picked: IntRange? = null)
 
 object WordFixes {
     const val MAXIMUM_FIXES = 100
@@ -477,6 +477,17 @@ object WordFixes {
             }
         }
         return if (changed) out.toString() else null
+    }
+
+    /** A new reading may have removed the tapped words. Never fall back to another match. */
+    fun applyingEdit(fix: WordFix, text: String): String {
+        val range = fix.picked ?: return apply(listOf(fix), text)
+        val words = words(text)
+        if (range.isEmpty() || range.first < 0 || range.last >= words.size) return text
+        val start = words[range.first].start
+        val end = words[range.last].replacedEnd
+        if (text.substring(start, end) != fix.heard) return text
+        return text.replaceRange(start, end, fix.written)
     }
 
     /** The words to tap in the fix-word dialog, each as the line writes it: a name's ending geresh with it, the punctuation around it left out. */

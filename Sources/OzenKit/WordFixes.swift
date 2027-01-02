@@ -6,7 +6,12 @@ public struct WordFix: Codable, Hashable, Sendable {
     public var heard: String
     public var written: String
 
-    public init(heard: String, written: String) {
+    public var picked: ClosedRange<Int>?
+
+    private enum CodingKeys: String, CodingKey { case heard, written }
+
+    public init(heard: String, written: String, picked: ClosedRange<Int>? = nil) {
+        self.picked = picked
         self.heard = heard
         self.written = written
     }
@@ -115,6 +120,27 @@ public enum WordFixes {
     /// punctuation alone is no word.
     public static func wordsOf(_ text: String) -> [String] {
         Token.split(Array(text.unicodeScalars)).filter(\.hasWord).map { String(String.UnicodeScalarView($0.scalars[$0.coreStart..<$0.replacedEnd])) }
+    }
+
+    /// Only hand edits carry tile positions. Never search for a substitute
+    /// when a later reading has changed the selected words.
+    public static func applyingEdit(_ fix: WordFix, to text: String) -> String {
+        guard let range = fix.picked else { return apply([fix], to: text) }
+        var scalars = Array(text.unicodeScalars)
+        var offset = 0
+        var spans: [Range<Int>] = []
+        for token in Token.split(scalars) {
+            if token.hasWord {
+                spans.append((offset + token.coreStart)..<(offset + token.replacedEnd))
+            }
+            offset += token.scalars.count + token.gap.count
+        }
+        guard range.lowerBound >= 0, range.upperBound < spans.count else { return text }
+        let span = spans[range.lowerBound].lowerBound..<spans[range.upperBound].upperBound
+        let current = String(String.UnicodeScalarView(scalars[span]))
+        guard FixWordForm.cleaned(current) == fix.heard else { return text }
+        scalars.replaceSubrange(span, with: fix.written.unicodeScalars)
+        return String(String.UnicodeScalarView(scalars))
     }
 
     /// Whether word `first` of `wordsOf(text)` and the next are one plain

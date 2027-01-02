@@ -229,7 +229,7 @@ interface SavedConversations {
     fun toggleStar(sessionID: UUID, segmentID: UUID, to: Boolean? = null): Boolean?
 
     /** Fixes a word of a saved line, in the text it has now, and says whether it was saved, or why not (still being heard, gone, without that word now, or not readable just now). */
-    fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult
+    fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix): WordFixResult
 
     fun saveWordFix(heard: String, written: String, everyTime: Boolean)
 
@@ -1138,14 +1138,14 @@ internal fun ConversationScreen(
             languageCode = line.languageCode,
             fixes = conversations.wordFixes(),
             refusal = fixRefusal,
-            onSave = { heard, written, everyTime ->
+            onSave = { fix, everyTime ->
                 val opening = fixOpening
                 if (fixSaving != opening) {
                     fixSaving = opening
                     fixRefusal = null
                     val answer = HistoryFixes.start(opening) {
-                        conversations.fixLine(id, line.id, heard, written).also {
-                            if (it == WordFixResult.Saved) conversations.saveWordFix(heard, written, everyTime)
+                        conversations.fixLine(id, line.id, fix).also {
+                            if (it == WordFixResult.Saved) conversations.saveWordFix(fix.heard, fix.written, everyTime)
                         }
                     }
                     marking.launch { answered(opening, answer) }

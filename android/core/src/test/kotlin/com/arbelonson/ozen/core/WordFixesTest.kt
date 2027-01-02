@@ -358,4 +358,21 @@ class WordFixesTest {
         assertEquals(listOf("笹木さんが来た"), marked.map { shown.substring(it.start, it.endExclusive) })
         assertEquals(listOf("佐々木さんが来た"), WordFixes.applyToUncertain(listOf(fix("々", "木")), "佐々木さんが来た", listOf("佐々木さんが来た")))
     }
+
+    @Test fun reusableRuleHasNoPosition() {
+        val rules = WordFixes.adding(WordFix("see", "sea", 1..1), emptyList())
+        assertNull(rules.single().picked)
+        assertEquals("sea, sea!", WordFixes.apply(rules, "see, see!"))
+    }
+
+    @Test fun tappedWords() {
+        val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/tapped-words.tsv")
+        for (row in file.readLines()) {
+            val (line, first, last, written, expected) = row.split('\t')
+            val range = first.toInt()..last.toInt()
+            val heard = WordFixes.wordsOf(line).slice(range).joinToString(" ")
+            val fix = WordFix(heard, written, range)
+            assertEquals(expected, WordFixes.applyingEdit(fix, line))
+        }
+    }
 }

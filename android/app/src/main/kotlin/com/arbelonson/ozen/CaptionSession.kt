@@ -874,8 +874,8 @@ class CaptionSession(
         // Whether the line on screen changed, decided in the one main-thread
         // step that reads and fixes it: History asks from its own thread,
         // and the engine can rewrite the line before the fix gets there.
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult =
-            conversations.fixLineEverywhere(sessionID, segmentID, WordFix(heard, written)) { line, change -> pipeline.correctWord(line, change) != null }
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix): WordFixResult =
+            conversations.fixLineEverywhere(sessionID, segmentID, fix) { line, change -> pipeline.correctWord(line, change) != null }
 
         // History asks on the main thread, and a phone can be slow to write:
         // the switch and the keeping time show at once, and the conversation
@@ -2572,8 +2572,7 @@ class CaptionSession(
      * captions or was rewritten so the words aren't in it any more: the
      * dialog then stays open and says so, and nothing is kept for next time.
      */
-    fun fixLine(line: UUID, heard: String, written: String): Boolean {
-        val fix = WordFix(heard, written)
+    fun fixLine(line: UUID, fix: WordFix): Boolean {
         conversations.fixFrozenLine(line, fix)?.let { return it }
         val text = pipeline.correctWord(line, fix) ?: return false
         conversations.fixLiveLine(line, text)

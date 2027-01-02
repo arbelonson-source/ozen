@@ -3081,7 +3081,8 @@ public final class LiveCaptionViewModel {
     /// `TranscriptHistoryWriter.fixTextNow`).
     @discardableResult
     public func applyWordFix(_ fix: WordFix, always: Bool, lineID: UUID, sessionID: UUID?) -> WordFixResult {
-        guard let fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
+        guard var fixed = WordFixes.normalized([fix]).first else { return .lineChanged }
+        fixed.picked = fix.picked
         defer { refreshSavingTrouble() }
         let frozen = closedHistorySessions.last { $0.frozen && $0.lines.contains { $0.id == lineID } }
         if let frozen {

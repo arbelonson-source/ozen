@@ -18,4 +18,21 @@ struct WordFixesSharedCasesTests {
         #expect(cases.count > 100)
         #expect(cases.filter { $0["expected"] as! String != $0["text"] as! String }.count > 50)
     }
+
+    @Test func reusableRuleHasNoPosition() {
+        let rule = WordFixes.adding(WordFix(heard: "see", written: "sea", picked: 1...1), to: [])
+        #expect(rule.first?.picked == nil)
+        #expect(WordFixes.apply(rule, to: "see, see!") == "sea, sea!")
+    }
+
+    @Test func tappedWords() throws {
+        let file = Self.file.deletingLastPathComponent().appendingPathComponent("tapped-words.tsv")
+        for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+            let fields = row.components(separatedBy: "\t")
+            let range = Int(fields[1])!...Int(fields[2])!
+            let heard = FixWordForm.pickedText(range, words: WordFixes.wordsOf(fields[0]))
+            let fix = WordFix(heard: heard, written: fields[3], picked: range)
+            #expect(WordFixes.applyingEdit(fix, to: fields[0]) == fields[4])
+        }
+    }
 }

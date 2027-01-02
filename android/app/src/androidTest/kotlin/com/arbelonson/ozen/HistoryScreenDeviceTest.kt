@@ -570,9 +570,9 @@ class HistoryScreenDeviceTest {
 
         override fun isCurrent(id: UUID) = true
 
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
-            tried += heard
-            val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix): WordFixResult {
+            tried += fix.heard
+            val fixed = WordFixes.applyingEdit(fix, text)
             if (fixed == text) return WordFixResult.LineChanged
             text = fixed
             return WordFixResult.Saved
@@ -645,14 +645,14 @@ class HistoryScreenDeviceTest {
 
         override fun isCurrent(id: UUID) = false
 
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
-            tried += heard
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix): WordFixResult {
+            tried += fix.heard
             val (gate, answer) = held.remove(segmentID) ?: (null to null)
             try {
                 gate?.await(20, TimeUnit.SECONDS)
                 if (answer != null) return answer
                 val text = texts.getValue(segmentID)
-                val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+                val fixed = WordFixes.applyingEdit(fix, text)
                 if (fixed == text) return WordFixResult.LineChanged
                 texts[segmentID] = fixed
                 return WordFixResult.Saved
@@ -2341,7 +2341,7 @@ class HistoryScreenDeviceTest {
         }
 
         override fun isCurrent(id: UUID) = false
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix) = WordFixResult.Unreadable
         override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
         override fun wordFixes() = emptyList<WordFix>()
         override fun opened(id: UUID) {}
@@ -2475,7 +2475,7 @@ class HistoryScreenDeviceTest {
             return true
         }
 
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix) = WordFixResult.Unreadable
         override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
         override fun wordFixes() = emptyList<WordFix>()
         override fun opened(id: UUID) {}
@@ -2613,10 +2613,10 @@ class HistoryScreenDeviceTest {
             return true
         }
 
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String): WordFixResult {
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix): WordFixResult {
             holdOn(nextFix.getAndSet(null))
             val text = texts.getValue(segmentID)
-            val fixed = WordFixes.apply(listOf(WordFix(heard, written)), text)
+            val fixed = WordFixes.applyingEdit(fix, text)
             if (fixed == text) return WordFixResult.LineChanged
             texts[segmentID] = fixed
             return WordFixResult.Saved
@@ -3436,7 +3436,7 @@ class HistoryScreenDeviceTest {
         override fun starredLines() = lines.filter { it in starred }.map { StarredLine(id, startedAt, segment(it), engine = TranscriptionEngineKind.HomeServer, model = "home server") }
         override fun isCurrent(id: UUID) = false
         override fun rename(id: UUID, title: String) = false
-        override fun fixLine(sessionID: UUID, segmentID: UUID, heard: String, written: String) = WordFixResult.Unreadable
+        override fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix) = WordFixResult.Unreadable
         override fun saveWordFix(heard: String, written: String, everyTime: Boolean) {}
         override fun wordFixes() = emptyList<WordFix>()
         override fun opened(id: UUID) {}
