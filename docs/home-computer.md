@@ -3,7 +3,7 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [GitHub release v0.4.133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
+This guide covers [GitHub release v0.4.134](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134).
 If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 see [Keeping it updated](#keeping-it-updated) before running setup again.
 
@@ -95,7 +95,7 @@ home Wi-Fi. Under WSL, build 132 skips the internal address that build 131
 could suggest even when your phone couldn’t reach it.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).

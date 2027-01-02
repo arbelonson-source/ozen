@@ -25,7 +25,7 @@ has measurements for other cards.
 
 ## Which version are you using?
 
-[Build 133 (v0.4.133)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+[Build 134 (v0.4.134)](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134)
 is the current release. On Windows, use its installer. On Linux, download
 its source code and open the `server` folder. The Windows server ZIP omits
 `setup.sh`.

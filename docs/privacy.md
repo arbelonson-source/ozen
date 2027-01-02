@@ -3,8 +3,8 @@
 This page covers the audio, captions and settings Ozen uses, how long it
 keeps them and [how to delete them](#how-to-delete-each-thing). It describes
 [App Store version 0.4.4](https://apps.apple.com/app/id6821325968) and the
-[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
-of Ozen 0.4.5 (133) for iPhone and iPad and 0.4.133 for Android. Where the two differ, the text names the version.
+[GitHub release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134)
+of Ozen 0.4.6 (134) for iPhone and iPad and 0.4.134 for Android. Where the two differ, the text names the version.
 
 ## The short version
 

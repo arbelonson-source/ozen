@@ -17,8 +17,8 @@ near the speaker. Choose a topic for the steps and limits.
 - [Setup and help](#setup-and-help)
 
 This guide covers [App Store version 0.4.4](https://apps.apple.com/app/id6821325968)
-and [GitHub build 133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
-(0.4.5 on iPhone and iPad, 0.4.133 on Android).
+and [GitHub build 134](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134)
+(0.4.6 on iPhone and iPad, 0.4.134 on Android).
 If you installed Android build 129 from GitHub,
 [update Ozen in place](install.md#android).
 Uninstalling it or clearing its data can erase conversations, saved voices
@@ -33,7 +33,8 @@ and settings.
   dots can mark individual words. Check important details with the speaker
   even when nothing is marked.
 - From 0.4.3, tap the question mark to ask for a repeat aloud
-  when the phone has a suitable voice.
+  when the phone has a suitable voice. From 0.4.6, the word **Unclear**
+  takes the place of the question mark.
 - Scroll up to reread without pausing. Tap **To the last line** to catch
   up. As people keep talking, that button shows a count like **3 new
   lines**. Ozen normally keeps the newest 300 lines on screen. For older
@@ -61,6 +62,12 @@ and settings.
   **Match the phone (light or dark)**. [Preview Ocean and Paper](../README.md#gallery).
   **Ocean** uses pale text on deep blue and **Paper** uses dark text on
   warm cream. The choices stack at large text sizes.
+- From 0.4.6, **High-contrast buttons** gives buttons stronger outlines.
+  Ozen also uses them when the phone’s own contrast setting is on.
+  **A color for each speaker** is off until you turn it on.
+- From 0.4.6, correcting a word or number that appears twice in a line
+  changes only the one you tapped. If Ozen hears the line differently
+  afterwards, it may drop the correction to show the newest words.
 - **Bold numbers** makes times, quantities and phone numbers stand out.
   With **Yellow on black**, white boxes surround numbers in finished lines.
   [See which languages also highlight numbers written as words](getting-started.md#numbers-stand-out).
@@ -125,6 +132,9 @@ official emergency alerts turned on.
   On iPhone, Reduce Motion replaces the flashes with a steady glow.
 - From 0.4.3, if Ozen flags an ordinary siren and an air raid
   siren at the same time, **Air raid siren** takes priority on both phones.
+- From 0.4.6, a danger alert you missed shows when Ozen heard it. With
+  sound alerts on, [Alerts through the night](troubleshooting.md#sound-alerts-at-night)
+  also names any danger sound you switched off.
 - **Carbon monoxide alarms.** Both apps listen for a repeating pattern
   of four short beeps. Ozen cannot detect the gas itself.
 - **Camera light.** On supported phones, turn on **Flash the camera light**

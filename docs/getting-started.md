@@ -8,10 +8,10 @@ for iPhone and iPad (iOS or iPadOS 17 or later), or follow
 Android 8 or later.
 
 This guide covers App Store version 0.4.4 and
-[GitHub build 133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
+[GitHub build 134](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.134).
 Check **Settings → About → Version** in Ozen. On iPhone and iPad,
-you’ll see `0.4.4 (132.20.1)` for the App Store release or `0.4.5 (133)`
-for the GitHub download. Android shows `0.4.133`. If you installed
+you’ll see `0.4.4 (132.20.1)` for the App Store release or `0.4.6 (134)`
+for the GitHub download. Android shows `0.4.134`. If you installed
 Ozen from an app store, update it there.
 
 **Android build 129 (`0.4.129`) can close at startup.**
