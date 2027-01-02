@@ -380,18 +380,44 @@ class WordFixesTest {
         val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/moved-words.tsv")
         for (row in file.readLines()) {
             val (line, edits, final, expected) = row.split('\t')
-            var shown = line
-            val fixes = mutableListOf<WordFix>()
-            for (edit in edits.split(',')) {
-                val (index, written) = edit.split(':')
-                val bounds = index.split('-').map { it.toInt() }
-                val range = bounds.first()..bounds.last()
-                val fix = WordFix(WordFixes.wordsOf(shown).slice(range).joinToString(" "), written, range, shown)
-                fixes.add(fix)
-                shown = WordFixes.applyingEdit(fix, shown)
-            }
-            assertEquals(expected, WordFixes.applyingEdits(fixes, final), row)
+            checkEdits(line, edits, final, expected)
         }
+    }
+
+    @Test fun nestedEditsSeed20270102() {
+        val rows = java.io.File(System.getProperty("ozen.fixtures"), "logic/nested-20270102.tsv").readLines()
+        assertEquals(160, rows.size)
+        for (row in rows) {
+            val (line, edits, shown, reading, expected) = row.split('\t')
+            checkEdits(line, edits, line, shown)
+            checkEdits(line, edits, reading, expected)
+        }
+    }
+
+    private fun checkEdits(line: String, edits: String, final: String, expected: String) {
+        var shown = line
+        val fixes = WordFixes.HandEdits(line)
+        for (edit in edits.split(',')) {
+            val (index, written) = edit.split(':')
+            val bounds = index.split('-').map { it.toInt() }
+            val range = bounds.first()..bounds.last()
+            val fix = WordFix(WordFixes.wordsOf(shown).slice(range).joinToString(" "), written, range, shown)
+            val next = WordFixes.applyingEdit(fix, shown)
+            shown = fixes.correct(fix, shown)
+            assertEquals(next, shown)
+            assertEquals(shown, fixes.replay(line))
+        }
+        assertEquals(expected, fixes.replay(final), "$line / $edits / $final")
+    }
+
+    @Test fun nestedAfterReadingChangedBeforeSave() {
+        val edits = WordFixes.HandEdits("take 2 now")
+        val shown = edits.correct(WordFix("2", "5 mg", 1..1), edits.reading)
+        val second = WordFix("5", "7", 1..1, shown)
+        edits.reading = "please take 2 now"
+        val current = edits.replay(edits.reading)
+        assertEquals("please take 7 mg now", edits.correct(second, current))
+        assertEquals("please take 7 mg at 5 now", edits.replay("please take 2 at 5 now"))
     }
 
     @Test fun missingWordBeforeAndAfterSave() {

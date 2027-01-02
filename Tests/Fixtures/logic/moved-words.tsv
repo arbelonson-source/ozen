@@ -31,3 +31,53 @@ take two tablets now	1-2:five	do not take two tablets now	do not take five now
 2	0:5	Stop	Stop
 15	0:50	please 15	please 50
 שתיים	0:חמש	לא	לא
+take 2 now	1:5 mg,1:7	take 2 at 5 now	take 7 mg at 5 now
+take 2 now	1:5 mg,1:7	take 2 now	take 7 mg now
+take 2 now	1:5 mg,2:ml	please take 2 now	please take 5 ml now
+take 2 now	1:5 small pills,2:large	take 2 now now	take 5 large pills now now
+take 2 now	1:5 mg,1-2:7 ml	take 2	take 7 ml
+take 2 now	1:5 mg,0-1:give 7	please take 2 now	please give 7 mg now
+take 2 now	1:5 mg,2-3:ml later	take 2 now please	take 5 ml later please
+take 2 now	1:5 mg,1:7,1:9	take 2 at 7 now	take 9 mg at 7 now
+take 2 now	1:5 mg,1-2:2	take 3 now	take 3 now
+take 2 at 8	1:5 mg,4:6,1:7	please take 2 at 8	please take 7 mg at 6
+take 2 at 8	3:6,1:5 mg,1:7	please take 2 at 8	please take 7 mg at 6
+take 2 now	1:5 mg,1:7	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,1:7	never take any now	never take any now
+קח־2 עכשיו	1:5 מ״ג,1:7	נא קח־2 עכשיו	נא קח־7 מ״ג עכשיו
+קח ⁦2⁩ עכשיו	1:5 מ״ג,1:7	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו	קח ⁦7 מ״ג⁩ בשעה ⁦5⁩ עכשיו
+le métro arrive	1:train	voici le métro arrive	voici le train arrive
+2	0:5	please 2	please 5
+2	0:5	2 2	2 2
+2	0:5	never	never
+15	0:50	please 15	please 50
+15	0:50	15 15	15 15
+15	0:50	never	never
+שתיים	0:חמש	please שתיים	please חמש
+שתיים	0:חמש	שתיים שתיים	שתיים שתיים
+שתיים	0:חמש	never	never
+take 2 now	1:5 mg,1:7	please take 2 now	please take 7 mg now
+take 2 now	1:5 mg,1:7	never	never
+take 2 now	1:5 mg,2:ml	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,2:ml	never	never
+take 2 now	1:5 small pills,2:large	please take 2 now	please take 5 large pills now
+take 2 now	1:5 small pills,2:large	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 small pills,2:large	never	never
+take 2 now	1:5 mg,1-2:7 ml	please take 2 now	please take 7 ml now
+take 2 now	1:5 mg,1-2:7 ml	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,1-2:7 ml	never	never
+take 2 now	1:5 mg,0-1:give 7	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,0-1:give 7	never	never
+take 2 now	1:5 mg,2-3:ml later	please take 2 now	please take 5 ml later
+take 2 now	1:5 mg,2-3:ml later	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,2-3:ml later	never	never
+take 2 now	1:5 mg,1:7,1:9	please take 2 now	please take 9 mg now
+take 2 now	1:5 mg,1:7,1:9	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,1:7,1:9	never	never
+take 2 now	1:5 mg,1-2:2	please take 2 now	please take 2 now
+take 2 now	1:5 mg,1-2:2	take 2 now take 2 now	take 2 now take 2 now
+take 2 now	1:5 mg,1-2:2	never	never
+take 2 at 8	1:5 mg,4:6,1:7	take 2 at 8 take 2 at 8	take 2 at 8 take 2 at 8
+take 2 at 8	1:5 mg,4:6,1:7	never	never
+take 2 at 8	3:6,1:5 mg,1:7	take 2 at 8 take 2 at 8	take 2 at 8 take 2 at 8
+take 2 at 8	3:6,1:5 mg,1:7	never	never

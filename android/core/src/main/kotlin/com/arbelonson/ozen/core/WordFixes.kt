@@ -1,5 +1,7 @@
 package com.arbelonson.ozen.core
 
+import java.text.Normalizer
+
 data class WordFix(val heard: String, val written: String, val picked: IntRange? = null, val tappedLine: String? = null)
 
 object WordFixes {
@@ -495,9 +497,11 @@ object WordFixes {
         return row
     }
 
+    private fun canonical(word: String) = Normalizer.normalize(word, Normalizer.Form.NFC)
+
     private fun locate(range: IntRange, original: String, text: String): IntRange? {
-        val old = wordsOf(original)
-        val new = wordsOf(text)
+        val old = wordsOf(original).map(::canonical)
+        val new = wordsOf(text).map(::canonical)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
         val width = new.size - old.size + range.count()
         if (old.size > range.count() && (width == 1 || width == range.count()) && old.take(range.first) == new.take(range.first) &&
@@ -538,37 +542,80 @@ object WordFixes {
         return replacing(range, text, if (original == null) fix.heard else null, fix.written)
     }
 
-    // Remove earlier edits from the comparison copy. Otherwise two equal
-    // doses can look distinct solely because one was already corrected.
-    fun applyingEdits(fixes: List<WordFix>, text: String): String {
-        if (fixes.size < 2 || fixes.any { it.picked == null || it.tappedLine == null }) {
-            return fixes.fold(text) { line, fix -> applyingEdit(fix, line) }
-        }
-        val changes = mutableListOf<Pair<IntRange, String>>()
-        for ((index, fix) in fixes.withIndex()) {
-            var range = fix.picked ?: continue
-            var source = fix.tappedLine ?: continue
-            for (i in index - 1 downTo 0) {
-                val prior = fixes[i]
-                val line = prior.tappedLine ?: break
-                val old = prior.picked ?: break
-                if (applyingEdit(prior, line) != source) break
-                val count = wordsOf(prior.written).size
-                if (range.first >= old.first + count) {
-                    val shift = old.count() - count
-                    range = (range.first + shift)..(range.last + shift)
-                } else if (range.last >= old.first) {
-                    if (range.first != old.first || range.count() != count) break
-                    range = old
-                }
-                source = line
+    internal class HandEdits(var reading: String) {
+        private data class Edit(val reading: String, val range: IntRange, val written: String)
+        private val edits = mutableListOf<Edit>()
+        val isEmpty get() = edits.isEmpty()
+
+        private fun placements(text: String): List<Pair<Int, IntRange>> {
+            val placed = mutableListOf<Pair<Int, IntRange>>()
+            for ((index, edit) in edits.withIndex()) {
+                val range = if (edit.reading == text) edit.range else locate(edit.range, edit.reading, text) ?: continue
+                placed.removeAll { (_, old) -> old.first <= range.last && range.first <= old.last }
+                placed.add(index to range)
             }
-            val target = locate(range, source, text) ?: continue
-            changes.removeAll { (old, _) -> old.first <= target.last && target.first <= old.last }
-            changes.add(target to fix.written)
+            return placed.sortedBy { it.second.first }
         }
-        return changes.sortedByDescending { it.first.first }.fold(text) { line, (range, written) ->
-            replacing(range, line, null, written)
+
+        fun replay(text: String): String = placements(text).asReversed().fold(text) { line, (index, range) ->
+            replacing(range, line, null, edits[index].written)
+        }
+
+        fun correct(fix: WordFix, shown: String): String {
+            if (fix.picked != null) {
+                val source = fix.tappedLine ?: shown
+                val range = if (source == shown) fix.picked else locate(fix.picked, source, shown) ?: return shown
+                return record(range, shown, if (source == shown) fix.heard else null, fix.written)
+            }
+            val result = rewrite(listOf(fix), shown)
+            return result.spans.asReversed().fold(shown) { line, span ->
+                record(span.first..span.last, line, null, span.replacement)
+            }
+        }
+
+        // Translate displayed offsets back to the reading, retaining both
+        // untouched ends when a selection cuts through a replacement.
+        private fun record(range: IntRange, shown: String, heard: String?, written: String): String {
+            val visible = words(shown)
+            if (range.isEmpty() || range.first < 0 || range.last >= visible.size) return shown
+            val start = visible[range.first].start
+            val end = visible[range.last].replacedEnd
+            if (heard != null && canonical(shown.substring(start, end)) != canonical(heard)) return shown
+            val raw = words(reading)
+            var lower = start
+            var upper = end
+            var shift = 0
+            var merged = written
+            val touched = mutableListOf<Int>()
+            for ((index, target) in placements(reading)) {
+                val a = raw[target.first].start
+                val b = raw[target.last].replacedEnd
+                val left = a + shift
+                val right = left + edits[index].written.length
+                val delta = right - left - (b - a)
+                shift += delta
+                if (right <= start) {
+                    lower -= delta
+                    upper -= delta
+                    continue
+                }
+                if (left >= end) break
+                touched.add(index)
+                if (left <= start) {
+                    lower = a
+                    merged = shown.substring(left, start) + merged
+                }
+                if (right >= end) {
+                    upper = b
+                    merged += shown.substring(end, right)
+                } else upper -= delta
+            }
+            val first = raw.indexOfFirst { it.start == lower }
+            val last = raw.indexOfFirst { it.replacedEnd == upper }
+            if (first < 0 || last < first) return shown
+            for (index in touched.sortedDescending()) edits.removeAt(index)
+            if (canonical(merged) != canonical(reading.substring(lower, upper))) edits.add(Edit(reading, first..last, merged))
+            return shown.replaceRange(start, end, written)
         }
     }
 
@@ -577,7 +624,7 @@ object WordFixes {
         if (range.isEmpty() || range.first < 0 || range.last >= words.size) return text
         val start = words[range.first].start
         val end = words[range.last].replacedEnd
-        if (heard != null && text.substring(start, end) != heard) return text
+        if (heard != null && canonical(text.substring(start, end)) != canonical(heard)) return text
         return text.replaceRange(start, end, written)
     }
 

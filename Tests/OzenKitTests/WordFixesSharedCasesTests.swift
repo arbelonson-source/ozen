@@ -40,17 +40,45 @@ struct WordFixesSharedCasesTests {
         let file = Self.file.deletingLastPathComponent().appendingPathComponent("moved-words.tsv")
         for row in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
             let fields = row.components(separatedBy: "\t")
-            var shown = fields[0], fixes: [WordFix] = []
-            for edit in fields[1].components(separatedBy: ",") {
-                let parts = edit.components(separatedBy: ":")
-                let bounds = parts[0].split(separator: "-").map { Int($0)! }
-                let range = bounds.first! ... bounds.last!
-                let fix = WordFix(heard: FixWordForm.pickedText(range, words: WordFixes.wordsOf(shown)), written: parts[1], picked: range, tappedLine: shown)
-                fixes.append(fix)
-                shown = WordFixes.applyingEdit(fix, to: shown)
-            }
-            #expect(WordFixes.applyingEdits(fixes, to: fields[2]) == fields[3], "\(row)")
+            try checkEdits(fields[0], fields[1], fields[2], fields[3])
         }
+    }
+
+    @Test func nestedEditsSeed20270102() throws {
+        let file = Self.file.deletingLastPathComponent().appendingPathComponent("nested-20270102.tsv")
+        let rows = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        #expect(rows.count == 160)
+        for row in rows {
+            let fields = row.components(separatedBy: "\t")
+            try checkEdits(fields[0], fields[1], fields[0], fields[2])
+            try checkEdits(fields[0], fields[1], fields[3], fields[4])
+        }
+    }
+
+    private func checkEdits(_ line: String, _ edits: String, _ reading: String, _ expected: String) throws {
+        var shown = line, fixes = WordFixes.HandEdits(line)
+        for edit in edits.components(separatedBy: ",") {
+            let parts = edit.components(separatedBy: ":")
+            let bounds = parts[0].split(separator: "-").map { Int($0)! }
+            let range = bounds.first! ... bounds.last!
+            let fix = WordFix(heard: FixWordForm.pickedText(range, words: WordFixes.wordsOf(shown)), written: parts[1], picked: range, tappedLine: shown)
+            let next = WordFixes.applyingEdit(fix, to: shown)
+            shown = fixes.apply(fix, to: shown)
+            #expect(shown == next)
+            #expect(fixes.replay(on: line) == shown)
+        }
+        #expect(fixes.replay(on: reading) == expected, "\(line) / \(edits) / \(reading)")
+    }
+
+    @Test func nestedAfterReadingChangedBeforeSave() {
+        var edits = WordFixes.HandEdits("take 2 now")
+        let first = WordFix(heard: "2", written: "5 mg", picked: 1...1)
+        let shown = edits.apply(first, to: edits.reading)
+        let second = WordFix(heard: "5", written: "7", picked: 1...1, tappedLine: shown)
+        edits.reading = "please take 2 now"
+        let current = edits.replay(on: edits.reading)
+        #expect(edits.apply(second, to: current) == "please take 7 mg now")
+        #expect(edits.replay(on: "please take 2 at 5 now") == "please take 7 mg at 5 now")
     }
 
     @Test func missingWordBeforeAndAfterSave() {

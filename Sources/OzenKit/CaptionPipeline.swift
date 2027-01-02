@@ -67,7 +67,7 @@ public final class CaptionPipeline {
     public private(set) var keywordHits: [KeywordHit] = []
     /// Segments that contain at least one keyword hit, for highlighting.
     public private(set) var keywordHitSegmentIDs: Set<UUID> = []
-    private var handFixes: [UUID: [WordFix]] = [:]
+    private var handFixes: [UUID: WordFixes.HandEdits] = [:]
     /// A voice sample for a speaker profile is being recorded.
     public private(set) var isRecordingVoice = false
     /// An external microphone went away mid-conversation and the phone's
@@ -4650,10 +4650,11 @@ public final class CaptionPipeline {
         }
     }
 
-    private func withHandFixes(_ segment: TranscriptSegment) -> TranscriptSegment {
+    private func withHandFixes(_ segment: TranscriptSegment, remember: Bool = false) -> TranscriptSegment {
         guard let fixes = handFixes[segment.id] else { return segment }
         var fixed = segment
-        fixed.text = WordFixes.applyingEdits(fixes, to: segment.text)
+        if remember { handFixes[segment.id]?.reading = segment.text }
+        fixed.text = fixes.replay(on: segment.text)
         return fixed
     }
 
@@ -4664,7 +4665,7 @@ public final class CaptionPipeline {
     /// looked for through every line said.
     private func upsert(_ shown: TranscriptSegment, isNew: Bool = false) {
         guard !withheldLines.contains(shown.id) else { return }
-        let segment = withHandFixes(shown)
+        let segment = withHandFixes(shown, remember: true)
         if !isNew, let index = segments.lastIndex(where: { $0.id == segment.id }) {
             // The voice analysis and the user name the speaker on the shown
             // line only; the stabilizer's copy, committed after a pause,
@@ -4700,11 +4701,10 @@ public final class CaptionPipeline {
     public func correctWord(inSegment id: UUID, with fix: WordFix) -> String? {
         guard let index = segments.lastIndex(where: { $0.id == id }), segments[index].isCommitted else { return nil }
         let current = segments[index].text
-        let text = WordFixes.applyingEdit(fix, to: current)
+        var edits = handFixes[id] ?? WordFixes.HandEdits(current)
+        let text = edits.apply(fix, to: current)
         guard text != current else { return nil }
-        var saved = fix
-        if saved.picked != nil && saved.tappedLine == nil { saved.tappedLine = current }
-        handFixes[id, default: []].append(saved)
+        handFixes[id] = edits.isEmpty ? nil : edits
         segments[index].text = text
         if keywordMatcher.matches(in: text).isEmpty {
             keywordHitSegmentIDs.remove(id)

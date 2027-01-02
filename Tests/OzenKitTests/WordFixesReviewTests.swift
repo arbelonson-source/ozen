@@ -170,6 +170,21 @@ struct WordFixesReviewTests {
         #expect(saved.segments.map(\.text) == texts)
     }
 
+    @Test func nestedDoseLeavesTimeAlone() async throws {
+        let engine = FakeEngine()
+        let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
+        defer { pipeline.stop() }
+        await pipeline.start(settings: AppSettings.default)
+        let id = UUID()
+        engine.emit(TranscriptToken(utteranceID: id, text: "take 2 now", isFinal: false, timestamp: 1_000))
+        try #require(await eventually { pipeline.segments.count == 1 })
+        pipeline.commitStaleSegments(now: 1_000_000)
+        #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "2", written: "5 mg", picked: 1...1)) == "take 5 mg now")
+        #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "5", written: "7", picked: 1...1)) == "take 7 mg now")
+        engine.emit(TranscriptToken(utteranceID: id, text: "take 2 at 5 now", isFinal: true, timestamp: 1_002))
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "take 7 mg at 5 now" })
+    }
+
     @Test func tappedDosesMoveWithTheWords() async throws {
         let engine = FakeEngine()
         let pipeline = CaptionPipeline(audio: FakeAudioCapturer(), engineFactory: { _ in engine }, embedder: FakeEmbedder(), recovery: .disabled, audioWatchdog: .disabled, now: { 1_001 })
