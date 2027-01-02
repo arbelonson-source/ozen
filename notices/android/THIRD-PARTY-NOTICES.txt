@@ -257,72 +257,76 @@ androidx.activity:activity:1.13.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.13.0/activity-1.13.0.aar
 androidx.annotation:annotation-experimental:1.4.1 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1.aar
-androidx.annotation:annotation-jvm:1.9.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar
+androidx.annotation:annotation-jvm:1.10.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.10.0/annotation-jvm-1.10.0.jar
 androidx.arch.core:core-common:2.2.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar
 androidx.arch.core:core-runtime:2.2.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar
 androidx.autofill:autofill:1.0.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/autofill/autofill/1.0.0/autofill-1.0.0.aar
-androidx.collection:collection-jvm:1.5.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/collection/collection-jvm/1.5.0/collection-jvm-1.5.0.jar
-androidx.collection:collection-ktx:1.5.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/collection/collection-ktx/1.5.0/collection-ktx-1.5.0.jar
-androidx.compose.animation:animation-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-android/1.12.1/animation.aar
-androidx.compose.animation:animation-core-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.12.1/animation-core.aar
-androidx.compose.foundation:foundation-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.12.1/foundation.aar
-androidx.compose.foundation:foundation-layout-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-layout-android/1.12.1/foundation-layout.aar
-androidx.compose.material3:material3-android:1.4.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-android/1.4.0/material3.aar
+androidx.collection:collection-jvm:1.6.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/collection/collection-jvm/1.6.0/collection-jvm-1.6.0.jar
+androidx.collection:collection-ktx:1.6.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/collection/collection-ktx/1.6.0/collection-ktx-1.6.0.jar
+androidx.compose.animation:animation-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-android/1.13.1/animation.aar
+androidx.compose.animation:animation-core-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.13.1/animation-core.aar
+androidx.compose.foundation:foundation-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.13.1/foundation.aar
+androidx.compose.foundation:foundation-layout-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-layout-android/1.13.1/foundation-layout.aar
+androidx.compose.material3:material3-android:1.5.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-android/1.5.0/material3.aar
+androidx.compose.material3:material3-ripple-android:1.5.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-ripple-android/1.5.0/material3-ripple.aar
 androidx.compose.material:material-icons-core-android:1.7.8 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/compose/material/material-icons-core-android/1.7.8/material-icons-core-release.aar
 androidx.compose.material:material-icons-extended-android:1.7.8 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/compose/material/material-icons-extended-android/1.7.8/material-icons-extended-release.aar
-androidx.compose.material:material-ripple-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/material/material-ripple-android/1.12.1/material-ripple.aar
-androidx.compose.runtime:runtime-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-android/1.12.1/runtime.aar
-androidx.compose.runtime:runtime-annotation-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-annotation-android/1.12.1/runtime-annotation.aar
-androidx.compose.runtime:runtime-retain-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-retain-android/1.12.1/runtime-retain.aar
-androidx.compose.runtime:runtime-saveable-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-saveable-android/1.12.1/runtime-saveable.aar
-androidx.compose.ui:ui-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.1/ui.aar
-androidx.compose.ui:ui-geometry-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-geometry-android/1.12.1/ui-geometry.aar
-androidx.compose.ui:ui-graphics-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-graphics-android/1.12.1/ui-graphics.aar
-androidx.compose.ui:ui-text-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-text-android/1.12.1/ui-text.aar
-androidx.compose.ui:ui-unit-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-unit-android/1.12.1/ui-unit.aar
-androidx.compose.ui:ui-util-android:1.12.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-util-android/1.12.1/ui-util.aar
+androidx.compose.material:material-ripple-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/material/material-ripple-android/1.13.1/material-ripple.aar
+androidx.compose.runtime:runtime-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-android/1.13.1/runtime.aar
+androidx.compose.runtime:runtime-annotation-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-annotation-android/1.13.1/runtime-annotation.aar
+androidx.compose.runtime:runtime-retain-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-retain-android/1.13.1/runtime-retain.aar
+androidx.compose.runtime:runtime-saveable-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-saveable-android/1.13.1/runtime-saveable.aar
+androidx.compose.ui:ui-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.13.1/ui.aar
+androidx.compose.ui:ui-geometry-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-geometry-android/1.13.1/ui-geometry.aar
+androidx.compose.ui:ui-graphics-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-graphics-android/1.13.1/ui-graphics.aar
+androidx.compose.ui:ui-text-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-text-android/1.13.1/ui-text.aar
+androidx.compose.ui:ui-unit-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-unit-android/1.13.1/ui-unit.aar
+androidx.compose.ui:ui-util-android:1.13.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-util-android/1.13.1/ui-util.aar
 androidx.concurrent:concurrent-futures:1.1.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar
-androidx.core:core-ktx:1.18.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.18.0/core-ktx-1.18.0.aar
+androidx.core:core-ktx:1.19.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.19.0/core-ktx-1.19.0.aar
 androidx.core:core-viewtree:1.0.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/core/core-viewtree/1.0.0/core-viewtree-1.0.0.aar
-androidx.core:core:1.18.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/core/core/1.18.0/core-1.18.0.aar
-androidx.core:core:1.18.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/core/core/1.18.0/core-1.18.0.aar
+androidx.core:core:1.19.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/core/core/1.19.0/core-1.19.0.aar
+androidx.core:core:1.19.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/core/core/1.19.0/core-1.19.0.aar
 androidx.customview:customview-poolingcontainer:1.0.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/customview/customview-poolingcontainer/1.0.0/customview-poolingcontainer-1.0.0.aar
-androidx.emoji2:emoji2:1.4.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2/1.4.0/emoji2-1.4.0.aar
-androidx.graphics:graphics-path:1.0.1 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/graphics/graphics-path/1.0.1/graphics-path-1.0.1.aar
+androidx.emoji2:emoji2:1.7.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2/1.7.0/emoji2-1.7.0.aar
+androidx.graphics:graphics-path:1.1.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/graphics/graphics-path/1.1.0/graphics-path-1.1.0.aar
   jni/arm64-v8a/libandroidx.graphics.path.so
   jni/x86_64/libandroidx.graphics.path.so
+androidx.graphics:graphics-shapes-android:1.0.1 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/graphics/graphics-shapes-android/1.0.1/graphics-shapes-release.aar
 androidx.interpolator:interpolator:1.0.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar
 androidx.lifecycle:lifecycle-common-java8:2.11.0 [Apache-2.0]
@@ -345,18 +349,18 @@ androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel-ktx/2.11.0/lifecycle-viewmodel-ktx-2.11.0.aar
 androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel-savedstate-android/2.11.0/lifecycle-viewmodel-savedstate.aar
-androidx.navigationevent:navigationevent-android:1.0.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/navigationevent/navigationevent-android/1.0.0/navigationevent.aar
-androidx.navigationevent:navigationevent-compose-android:1.0.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/navigationevent/navigationevent-compose-android/1.0.0/navigationevent-compose.aar
+androidx.navigationevent:navigationevent-android:1.1.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/navigationevent/navigationevent-android/1.1.0/navigationevent.aar
+androidx.navigationevent:navigationevent-compose-android:1.1.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/navigationevent/navigationevent-compose-android/1.1.0/navigationevent-compose.aar
 androidx.profileinstaller:profileinstaller:1.4.0 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.4.0/profileinstaller-1.4.0.aar
-androidx.savedstate:savedstate-android:1.4.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-android/1.4.0/savedstate.aar
-androidx.savedstate:savedstate-compose-android:1.4.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-compose-android/1.4.0/savedstate-compose.aar
-androidx.savedstate:savedstate-ktx:1.4.0 [Apache-2.0]
-  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-ktx/1.4.0/savedstate-ktx-1.4.0.aar
+androidx.savedstate:savedstate-android:1.5.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-android/1.5.0/savedstate.aar
+androidx.savedstate:savedstate-compose-android:1.5.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-compose-android/1.5.0/savedstate-compose.aar
+androidx.savedstate:savedstate-ktx:1.5.0 [Apache-2.0]
+  https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-ktx/1.5.0/savedstate-ktx-1.5.0.aar
 androidx.startup:startup-runtime:1.1.1 [Apache-2.0]
   https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar
 androidx.tracing:tracing:1.2.0 [Apache-2.0]
@@ -681,28 +685,32 @@ Notices included by Android libraries
 androidx.activity:activity-compose:1.13.0
 androidx.activity:activity-ktx:1.13.0
 androidx.activity:activity:1.13.0
-androidx.annotation:annotation-jvm:1.9.1
-androidx.collection:collection-jvm:1.5.0
-androidx.collection:collection-ktx:1.5.0
-androidx.compose.animation:animation-android:1.12.1
-androidx.compose.animation:animation-core-android:1.12.1
-androidx.compose.foundation:foundation-android:1.12.1
-androidx.compose.foundation:foundation-layout-android:1.12.1
-androidx.compose.material3:material3-android:1.4.0
-androidx.compose.material:material-ripple-android:1.12.1
-androidx.compose.runtime:runtime-android:1.12.1
-androidx.compose.runtime:runtime-annotation-android:1.12.1
-androidx.compose.runtime:runtime-retain-android:1.12.1
-androidx.compose.runtime:runtime-saveable-android:1.12.1
-androidx.compose.ui:ui-android:1.12.1
-androidx.compose.ui:ui-geometry-android:1.12.1
-androidx.compose.ui:ui-graphics-android:1.12.1
-androidx.compose.ui:ui-text-android:1.12.1
-androidx.compose.ui:ui-unit-android:1.12.1
-androidx.compose.ui:ui-util-android:1.12.1
-androidx.core:core-ktx:1.18.0
+androidx.annotation:annotation-jvm:1.10.0
+androidx.collection:collection-jvm:1.6.0
+androidx.collection:collection-ktx:1.6.0
+androidx.compose.animation:animation-android:1.13.1
+androidx.compose.animation:animation-core-android:1.13.1
+androidx.compose.foundation:foundation-android:1.13.1
+androidx.compose.foundation:foundation-layout-android:1.13.1
+androidx.compose.material3:material3-android:1.5.0
+androidx.compose.material3:material3-ripple-android:1.5.0
+androidx.compose.material:material-ripple-android:1.13.1
+androidx.compose.runtime:runtime-android:1.13.1
+androidx.compose.runtime:runtime-annotation-android:1.13.1
+androidx.compose.runtime:runtime-retain-android:1.13.1
+androidx.compose.runtime:runtime-saveable-android:1.13.1
+androidx.compose.ui:ui-android:1.13.1
+androidx.compose.ui:ui-geometry-android:1.13.1
+androidx.compose.ui:ui-graphics-android:1.13.1
+androidx.compose.ui:ui-text-android:1.13.1
+androidx.compose.ui:ui-unit-android:1.13.1
+androidx.compose.ui:ui-util-android:1.13.1
+androidx.core:core-ktx:1.19.0
 androidx.core:core-viewtree:1.0.0
-androidx.core:core:1.18.0
+androidx.core:core:1.19.0
+androidx.emoji2:emoji2:1.7.0
+androidx.graphics:graphics-path:1.1.0
+androidx.graphics:graphics-shapes-android:1.0.1
 androidx.lifecycle:lifecycle-common-java8:2.11.0
 androidx.lifecycle:lifecycle-common-jvm:2.11.0
 androidx.lifecycle:lifecycle-livedata-core:2.11.0
@@ -713,12 +721,12 @@ androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.0
 androidx.lifecycle:lifecycle-viewmodel-android:2.11.0
 androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0
 androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0
-androidx.navigationevent:navigationevent-android:1.0.0
-androidx.navigationevent:navigationevent-compose-android:1.0.0
+androidx.navigationevent:navigationevent-android:1.1.0
+androidx.navigationevent:navigationevent-compose-android:1.1.0
 androidx.profileinstaller:profileinstaller:1.4.0
-androidx.savedstate:savedstate-android:1.4.0
-androidx.savedstate:savedstate-compose-android:1.4.0
-androidx.savedstate:savedstate-ktx:1.4.0
+androidx.savedstate:savedstate-android:1.5.0
+androidx.savedstate:savedstate-compose-android:1.5.0
+androidx.savedstate:savedstate-ktx:1.5.0
 androidx.window:window-core-android:1.5.1
 androidx.window:window:1.5.1
 
