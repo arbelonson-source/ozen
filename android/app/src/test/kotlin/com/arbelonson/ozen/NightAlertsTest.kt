@@ -143,17 +143,16 @@ class NightAlertsTest {
             val off = NightAlerts.dndText(through = false, alarmsAllowed = false)
             assertTrue(off.contains("turned off") && off.contains("Turn them on"), off)
             val override = NightAlerts.dndText(through = false, alarmsAllowed = true)
-            assertEquals("Turn on: Override Do Not Disturb", override)
-            assertEquals("On", NightAlerts.dndText(through = true, alarmsAllowed = true))
+            assertEquals("In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on Override Do Not Disturb.", override)
+            assertEquals("Danger alerts that are switched on can come through Do Not Disturb.", NightAlerts.dndText(through = true, alarmsAllowed = true))
         }
     }
 
     @Test
     fun `notification switches do not rule out the camera light`() {
         Localization.withLanguage(UILanguage.English) {
-            for (problem in listOf(NightStartCheck.Problem.OffInOzen, NightStartCheck.Problem.NotificationsOff)) {
-                assertFalse(NightStartCheck.text(problem).contains("no alert"))
-            }
+            assertEquals("“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.", NightStartCheck.text(NightStartCheck.Problem.OffInOzen))
+            assertEquals("Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.", NightStartCheck.text(NightStartCheck.Problem.NotificationsOff))
         }
     }
 

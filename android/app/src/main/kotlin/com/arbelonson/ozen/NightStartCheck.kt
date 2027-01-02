@@ -124,8 +124,8 @@ object NightStartCheck {
     fun text(problem: Problem, phoneLabel: (String) -> String? = { null }, sounds: SoundAlertPreferences = SoundAlertPreferences()): String = when (problem) {
         Problem.Sounds -> NightAlerts.warning(sounds) ?: tr("צלילים בבית", "Sounds at home")
         Problem.Battery -> NightAlerts.batteryText(false, phoneLabel = phoneLabel)
-        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings.")
-        Problem.NotificationsOff -> tr("ההתראות של אוזן כבויות בהגדרות הטלפון.", "Ozen’s notifications are turned off in the phone’s settings.")
+        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן, ולכן כשהמסך כבוי לא תופיע התראה בטלפון.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.")
+        Problem.NotificationsOff -> tr("ההתראות הרגילות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תופיע התראה רגילה בטלפון.", "Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.")
         Problem.DoNotDisturb -> NightAlerts.dndText(false, alarmsAllowed = true, phoneLabel = phoneLabel)
         Problem.EmergencySilent -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel, alarmsSilent = true)
         Problem.EmergencyOff -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel)

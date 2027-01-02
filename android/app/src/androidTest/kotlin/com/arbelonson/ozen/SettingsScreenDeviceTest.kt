@@ -2604,7 +2604,7 @@ class SettingsScreenDeviceTest {
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
-            compose.onNodeWithText("Turn on: Override Do Not Disturb", substring = true).performScrollTo().assertExists()
+            compose.onNodeWithText("In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.", substring = true).performScrollTo().assertExists()
             compose.onNodeWithText(row).performScrollTo().performClick()
             compose.waitUntil(5_000) { opened.get() == 1 }
 
@@ -2612,7 +2612,7 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(row).fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithText("Turn on: Override Do Not Disturb", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.", substring = true).assertDoesNotExist()
         } finally {
             AlertNotifier.alarmsOverrideDoNotDisturb = overrideBefore
             AlertNotifier.openAlarmSettings = openBefore
@@ -2664,13 +2664,13 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(test).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Emergency alerts are set to silent", substring = true).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Ozen’s notifications are turned off", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Ozen’s regular notifications are turned off", substring = true).assertDoesNotExist()
             compose.onNodeWithText(test).performScrollTo().assertIsDisplayed()
 
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             AlertNotifier.alarmsPostable = { false }
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s regular notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(test).assertDoesNotExist()
         } finally {
             AlertNotifier.allowed = allowedBefore
@@ -2696,7 +2696,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
             compose.onNodeWithText("Ozen’s Emergency alerts are turned off in the phone. Turn them on, then turn on Override Do Not Disturb on the same page.").performScrollTo().assertExists()
-            val warning = compose.onNodeWithText("Ozen’s notifications are turned off in the phone’s settings", substring = true).performScrollTo().fetchSemanticsNode().positionInRoot.y
+            val warning = compose.onNodeWithText("Ozen’s regular notifications are turned off in the phone’s settings", substring = true).performScrollTo().fetchSemanticsNode().positionInRoot.y
             val firstStep = compose.onNodeWithText("Leave Ozen listening when you go to sleep, so it hears sounds like a smoke alarm.").fetchSemanticsNode().positionInRoot.y
             assertTrue("warning $warning, first step $firstStep", warning < firstStep)
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").assertDoesNotExist()
@@ -2704,7 +2704,7 @@ class SettingsScreenDeviceTest {
             AlertNotifier.alarmsAllowed = { true }
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Turn on: Override Do Not Disturb").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on Override Do Not Disturb.").fetchSemanticsNodes().isNotEmpty() }
         } finally {
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
@@ -2746,7 +2746,7 @@ class SettingsScreenDeviceTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Open the battery list").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("Android lets Ozen keep running while the phone sleeps.").performScrollTo().assertExists()
-        compose.onNodeWithText("On").performScrollTo().assertExists()
+        compose.onNodeWithText("Danger alerts that are switched on can come through Do Not Disturb.").performScrollTo().assertExists()
         compose.onNodeWithText("Back").performClick()
         row("Alerts through the night", "All set")
 
@@ -2769,7 +2769,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
         compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
             .performScrollTo().assert(!hasClickAction())
-        compose.onNodeWithText("On")
+        compose.onNodeWithText("Danger alerts that are switched on can come through Do Not Disturb.")
             .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()
