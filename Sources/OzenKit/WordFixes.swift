@@ -125,36 +125,32 @@ public enum WordFixes {
     }
 
     private static func foldedWords(_ text: String) -> [String] {
-        wordsOf(text).map { String(String.UnicodeScalarView(caseFolded($0).unicodeScalars.filter { !isPunctuation($0) })) }
+        wordsOf(text).map { caseFolded($0) }
     }
 
+    /// Where a corrected place is in a later reading: between the same words,
+    /// up to three on each side, and only while it still says what was heard
+    /// or what the person wrote there before. Anything else stays as heard:
+    /// "take 2 now" corrected to 5 must not turn "take none now" into 5.
     private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String,
                                earlier: [String] = []) -> ClosedRange<Int>? {
         if original.utf8.elementsEqual(text.utf8) { return range }
         let old = foldedWords(original), new = foldedWords(text)
         guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
-        let left = old[..<range.lowerBound].suffix(3), right = old[(range.upperBound + 1)...].prefix(3)
-        let previous = earlier.map(foldedWords)
-        let widths = Set([1, range.count] + previous.map(\.count))
+        let left = Array(old[..<range.lowerBound].suffix(3)), right = Array(old[(range.upperBound + 1)...].prefix(3))
+        // Surrounding words that come twice don't say which place is meant.
+        for side in [left, right] where !side.isEmpty {
+            guard new.indices.filter({ new[$0...].starts(with: side) }).count == 1 else { return nil }
+        }
+        let known = Set([Array(old[range])] + earlier.map(foldedWords)).filter { !$0.isEmpty }
         var found: ClosedRange<Int>?
         for i in new.indices where new[..<i].suffix(left.count).elementsEqual(left) {
-            for width in widths where width > 0 && width <= new.count - i {
-                let end = i + width, middle = new[i..<end]
-                guard new[end...].starts(with: right) else { continue }
-                if left.isEmpty && right.isEmpty {
-                    guard middle.elementsEqual(old[range]) else { continue }
-                } else if width != 1 && width != range.count && !previous.contains(where: { middle.elementsEqual($0) }) { continue }
+            for words in known where new[i...].starts(with: words + right) {
                 guard found == nil else { return nil }
-                found = i...(end - 1)
+                found = i...(i + words.count - 1)
             }
         }
-        guard let found else { return nil }
-        let middle = new[found]
-        if middle.elementsEqual(old[range]) || previous.contains(where: { middle.elementsEqual($0) }) { return found }
-        // Something else was heard there. Keep the correction only if the rest
-        // of the line is unchanged, so "do not take any now" stays as heard.
-        return old[..<range.lowerBound].elementsEqual(new[..<found.lowerBound]) &&
-            old[(range.upperBound + 1)...].elementsEqual(new[(found.upperBound + 1)...]) ? found : nil
+        return found
     }
 
     public static func applyingEdit(_ fix: WordFix, to text: String) -> String {

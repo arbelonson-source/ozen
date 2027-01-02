@@ -1,5 +1,6 @@
 package com.arbelonson.ozen.core
 
+import java.text.Normalizer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -429,7 +430,7 @@ class WordFixesTest {
         assertEquals("a b c 5 d e f", edits.correct(first, before))
         edits.reading = "$before $before"
         assertEquals("a b c 5 d e f $before", edits.correct(first, edits.reading))
-        assertEquals("a b c 5 d e f", edits.replay("a b c 3 d e f"))
+        assertEquals("a b c 3 d e f", edits.replay("a b c 3 d e f"))
         assertEquals("a b c 2 d e f g", edits.replay("a b c 2 d e f g"))
         assertEquals("x y z 5", edits.correct(first, "x y z 2"))
         assertEquals(before, edits.replay(before))
@@ -454,8 +455,9 @@ class WordFixesTest {
             val before = prefix + left.uppercase() + if (mode == 1) "extra " else ""
             val after = (if (mode == 2) " extra" else "") + right
             val reading = before + heard + after
-            // Another word there counts only on an otherwise unchanged line.
-            val kept = mode == 4 || (mode == 3 && heard == "2")
+            val sides = w.map { Normalizer.normalize(it, Normalizer.Form.NFC) }
+            // The same three words on both sides don't say which place is meant.
+            val kept = mode >= 3 && heard == "2" && sides.take(3) != sides.drop(3)
             val expected = if (kept) before + "7" + after else reading
             assertEquals(expected, WordFixes.applyingEdit(fix, reading))
         }

@@ -16,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -144,24 +143,17 @@ object NightStartCheck {
     }
 }
 
-private fun List<NightStartCheck.Problem>.ringerWarning() =
-    firstOrNull { it == NightStartCheck.Problem.PhoneSilent || it == NightStartCheck.Problem.CheckRinger }
-
 @Composable
-private fun AnnounceNightStart(shown: List<NightStartCheck.Problem>, text: String) {
+private fun AnnounceNightStart(texts: List<String>) {
     val context = LocalContext.current
-    val latest by rememberUpdatedState(text)
-    val ringer = shown.ringerWarning()
-    var spoken by remember { mutableStateOf(shown) }
-    LaunchedEffect(shown.isNotEmpty(), ringer) {
-        val first = spoken.isEmpty()
-        if (shown.isNotEmpty() && (first || (ringer != null && ringer !in spoken))) {
-            AnnouncementHold.waitOut {
-                val message = if (first || ringer == null) latest else NightStartCheck.text(ringer)
-                ScreenReader.saidText(context, message)
-            }
+    // Saved, so turning the phone doesn't read the same card out again.
+    var spoken by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(texts) {
+        val added = texts - spoken.split("\n").toSet()
+        if (added.isNotEmpty()) AnnouncementHold.waitOut {
+            ScreenReader.saidText(context, (if (spoken.isEmpty()) listOf(NightStartCheck.title()) + texts else added).joinToString(" "))
         }
-        spoken = shown
+        spoken = texts.joinToString("\n")
     }
 }
 
@@ -175,7 +167,7 @@ internal fun NightStartCard(soundsOnly: Boolean) {
         save = { it.save() },
         restore = { saved -> NightStartCheck.history.apply { restore(saved) } },
     )) { NightStartCheck.history }
-    var shown by remember { mutableStateOf(emptyList<NightStartCheck.Problem>()) }
+    var shown by remember { mutableStateOf(if (soundsOnly) history.refresh(NightStartCheck.check(context)) else emptyList()) }
     fun refresh() {
         shown = if (soundsOnly) history.refresh(NightStartCheck.check(context)) else emptyList()
     }
@@ -183,7 +175,7 @@ internal fun NightStartCard(soundsOnly: Boolean) {
     LaunchedEffect(current.soundAlerts, current.notifyWhenInBackground) { if (soundsOnly) refresh() }
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     val texts = shown.map { NightStartCheck.text(it, phoneLabel, current.soundAlerts) }
-    AnnounceNightStart(shown, (listOf(NightStartCheck.title()) + texts).joinToString(" "))
+    AnnounceNightStart(texts)
     ArrivingBanner(shown.takeIf { it.isNotEmpty() }) { problems ->
         NightStartCardBody(
             problems,

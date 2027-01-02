@@ -482,40 +482,34 @@ object WordFixes {
     }
 
     private fun canonical(word: String) = Normalizer.normalize(word, Normalizer.Form.NFC)
-    private fun foldedWords(text: String) = wordsOf(text).map { word ->
-        canonical(word.lowercase().replace('\u03c2', '\u03c3').filterNot { isPunctuation(it.code) })
-    }
+    private fun foldedWords(text: String) = wordsOf(text).map { canonical(it.lowercase().replace('\u03c2', '\u03c3')) }
 
+    /**
+     * Where a corrected place is in a later reading: between the same words,
+     * up to three on each side, and only while it still says what was heard
+     * or what the person wrote there before. Anything else stays as heard:
+     * "take 2 now" corrected to 5 must not turn "take none now" into 5.
+     */
     private fun locate(range: IntRange, original: String, text: String, earlier: List<String> = emptyList()): IntRange? {
         if (original == text) return range
         val old = foldedWords(original)
         val new = foldedWords(text)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
+        fun at(i: Int, words: List<String>) = i >= 0 && i + words.size <= new.size && new.subList(i, i + words.size) == words
         val left = old.take(range.first).takeLast(3)
         val right = old.drop(range.last + 1).take(3)
-        val previous = earlier.map(::foldedWords)
-        val widths = (listOf(1, range.count()) + previous.map { it.size }).distinct()
+        // Surrounding words that come twice don't say which place is meant.
+        for (side in listOf(left, right)) if (side.isNotEmpty() && new.indices.count { at(it, side) } != 1) return null
+        val known = (listOf(old.slice(range)) + earlier.map(::foldedWords)).filter { it.isNotEmpty() }.toSet()
         var found: IntRange? = null
         for (i in left.size until new.size) {
-            if (new.subList(i - left.size, i) != left) continue
-            for (width in widths) {
-                if (width <= 0 || width > new.size - i - right.size) continue
-                val end = i + width
-                if (new.subList(end, end + right.size) != right) continue
-                val middle = new.subList(i, end)
-                if (left.isEmpty() && right.isEmpty()) {
-                    if (middle != old.slice(range)) continue
-                } else if (width != 1 && width != range.count() && middle !in previous) continue
+            if (!at(i - left.size, left)) continue
+            for (words in known) if (at(i, words + right)) {
                 if (found != null) return null
-                found = i until end
+                found = i until i + words.size
             }
         }
-        val place = found ?: return null
-        val middle = new.slice(place)
-        if (middle == old.slice(range) || middle in previous) return place
-        // Something else was heard there. Keep the correction only if the rest
-        // of the line is unchanged, so "do not take any now" stays as heard.
-        return place.takeIf { old.take(range.first) == new.take(it.first) && old.drop(range.last + 1) == new.drop(it.last + 1) }
+        return found
     }
 
     fun applyingEdit(fix: WordFix, text: String): String {

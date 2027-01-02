@@ -77,12 +77,16 @@ class LongLectureDeviceTest {
         compose.onAllNodes(line(text)).fetchSemanticsNodes().isNotEmpty()
     }
 
+    private var pssBefore = 0L
+
     private fun memory(step: String) {
         repeat(2) { Runtime.getRuntime().gc() }
         val info = Debug.MemoryInfo().also(Debug::getMemoryInfo)
         val heap = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1_048_576
         steps["$step java heap MB"] = heap
-        steps["$step total PSS MB"] = info.totalPss / 1_024L
+        // An earlier test can leave a speech model loaded, so count only what the lecture adds.
+        if (step == "before") pssBefore = info.totalPss / 1_024L
+        steps["$step added PSS MB"] = info.totalPss / 1_024L - pssBefore
         instrumentation.sendStatus(2, Bundle().apply { putString("longlecture", "$step: java heap $heap MB, total PSS ${info.totalPss / 1_024} MB") })
     }
 
@@ -101,9 +105,9 @@ class LongLectureDeviceTest {
             "open java heap MB" to 64L,
             "end java heap MB" to 64L,
             "after java heap MB" to 64L,
-            "open total PSS MB" to 1_000L,
-            "end total PSS MB" to 1_000L,
-            "after total PSS MB" to 1_000L,
+            "open added PSS MB" to 150L,
+            "end added PSS MB" to 150L,
+            "after added PSS MB" to 150L,
         )
     }
 

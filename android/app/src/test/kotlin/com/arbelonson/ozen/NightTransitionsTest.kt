@@ -65,9 +65,10 @@ class NightTransitionsTest {
         history.dismiss()
         val restored = NightHistory().apply { restore(history.save()) }
         assertEquals(emptyList(), restored.refresh(battery))
-        assertEquals(listOf(Battery, DoNotDisturb), restored.refresh(both))
+        assertEquals(listOf(DoNotDisturb), restored.refresh(both))
         val open = NightHistory().apply { restore(restored.save()) }
-        assertEquals(listOf(Battery), open.refresh(battery))
+        assertEquals(listOf(DoNotDisturb), open.refresh(both))
+        assertEquals(emptyList(), open.refresh(battery))
         open.dismiss()
         open.nightStart(false)
         assertEquals(listOf(Battery), open.refresh(battery))

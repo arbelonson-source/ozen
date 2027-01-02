@@ -19,7 +19,7 @@ internal class NightHistory {
         seen.addAll(open - visible.keys)
         seen.retainAll(check.active)
         open.retainAll(visible.keys)
-        if (visible.keys.any { it !in seen && it !in open }) open.addAll(visible.keys)
+        open.addAll(visible.keys - seen)
         return visible.filterKeys { it in open }.values.distinct()
     }
 
