@@ -32,15 +32,14 @@ struct AwayAlertsBlockedBanner: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("awayAlertsBlockedBanner")
             Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .frame(width: 44, height: 44)
+                Text(tr("סגירה", "Close"))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(tr("סגירה", "Close"))
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .buttonStyle(OzenButtonStyle(kind: .grey, labelColor: OzenPalette.amber))
         .onAppear { if claim() { Announcement.post(AwayAlertsNotice.detail(for: reach)) } }
     }
 }

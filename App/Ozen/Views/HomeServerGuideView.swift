@@ -47,11 +47,6 @@ struct HomeServerGuideView: View {
                 ForEach(Self.steps) { step in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            if !dynamicTypeSize.isAccessibilitySize {
-                                Image(systemName: step.systemImage)
-                                    .foregroundStyle(.tint)
-                                    .accessibilityHidden(true)
-                            }
                             Text("\(step.id). \(step.title)")
                                 .font(.title3.weight(.semibold))
                                 .accessibilityAddTraits(.isHeader)
@@ -99,7 +94,7 @@ private struct SetupDownloadLinks: View {
             ShareLink(item: url) {
                 HomeServerActionLabel(title: tr("שליחת קישור ההורדה", "Send the download link"), systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(OzenButtonStyle(kind: .grey))
             .accessibilityIdentifier("shareSetupLink")
             Button {
                 PrivateClipboard.copy(url.absoluteString)
@@ -108,7 +103,7 @@ private struct SetupDownloadLinks: View {
             } label: {
                 HomeServerActionLabel(title: title, systemImage: copyID == nil ? "doc.on.doc" : "checkmark")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(OzenButtonStyle())
             .accessibilityLabel("\(title) · \(url.lastPathComponent)")
             .accessibilityIdentifier("copySetupLink")
             .task(id: copyID) {
@@ -132,10 +127,6 @@ struct HomeServerActionLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                Image(systemName: systemImage)
-                    .accessibilityHidden(true)
-            }
             Text(title)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.leading)

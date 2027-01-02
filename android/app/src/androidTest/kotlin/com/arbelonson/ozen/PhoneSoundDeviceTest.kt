@@ -220,6 +220,11 @@ class PhoneSoundDeviceTest {
         compose.onNodeWithText(PhoneSound.chooseAgain).assertIsDisplayed().assertHasClickAction().performClick()
         choosePhoneSound(openPicker = false)
         val audio = app.captions.audio
+        // Sound alerts alone release the model. Give the second load the
+        // same budget as the first, then check the recorder separately.
+        assertWithin(90_000, { "captions never resumed: ${app.captions.pipeline.phase}" }) {
+            app.captions.pipeline.phase.isListening
+        }
         assertTrue("playback never reached the recorder", within(10_000) { audio.capturingPlayback })
         toneForTwoSeconds()
         compose.runOnUiThread { app.captions.listenForSoundsOnly() }
@@ -237,6 +242,10 @@ class PhoneSoundDeviceTest {
 
     private fun choosePhoneSound(openPicker: Boolean = true) {
         if (openPicker) {
+            // A slow start can outlast the toolbar. Reveal it just as a listener would.
+            if (compose.onAllNodesWithText("Show the buttons").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithContentDescription("Show the buttons").performClick()
+            }
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithContentDescription("Choose microphone").performClick()
         }

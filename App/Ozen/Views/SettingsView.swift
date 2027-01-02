@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var confirmingDamagedCopyDelete = false
     @State private var deletingDamagedCopy = false
     @State private var damagedCopyDeleteFailed = false
+    @State private var showingMicPicker = false
     @State private var showingEnrollment = false
     @State private var showingRecordingImporter = false
     /// The clear question on screen, as it was asked: it says where the
@@ -80,6 +81,7 @@ struct SettingsView: View {
     @AccessibilityFocusState private var sectionFocus: SettingsSection?
 
     private enum EntryField { case address, code, cloudKey }
+    @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -102,7 +104,7 @@ struct SettingsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
+        .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
     }
@@ -121,7 +123,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var busyIndicator: some View {
         if reduceMotion {
-            Image(systemName: "hourglass")
+            Text(tr("רק רגע", "Just a moment"))
         } else {
             ProgressView()
         }
@@ -160,6 +162,7 @@ struct SettingsView: View {
                 maintenanceSection.id(SettingsSection.maintenance)
                 aboutSection.id(SettingsSection.about)
             }
+            .ozenRows()
             .headerProminence(.increased)
             .accessibilityIdentifier("settingsScreen")
             .asksBeforeSwitchingModel($pendingBetterModel, viewModel: viewModel)
@@ -233,10 +236,24 @@ struct SettingsView: View {
             .navigationTitle(tr("הגדרות", "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(tr("הגדרות", "Settings"))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("סגירה", "Close"), action: close)
+                        .buttonStyle(OzenButtonStyle(kind: .toolbar))
+                        .fixedSize()
                         .keyboardShortcut(.cancelAction)
                 }
+            }
+            .sheet(isPresented: $showingMicPicker) {
+                MicPickerView(viewModel: viewModel)
+                    .alertOverlay(for: viewModel)
+                    .pageSized()
             }
             .sheet(isPresented: $showingEnrollment) {
                 SpeakerEnrollmentView(viewModel: viewModel)
@@ -334,7 +351,7 @@ struct SettingsView: View {
 
     private var helperSettingsNote: some View {
         Section {
-            Label(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"), systemImage: "wrench.and.screwdriver")
+            Text(tr("ההגדרות מכאן והלאה מיועדות למי שהגדיר את הטלפון", "The settings from here on are for whoever set up the phone"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -375,7 +392,7 @@ struct SettingsView: View {
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(Self.engineSummary(kind, spokenLanguage: viewModel.settings.spokenLanguage))
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .tag(kind)
@@ -425,6 +442,7 @@ struct SettingsView: View {
             } label: {
                 SettingsValueLabel(title: tr("מודל", "Model"), value: currentModelLabel)
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("modelManagerRow")
             if viewModel.settings.runsWeakerModel, let recommended = WhisperModelCatalog.option(for: viewModel.settings.recommendedWhisperVariant) {
@@ -433,10 +451,9 @@ struct SettingsView: View {
                         if await viewModel.acceptBetterModelOffer() { pendingBetterModel = recommended }
                     }
                 } label: {
-                    Label(viewModel.settings.spokenLanguage == .hebrew
+                    Text(viewModel.settings.spokenLanguage == .hebrew
                           ? tr("המודל הזה טועה בהרבה מילים בעברית. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model gets many Hebrew words wrong. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"])
-                          : tr("המודל הזה אומן לעברית בלבד. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model was trained for Hebrew only. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"]),
-                          systemImage: "sparkles")
+                          : tr("המודל הזה אומן לעברית בלבד. הקישו כדי לעבור למודל ״\u{2068}%1\u{2069}״, %2", "This model was trained for Hebrew only. Tap to switch to %1, %2", args: ["\(recommended.displayName)", "\(recommended.sizeLabel)"]))
                 }
                 .accessibilityIdentifier("switchToRecommendedModel")
             }
@@ -530,10 +547,12 @@ struct SettingsView: View {
                         .pickerStyle(.inline)
                         .labelsHidden()
                 }
+                .ozenRows()
                 .navigationTitle(title)
             } label: {
                 SettingsValueLabel(title: title, value: value)
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
         } else {
             picker
@@ -558,7 +577,7 @@ struct SettingsView: View {
             .onAppear { hasCloudKey = CloudKeyStore.hasKey(for: viewModel.settings.cloudProvider) }
             .task(id: viewModel.settings.cloudProvider) { await checkSavedKeyIfUnchecked() }
             if !viewModel.settings.cloudProvider.covers(languageCode: viewModel.settings.languageCode) {
-                Label(tr("השירות הזה לא מתמלל את השפה שמדברים בה. בחרו שירות אחר.", "This service can’t caption the language being spoken. Choose another service."), systemImage: "exclamationmark.triangle.fill")
+                Text(tr("השירות הזה לא מתמלל את השפה שמדברים בה. בחרו שירות אחר.", "This service can’t caption the language being spoken. Choose another service."))
                     .foregroundStyle(.readable(.red))
             }
             // A refused key isn't shown as a green "saved" with the refusal
@@ -567,13 +586,13 @@ struct SettingsView: View {
                 if let cloudKeyCheck, cloudKeyCheck.refusesKey {
                     cloudKeyCheckLabel(cloudKeyCheck)
                 } else {
-                    Label(tr("מפתח שמור בטלפון", "Key saved on the phone"), systemImage: "key.fill")
-                        .foregroundStyle(.readable(.green))
+                    Text(tr("מפתח שמור בטלפון", "Key saved on the phone"))
+                        .foregroundStyle(.primary)
                 }
             } else {
                 Text(tr("המפתח הוא קוד ארוך שמקבלים באתר של %1 אחרי שפותחים שם חשבון.", "A key is a long code you get from the %1 website after opening an account there.", args: ["\(viewModel.settings.cloudProvider.name)"]))
                 Link(destination: viewModel.settings.cloudProvider.keyPage) {
-                    Label(tr("פתיחת האתר של %1", "Open the %1 website", args: ["\(viewModel.settings.cloudProvider.name)"]), systemImage: "safari")
+                    Text(tr("פתיחת האתר של %1", "Open the %1 website", args: ["\(viewModel.settings.cloudProvider.name)"]))
                 }
             }
             SecureField(hasCloudKey ? tr("מפתח חדש במקום השמור", "New key instead of the saved one") : tr("הדביקו כאן את המפתח של %1", "Paste your %1 key here", args: ["\(viewModel.settings.cloudProvider.name)"]), text: $cloudKeyDraft)
@@ -587,7 +606,7 @@ struct SettingsView: View {
                 Button(tr("שמירת המפתח", "Save key"), action: askCloudConsent)
             }
             if cloudKeySaveFailed {
-                Label(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."), systemImage: "exclamationmark.triangle.fill")
+                Text(tr("המפתח לא נשמר. נסו שוב.", "The key wasn’t saved. Try again."))
                     .foregroundStyle(.readable(.red))
             }
             if let cloudKeyCheck, !cloudKeyCheck.refusesKey {
@@ -655,20 +674,18 @@ struct SettingsView: View {
             NavigationLink {
                 HomeServerGuideView()
             } label: {
-                Label(tr("איך מכינים את המחשב בבית", "How to set up the home computer"), systemImage: "questionmark.circle")
+                Text(tr("איך מכינים את המחשב בבית", "How to set up the home computer"))
             }
+            .ozenRowLabel()
             .accessibilityIdentifier("homeServerGuideRow")
             if viewModel.homeServerOutOfDate {
-                Label {
+                Group {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(HomeServerUpdateNotice.title())
                             .foregroundStyle(.readable(.orange))
                         Text(HomeServerUpdateNotice.detail())
                             .font(.footnote)
                     }
-                } icon: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(.readable(.orange))
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("homeServerUpdateNote")
@@ -693,20 +710,20 @@ struct SettingsView: View {
                 Button(tr("שמירת הכתובת", "Save address"), action: saveHomeServerAddressAndSay)
             }
             if HomeServer.needsEncryptedAddress(homeServerAddressDraft) {
-                Label(tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://"), systemImage: "exclamationmark.triangle.fill")
+                Text(tr("מחוץ לרשת הביתית צריך להשתמש בכתובת שמתחילה ב־wss://", "Outside the home network, use the address that starts with wss://"))
                     .foregroundStyle(.readable(.orange))
             } else if !homeServerAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, HomeServer.url(from: homeServerAddressDraft) == nil {
-                Label(tr("הכתובת לא נראית תקינה", "That address doesn’t look right"), systemImage: "exclamationmark.triangle.fill")
+                Text(tr("הכתובת לא נראית תקינה", "That address doesn’t look right"))
                     .foregroundStyle(.readable(.orange))
             }
             if HomeServer.linkIsNotEncrypted(address: viewModel.settings.homeServerAddress, pin: viewModel.settings.homeServerCertificatePin) {
-                Label(HomeServer.linkNotEncryptedText(), systemImage: "lock.open.fill")
+                Text(HomeServer.linkNotEncryptedText())
                     .foregroundStyle(.readable(.orange))
                     .accessibilityIdentifier("homeServerNotEncryptedNote")
             }
             if hasHomeServerCode {
-                Label(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"), systemImage: "key.fill")
-                    .foregroundStyle(.readable(.green))
+                Text(tr("קוד צימוד שמור בטלפון", "Pairing code saved on the phone"))
+                    .foregroundStyle(.primary)
             }
             let codeFieldName = hasHomeServerCode ? tr("קוד חדש במקום השמור", "New code instead of the saved one") : tr("קוד הצימוד מהמחשב", "The pairing code from the computer")
             SecureField(codeFieldName, text: $homeServerCodeDraft)
@@ -721,11 +738,11 @@ struct SettingsView: View {
                 Button(tr("שמירת הקוד", "Save code"), action: saveHomeServerCodeAndSay)
             }
             if homeServerAddressNotKept {
-                Label(SavingTroubleNotice.title + ". " + tr("הכתובת לא נשמרה בטלפון.", "The address wasn’t kept on the phone."), systemImage: "exclamationmark.triangle.fill")
+                Text(SavingTroubleNotice.title + ". " + tr("הכתובת לא נשמרה בטלפון.", "The address wasn’t kept on the phone."))
                     .foregroundStyle(.readable(.red))
             }
             if homeServerCodeSaveFailed {
-                Label(Self.homeServerCodeNotSavedText(), systemImage: "exclamationmark.triangle.fill")
+                Text(Self.homeServerCodeNotSavedText())
                     .foregroundStyle(.readable(.red))
             }
             if hasHomeServerCode || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -803,7 +820,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("homeServerBeamSlider")
                 sliderEnds(tr("מהיר יותר", "Faster"), tr("מדויק יותר", "More accurate"))
                 Text(tr("ההבדל בזמן ההמתנה קטן מאוד, חלקיק שנייה. עדיף להשאיר על 5, אלא אם אתם יודעים מה אתם עושים.", "The difference in waiting time is very small, a fraction of a second. Leave it at 5 unless you know what you’re doing."))
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                 if Int(viewModel.homeServerBeam) != AppSettings.default.homeServerBeam {
                     Button(tr("חזרה להגדרה הרגילה", "Back to the usual setting")) {
@@ -861,22 +878,22 @@ struct SettingsView: View {
         let text = Self.homeServerCheckText(check, address: viewModel.settings.homeServerAddress, language: viewModel.settings.spokenLanguage)
         switch check {
         case .connected:
-            Label(text, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.readable(.green))
+            Text(text)
+                .foregroundStyle(.primary)
         case .codeRefused, .pairingChanged, .declined:
-            Label(text, systemImage: "key.slash")
+            Text(text)
                 .foregroundStyle(.readable(.red))
         case .unreachable:
-            Label(text, systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+            Text(text)
                 .foregroundStyle(.readable(.orange))
         case .notSetUp:
-            Label(text, systemImage: "questionmark.circle")
+            Text(text)
                 .foregroundStyle(.secondary)
         case .needsEncryptedAddress:
-            Label(text, systemImage: "exclamationmark.triangle.fill")
+            Text(text)
                 .foregroundStyle(.readable(.orange))
         case .answeredWrongly, .busy, .secureMismatch, .languageNotCovered:
-            Label(text, systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+            Text(text)
                 .foregroundStyle(.readable(.orange))
         }
     }
@@ -1104,16 +1121,16 @@ struct SettingsView: View {
     private func cloudKeyCheckLabel(_ result: CloudKeyCheck) -> some View {
         switch result {
         case .accepted:
-            Label(result.message, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.readable(.green))
+            Text(result.message)
+                .foregroundStyle(.primary)
         case .rejected:
-            Label(result.message, systemImage: "xmark.octagon.fill")
+            Text(result.message)
                 .foregroundStyle(.readable(.red))
         case .noCredit:
-            Label(result.message, systemImage: "exclamationmark.triangle.fill")
+            Text(result.message)
                 .foregroundStyle(.readable(.orange))
         case .unreachable:
-            Label(result.message, systemImage: "wifi.exclamationmark")
+            Text(result.message)
                 .foregroundStyle(.readable(.orange))
         }
     }
@@ -1193,8 +1210,44 @@ struct SettingsView: View {
 
     private var displaySection: some View {
         Section {
+            let input = viewModel.selectedInput
+            let microphone = input?.portType == .builtInMic ? nil : input?.portName
+            let value = microphone ?? tr("הטלפון", "This phone")
+            Button {
+                showingMicPicker = true
+            } label: {
+                HStack(spacing: 8) {
+                    LabeledContent {
+                        Text(value)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        Text(tr("מיקרופון", "Microphone"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.bold())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityLabel(spokenButton(tr("מיקרופון", "Microphone"), tr("בחירת מיקרופון", "Choose microphone")))
+            .accessibilityValue(input?.portName ?? value)
+            .accessibilityShowsLargeContentViewer()
+            .accessibilityIdentifier("micPickerButton")
             CaptionSizeControl(viewModel: viewModel, identifier: "settingsTextSize")
             SettingsThemePicker(selection: $viewModel.display.theme)
+            Toggle(isOn: systemContrast == .increased ? .constant(true) : $viewModel.display.highContrastButtons) {
+                Text(tr("כפתורים בניגודיות גבוהה", "High-contrast buttons"))
+                if systemContrast == .increased {
+                    Text(tr("מופעל בהגדרות הניגודיות של הטלפון", "Enabled by the phone’s contrast setting"))
+                }
+            }
+            .disabled(systemContrast == .increased)
+            .accessibilityIdentifier("highContrastButtons")
             Toggle(tr("טקסט מודגש", "Bold text"), isOn: $viewModel.display.boldText)
             Toggle(tr("הדגשת מספרים (שעות, כמויות ומספרי טלפון)", "Bold numbers (times, amounts, phone numbers)"), isOn: $viewModel.display.emphasizeNumbers)
         } header: {
@@ -1206,13 +1259,14 @@ struct SettingsView: View {
     private var displayOptionsSection: some View {
         Section {
             Toggle(tr("הצגת שמות הדוברים", "Show speaker names"), isOn: $viewModel.display.showSpeakerNames)
+            Toggle(tr("צבע לכל דובר", "A color for each speaker"), isOn: $viewModel.display.colorEachSpeaker)
             Toggle(tr("המסך לא נכבה בזמן ההאזנה", "Screen doesn’t turn off while listening"), isOn: $viewModel.display.keepScreenAwake)
             // The Hebrew says "while listening", as the row above does: in
             // "while captions are running", "while the captions" is one
             // ten-letter Hebrew word, and it broke before its last letter
             // beside the switch at the largest sizes on a 375-point phone.
             Toggle(tr("הסתרת הכפתורים בזמן ההאזנה", "Hide the buttons while captions are running"), isOn: $viewModel.display.autoHideControls)
-            Toggle(tr("סימן שאלה ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "Question mark next to lines the engine isn’t sure about, and dots under the doubtful words"), isOn: $viewModel.display.markUncertainLines)
+            Toggle(tr("״לא ברור״ ליד שורות שהמנוע לא בטוח בהן, ונקודות מתחת למילים שבספק", "“Unclear” next to lines the engine isn’t sure about, and dots under the doubtful words"), isOn: $viewModel.display.markUncertainLines)
             if viewModel.display.markUncertainLines, viewModel.settings.engine == .cloud {
                 Text(tr("התמלול בענן לא מדווח כמה הוא בטוח, ולכן כשמשתמשים בו, שום דבר לא מסומן.", "Cloud transcription doesn’t report how sure it is, so with it nothing is marked."))
                     .font(.footnote)
@@ -1224,7 +1278,7 @@ struct SettingsView: View {
             }
             Toggle(tr("VoiceOver מקריא שורות חדשות", "VoiceOver reads new lines aloud"), isOn: $viewModel.display.announceNewLines)
         } footer: {
-            Text(tr("סימן שאלה ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים בצבע אחר, כדי שלא יתפספסו. הקשה על סימן השאלה, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "A question mark next to a line means it may not have been heard correctly. Numbers like the time, a pill count, or a phone number are highlighted in another color so they aren’t missed. Tap the question mark, or press and hold any line, to ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
+            Text(tr("״לא ברור״ ליד שורה אומר שייתכן שהיא לא נשמעה נכון. מספרים כמו שעה, כמות כדורים או מספר טלפון מודגשים, כדי שלא יתפספסו. הקשה על ״לא ברור״, או לחיצה ארוכה על כל שורה, מאפשרת לבקש שיחזרו עליה. כש־VoiceOver פועל, כל שורה שהסתיימה מוקראת או נשלחת לצג ברייל מעצמה. אחרי רבע שעה בלי דיבור המסך ננעל כרגיל, והכתוביות וההתראות ממשיכות. כשהכתוביות פועלות לבד, הכפתורים שבתחתית נעלמים אחרי כמה שניות כדי לא להסתיר את השורה החדשה; נגיעה במסך מחזירה אותם. השורות האחרונות מופיעות גם במסך הנעילה, בלי לפתוח את הנעילה, ולכן כל מי שמסתכל בטלפון יכול לקרוא אותן.", "“Unclear” means a line may not have been heard correctly. Numbers like the time, a pill count, or a phone number are in bold so they aren’t missed. Tap “Unclear”, or press and hold any line, to ask for it to be repeated. When VoiceOver is on, every finished line is read aloud or sent to a braille display on its own. After a quarter hour without speech the screen locks as usual, and captions and alerts keep going. While captions are running on their own, the buttons at the bottom drop away after a few seconds so they don’t hide the new line; touching the screen brings them back. The last lines also appear on the lock screen without unlocking the phone; anyone looking at the phone can read them."))
         }
         .task(id: scenePhase) {
             // Again on coming back from the Settings app, as for notifications.
@@ -1235,7 +1289,7 @@ struct SettingsView: View {
 
     private var lockScreenBlockedNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(tr("האפשרות ״פעילויות בזמן אמת״ כבויה עבור אוזן בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Live Activities are turned off for Ozen in the phone’s settings, so captions won’t appear on the lock screen."), systemImage: "lock.slash.fill")
+            Text(tr("האפשרות ״פעילויות בזמן אמת״ כבויה עבור אוזן בהגדרות הטלפון, ולכן הכתוביות לא יופיעו במסך הנעילה.", "Live Activities are turned off for Ozen in the phone’s settings, so captions won’t appear on the lock screen."))
                 .foregroundStyle(.readable(.red))
             Button(tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")) {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -1252,29 +1306,27 @@ struct SettingsView: View {
             NavigationLink {
                 KeywordAlertsView(viewModel: viewModel)
             } label: {
-                Label {
+                Group {
                     SettingsValueLabel(
                         title: tr("מילים חשובות", "Important words"),
                         value: viewModel.keywordAlerts.isEmpty ? tr("אין", "None") : "\(viewModel.keywordAlerts.filter(\.isEnabled).count)"
                     )
-                } icon: {
-                    Image(systemName: "text.badge.star")
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("keywordAlertsRow")
             NavigationLink {
                 SoundAlertsView(viewModel: viewModel)
             } label: {
-                Label {
+                Group {
                     SettingsValueLabel(
                         title: tr("צלילים בבית", "Sounds at home"),
                         value: viewModel.soundAlertPreferences.isEnabled ? SoundAlertsView.floorName(viewModel.soundAlertPreferences.minimumImportance) : tr("כבוי", "Off")
                     )
-                } icon: {
-                    Image(systemName: "bell.badge")
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("soundAlertsRow")
             Toggle(isOn: Binding(
@@ -1291,22 +1343,22 @@ struct SettingsView: View {
                     }
                 }
             )) {
-                Label(tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"), systemImage: "iphone.radiowaves.left.and.right")
+                Text(tr("התראה בטלפון כשהמסך כבוי", "Alert on phone when the screen is off"))
             }
             if viewModel.notifyWhenInBackground && !notificationsBlocked {
                 LockScreenTestButton(onDenied: { notificationsBlocked = true })
             }
             if viewModel.notifyWhenInBackground && notificationsBlocked {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(blockedText, systemImage: "bell.slash.fill")
-                        .foregroundStyle(.secondary)
+                    Text(blockedText)
+                        .foregroundStyle(OzenPalette.amber)
                     openNotificationSettingsButton
                 }
             }
             if viewModel.notifyWhenInBackground, !notificationsBlocked, let notificationReach, notificationReach.limitedDelivery {
                 let warning = AwayAlertsNotice.detail(for: notificationReach)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(warning, systemImage: "bell.badge.slash")
+                    Text(warning)
                         .foregroundStyle(.readable(.orange))
                         .announcingEachChange(of: warning, alsoWhenFirstShown: true)
                     openNotificationSettingsButton
@@ -1321,7 +1373,7 @@ struct SettingsView: View {
                         viewModel.quietHours = hours
                     }
                 )) {
-                    Label(tr("שעות שקט", "Quiet hours"), systemImage: "moon.zzz")
+                    Text(tr("שעות שקט", "Quiet hours"))
                 }
                 .accessibilityIdentifier("quietHoursToggle")
                 if viewModel.quietHours.isEnabled {
@@ -1412,7 +1464,7 @@ struct SettingsView: View {
             Button {
                 viewModel.speak(Self.voiceSample)
             } label: {
-                Label(tr("השמעת דוגמה", "Play a sample"), systemImage: "speaker.wave.2")
+                Text(tr("השמעת דוגמה", "Play a sample"))
             }
             // Without a voice for the app's language the sample is never
             // said; the line below says what to install.
@@ -1440,8 +1492,9 @@ struct SettingsView: View {
             NavigationLink {
                 HistoryView(viewModel: viewModel)
             } label: {
-                Label(tr("שיחות קודמות", "Previous conversations"), systemImage: "clock.arrow.circlepath")
+                Text(tr("שיחות קודמות", "Previous conversations"))
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("historyRow")
         } header: {
@@ -1458,15 +1511,14 @@ struct SettingsView: View {
             NavigationLink {
                 VocabularyView(viewModel: viewModel)
             } label: {
-                Label {
+                Group {
                     SettingsValueLabel(
                         title: SettingsSection.vocabulary.title,
                         value: viewModel.vocabulary.isEmpty ? tr("הרשימה ריקה", "Empty") : "\(viewModel.vocabulary.count)"
                     )
-                } icon: {
-                    Image(systemName: SettingsSection.vocabulary.symbol)
                 }
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("vocabularyRow")
             .accessibilityAddTraits(.isHeader)
@@ -1534,7 +1586,7 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(speaker.name, systemImage: "person.wave.2")
+                        Text(speaker.name)
                         if let recordingNote {
                             Text(recordingNote)
                                 .font(.footnote)
@@ -1543,14 +1595,12 @@ struct SettingsView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Image(systemName: "pencil")
+                    Text(tr("עריכה", "Edit"))
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .foregroundStyle(.primary)
             .accessibilityHint(tr("הקישו כדי לשנות את השם", "Tap to change the name"))
 
@@ -1572,7 +1622,7 @@ struct SettingsView: View {
             Button {
                 pendingSpeakerRemoval = speaker.name
             } label: {
-                Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                Text(tr("מחיקה", "Delete"))
             }
             .tint(.red)
         }
@@ -1592,7 +1642,9 @@ struct SettingsView: View {
             Button {
                 showingEnrollment = true
             } label: {
-                Label(tr("הוספת דובר", "Add speaker"), systemImage: "plus.circle")
+                Text(tr("הוספת דובר", "Add speaker"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("addSpeakerButton")
@@ -1600,7 +1652,7 @@ struct SettingsView: View {
                 showingRecordingImporter = true
             } label: {
                 HStack {
-                    Label(tr("הוספה מהקלטות קיימות", "Add from existing recordings"), systemImage: "waveform.badge.plus")
+                    Text(tr("הוספה מהקלטות קיימות", "Add from existing recordings"))
                     if viewModel.importingRecordings {
                         Spacer()
                         busyIndicator.accessibilityHidden(true)
@@ -1624,7 +1676,7 @@ struct SettingsView: View {
         Button(role: .destructive) {
             confirmingDamagedCopyDelete = true
         } label: {
-            Label(title, systemImage: "trash")
+            Text(title)
         }
         .disabled(deletingDamagedCopy)
         .accessibilityIdentifier("deleteDamagedCopyButton")
@@ -1734,14 +1786,15 @@ struct SettingsView: View {
             NavigationLink {
                 DiagnosticsView(viewModel: viewModel)
             } label: {
-                Label(tr("אבחון", "Diagnostics"), systemImage: "stethoscope")
+                Text(tr("אבחון", "Diagnostics"))
             }
+            .ozenRowLabel()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("diagnosticsRow")
             Button {
                 confirmingWalkthrough = true
             } label: {
-                Label(tr("להציג שוב את ההסבר הראשוני", "Show the initial walkthrough again"), systemImage: "questionmark.circle")
+                Text(tr("להציג שוב את ההסבר הראשוני", "Show the initial walkthrough again"))
             }
             .confirmationDialog(tr("להציג שוב את ההסבר הראשוני?", "Show the initial walkthrough again?"), isPresented: $confirmingWalkthrough, titleVisibility: .visible) {
                 Button(tr("להציג", "Show it")) {
@@ -1754,7 +1807,7 @@ struct SettingsView: View {
             Button(role: .destructive) {
                 clearQuestion = viewModel.clearQuestion
             } label: {
-                Label(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"), systemImage: "trash")
+                Text(tr("ניקוי הכתוביות מהמסך", "Clear captions from the screen"))
             }
         } header: {
             heading(.maintenance)
@@ -1776,13 +1829,13 @@ struct SettingsView: View {
                     .accessibilityElement(children: .combine)
             }
             Link(destination: Self.privacyPolicyURL) {
-                Label(tr("מדיניות הפרטיות", "Privacy policy"), systemImage: "hand.raised")
+                Text(tr("מדיניות הפרטיות", "Privacy policy"))
             }
             Link(destination: URL(string: "https://github.com/arbelonson-source/ozen")!) {
-                Label(tr("קוד המקור ב־GitHub", "Source code on GitHub"), systemImage: "chevron.left.forwardslash.chevron.right")
+                Text(tr("קוד המקור ב־GitHub", "Source code on GitHub"))
             }
             Link(destination: URL(string: "https://github.com/argmaxinc/argmax-oss-swift")!) {
-                Label(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"), systemImage: "shippingbox")
+                Text(tr("WhisperKit (MIT) — מנוע Whisper", "WhisperKit (MIT) — Whisper engine"))
             }
             LicenseLink()
         } header: {
@@ -1917,11 +1970,8 @@ struct CaptionSizeControl: View {
                 step: 2
             ) {
                 Text(tr("גודל טקסט", "Text size"))
-            } minimumValueLabel: {
-                Image(systemName: "textformat.size.smaller")
-            } maximumValueLabel: {
-                Image(systemName: "textformat.size.larger")
             }
+            .tint(.primary)
             .accessibilityValue(SliderSpeech.textSize(viewModel.display.fontSize, in: Localization.language))
             .accessibilityHint(SliderSpeech.textSizeHint(in: Localization.language))
             .accessibilityIdentifier(identifier)
@@ -1932,6 +1982,7 @@ struct CaptionSizeControl: View {
                 Button(tr("חזרה לגודל הרגיל", "Back to the usual size")) {
                     viewModel.display.fontSizeChosen = false
                 }
+                .buttonStyle(OzenButtonStyle())
                 .accessibilityIdentifier("resetFontSizeButton")
             }
             // With a number in it, so the number switch below shows
@@ -1941,22 +1992,15 @@ struct CaptionSizeControl: View {
                 emphasizingNumbers: viewModel.display.emphasizeNumbers,
                 languageCode: Localization.language.speechVoiceCode,
                 size: viewModel.display.fontSize,
-                numberColor: previewTheme.numberText,
-                boxingNumbers: previewTheme.boxesNumbers
+                numberColor: nil
             )
                 .font(.system(size: viewModel.display.fontSize, weight: viewModel.display.boldText ? .bold : .medium))
-                .boxingNumbers(previewTheme.boxesNumbers, color: previewTheme.numberText, fontSize: viewModel.display.fontSize)
                 .multilineTextAlignment(.leading)
                 .lineSpacing(viewModel.display.fontSize * 0.15)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(previewTheme.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.75 : 0.22))
-                        .allowsHitTesting(false)
-                }
                 .foregroundStyle(previewTheme.text)
         }
     }

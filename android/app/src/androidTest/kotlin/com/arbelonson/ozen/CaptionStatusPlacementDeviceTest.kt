@@ -1,6 +1,7 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -185,5 +186,29 @@ class CaptionStatusPlacementDeviceTest {
         compose.onNodeWithText(say).assertIsDisplayed()
         compose.onNodeWithText(stop).assertDoesNotExist()
         assertEquals(before, bounds())
+    }
+
+    @Test
+    fun sidewaysStatusSpeaksTheFullExternalMicrophoneAtDoubleSize() {
+        val name = "Conference room microphone on the far side of the table"
+        compose.runOnUiThread {
+            Localization.language = UILanguage.English
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                    OzenTheme(dark = true) {
+                        Box(Modifier.width(640.dp)) {
+                            StatusLine(
+                                PhasePresentation(PipelinePhase.Listening, null, false, null),
+                                CaptionTheme.of(Theme.Dark, true), true,
+                                AudioInputDescriptor("usb", name, AudioPortType.Usb),
+                                sideways = true, tools = { CaptionToolbar(false, true, {}, {}, {}, {}) },
+                            ) {}
+                        }
+                    }
+                }
+            }
+        }
+        val status = compose.onNodeWithTag(STATUS_STATE).fetchSemanticsNode().config
+        assertEquals(name, status.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.StateDescription))
     }
 }

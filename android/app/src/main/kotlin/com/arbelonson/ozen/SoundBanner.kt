@@ -90,7 +90,7 @@ internal fun MissedSoundBanner(missed: MissedSound, bannerRoom: Dp = Dp.Infinity
     NoticeBanner(
         soundTone(missed.alert.event.importance),
         missed.alert.displayName,
-        listOfNotNull(if (critical) missed.at else note, missed.alert.explanation).joinToString("\n"),
+        listOfNotNull(note, missed.alert.explanation).joinToString("\n"),
         Modifier
             .testTag(MISSED_SOUND)
             .dismissSound(onDismiss)

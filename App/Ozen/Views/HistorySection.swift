@@ -23,6 +23,7 @@ struct HistorySection<Content: View, Footer: View>: View {
                 } label: {
                     Text(title)
                         .font(.headline)
+                        .ozenRowLabel()
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: 44)
                         .accessibilityAddTraits(showsHeading ? .isHeader : [])

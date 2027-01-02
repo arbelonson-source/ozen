@@ -418,9 +418,19 @@ class LargestTextCaptionScreenDeviceTest {
                 CaptionState.missedSound(MissedSound(SoundAlert(event = alarm, confidence = 1.0, timestamp = 0.0), "14:05"))
             }
             compose.waitForIdle()
-            for (label in listOf(alarm.name, "14:05")) {
-                val node = compose.onNode(hasText(label), useUnmergedTree = true).fetchSemanticsNode()
-                assertTrue("$language clipped $label: ${node.boundsInRoot}", wholly(node))
+            val title = compose.onNode(hasText(alarm.name), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$language clipped ${alarm.name}: ${title.boundsInRoot}", wholly(title))
+            val note = missedSoundNote("14:05")
+            val node = compose.onNode(hasText(note), useUnmergedTree = true).fetchSemanticsNode()
+            val layout = requireNotNull(layoutOf(node))
+            val start = note.indexOf("14:05")
+            assertTrue(start >= 0 && !layout.hasVisualOverflow)
+            for (offset in start until start + 5) {
+                val glyph = layout.getBoundingBox(offset).translate(node.positionInRoot)
+                val visible = node.boundsInRoot
+                assertTrue("$language clipped time $glyph in $visible",
+                    glyph.top >= visible.top && glyph.bottom <= visible.bottom &&
+                        glyph.left >= visible.left && glyph.right <= visible.right)
             }
         }
     }

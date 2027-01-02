@@ -82,7 +82,7 @@ struct StarredLinesView: View {
                     ProgressView(waiting)
                 }
             } else if content.sections.isEmpty {
-                ContentUnavailableView(tr("אין שורות מסומנות", "No starred lines"), systemImage: "star", description: Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")))
+                ContentUnavailableView { Text(tr("אין שורות מסומנות", "No starred lines")) } description: { Text(tr("לחיצה ארוכה על שורה בזמן השיחה מסמנת אותה כחשובה.", "Press and hold a line during the conversation to mark it as important.")) }
             } else {
                 List {
                     ForEach(content.sections) { section in
@@ -97,6 +97,7 @@ struct StarredLinesView: View {
                                 } label: {
                                     caption(line, slots: section.slots)
                                 }
+                                .ozenRowLabel()
                                 .accessibilityHint(tr("מעבר לשורה בשיחה", "Jump to this line in the conversation"))
                                 .contextMenu {
                                     copyButton(line.segment.text)
@@ -126,8 +127,9 @@ struct StarredLinesView: View {
                         subject: Text(subject),
                         preview: SharePreview(subject)
                     ) {
-                        Label(tr("שיתוף", "Share"), systemImage: "square.and.arrow.up")
+                        Text(tr("שיתוף", "Share"))
                     }
+                    .buttonStyle(OzenButtonStyle(kind: .toolbar))
                 }
             }
         }
@@ -161,7 +163,7 @@ struct StarredLinesView: View {
         Button {
             PrivateClipboard.copy(CaptionLayout.copiedText(text))
         } label: {
-            Label(tr("העתקה", "Copy"), systemImage: "doc.on.doc")
+            Text(tr("העתקה", "Copy"))
         }
     }
 
@@ -196,14 +198,14 @@ struct StarredLinesView: View {
                 content.remove(line)
             }
             if viewModel.toggleStarInHistory(sessionID: line.sessionID, segmentID: line.id, to: false) {
-                Announcement.post(tr("הסימון הוסר", "Star removed"))
+                Announcement.post(tr("הסימון הוסר", "Line unstarred"))
             } else {
                 starRefused = true
             }
             onHistoryChanged()
             Task { await load() }
         } label: {
-            Label(tr("הסרת הסימון", "Remove the star"), systemImage: "star.slash")
+            Text(tr("הסרת הסימון", "Unstar line"))
         }
     }
 

@@ -9,7 +9,7 @@ struct MediaVolumeNotice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(notice, systemImage: "speaker.slash.fill")
+            Text(notice)
                 .font(.footnote)
                 .foregroundStyle(.readable(.orange))
                 .fixedSize(horizontal: false, vertical: true)
@@ -48,15 +48,13 @@ struct SpeakingRouteNotice: View {
     var body: some View {
         let control = SpeakingRoute.speakerControl(pending: pending)
         VStack(alignment: .leading, spacing: 4) {
-            Label(notice, systemImage: "headphones")
+            Text(notice)
                 .font(.footnote)
                 .foregroundStyle(.readable(.orange))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("speakingRouteNotice")
             Button(action: useSpeaker) {
                 HStack {
-                    Image(systemName: pending ? "clock" : "circle")
-                        .accessibilityHidden(true)
                     Text(control.label)
                         .fixedSize(horizontal: false, vertical: true)
                 }

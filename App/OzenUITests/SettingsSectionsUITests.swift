@@ -19,8 +19,8 @@ extension OzenScreenshotUITests {
 
     func testSettingsSectionsJumpToAlertsAndBackAtLargestText() throws {
         for (language, menuTitle, alerts, display) in [
-            ("english", "Settings sections", "Alerts", "Display"),
-            ("hebrew", "חלקי ההגדרות", "התראות", "תצוגה"),
+            ("english", "Menu, Settings sections", "Alerts", "Display"),
+            ("hebrew", "תפריט, חלקי ההגדרות", "התראות", "תצוגה"),
         ] {
             let app = XCUIApplication()
             app.launchArguments = [
@@ -44,6 +44,21 @@ extension OzenScreenshotUITests {
             try jumpToSettingsSection(alerts, in: app, row: words, picture: "\(language)-settings-jump-alerts")
             try jumpToSettingsSection(display, in: app, row: size, picture: "\(language)-settings-jump-display")
         }
+    }
+
+    func testAddSpeakerRespondsAtFarEndOfRow() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshots", "english", "-uiTestPaused", "-uiTestPlainStrong"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 12))
+        settings.tap()
+        let row = app.descendants(matching: .any)["addSpeakerButton"].firstMatch
+        try jumpToSettingsSection("Saved speakers", in: app, row: row, picture: "add-speaker-row")
+        XCTAssertGreaterThan(row.frame.width, app.windows.firstMatch.frame.width * 0.65)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["speakerEnrollmentScreen"].waitForExistence(timeout: 8))
     }
 
     func testSettingsSectionsJumpToCurrentEngine() throws {

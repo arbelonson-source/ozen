@@ -93,7 +93,7 @@ internal fun CaptionWelcomeHeader(state: CaptionScreenState, look: CaptionTheme,
         CaptionWelcome.Preparing -> tr("כשהמודל יהיה מוכן, ההאזנה תתחיל אוטומטית.", "Listening starts automatically when the model is ready.")
         CaptionWelcome.Listening -> tr("כשמישהו ידבר, המילים יופיעו כאן בזמן אמת.", "When someone talks, the words will appear here in real time.")
         CaptionWelcome.Paused -> null
-        else -> tr("אפשר לבחור מיקרופון ולהחליף את מנוע התמלול בהגדרות.", "You can choose a microphone and change the transcription engine in Settings.")
+        else -> tr("בהגדרות אפשר לבחור מיקרופון ולהחליף את מנוע התמלול.", "You can choose a microphone and change the transcription engine in Settings.")
     }
     Column(
         // A short landscape window can use its extra width before scrolling.

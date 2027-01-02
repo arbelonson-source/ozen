@@ -30,6 +30,7 @@ struct ModelManagerView: View {
             phoneSection
             modelSection
         }
+        .ozenRows()
         .accessibilityIdentifier("modelManagerScreen")
         .navigationTitle(tr("מודל הדיבור בטלפון", "Speech model on the phone"))
         .navigationBarTitleDisplayMode(.inline)
@@ -75,7 +76,7 @@ struct ModelManagerView: View {
                 activityIcon("hourglass").accessibilityLabel(tr("מודלים", "Models"))
             } else {
                 if let freeBytes {
-                    Label(tr("פנוי בטלפון: %1.", "Free on the phone: %1.", args: ["\(Self.format(bytes: freeBytes))"]), systemImage: "internaldrive")
+                    Text(tr("פנוי בטלפון: %1.", "Free on the phone: %1.", args: ["\(Self.format(bytes: freeBytes))"]))
                         .font(.subheadline.weight(.medium))
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -98,7 +99,7 @@ struct ModelManagerView: View {
             Button {
                 Task { await viewModel.testThisPhone() }
             } label: {
-                Label(tr("בדיקת הטלפון הזה", "Test this phone"), systemImage: "speedometer")
+                Text(tr("בדיקת הטלפון הזה", "Test this phone"))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -150,7 +151,7 @@ struct ModelManagerView: View {
                 if await viewModel.acceptBetterModelOffer() { pendingSwitch = option }
             }
         } label: {
-            Label(offer.text, systemImage: storage == .block ? "externaldrive.badge.exclamationmark" : "arrow.triangle.swap")
+            Text(offer.text)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -210,7 +211,6 @@ struct ModelManagerView: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .disabled(storage == .block || offLimits)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -219,13 +219,12 @@ struct ModelManagerView: View {
                 deleteButton(for: option)
             }
         }
-        .listRowBackground(ModelSelectionBackground(selected: isSelected))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canDelete {
                 Button(role: .destructive) {
                     pendingDelete = option
                 } label: {
-                    Label(tr("מחיקה", "Delete"), systemImage: "trash")
+                    Text(tr("מחיקה", "Delete"))
                 }
             }
         }
@@ -235,14 +234,14 @@ struct ModelManagerView: View {
         Button(role: .destructive) {
             pendingDelete = option
         } label: {
-            Label(tr("מחיקה", "Delete"), systemImage: "trash")
+            Text(tr("מחיקה", "Delete"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.readable(.red))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(OzenButtonStyle())
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityLabel(tr("מחיקת המודל ״\u{2068}%1\u{2069}״", "Delete model “%1”", args: ["\(option.displayName)"]))
     }
@@ -275,7 +274,7 @@ struct ModelManagerView: View {
         if files.installed.contains(option.variant) {
             let actual = size.map { " " + tr("· %1 בפועל", "· %1 actual", args: ["\($0)"]) } ?? ""
             statusLabel(tr("מותקן", "Installed") + actual, symbol: "internaldrive")
-                .foregroundStyle(.readable(.green))
+                .foregroundStyle(.primary)
         } else if offLimits {
             if files.partial.contains(option.variant), let size {
                 statusLabel(tr("הורדה שלא הושלמה, %1 בטלפון", "Unfinished download, %1 on the phone", args: ["\(size)"]), symbol: "exclamationmark.arrow.circlepath")
@@ -309,7 +308,7 @@ struct ModelManagerView: View {
     @ViewBuilder
     private func activityIcon(_ symbol: String) -> some View {
         if reduceMotion {
-            Image(systemName: symbol).foregroundStyle(OzenPalette.sky)
+            Text(tr("רק רגע", "Just a moment"))
         } else {
             ProgressView().tint(OzenPalette.sky)
         }
@@ -323,10 +322,8 @@ struct ModelManagerView: View {
     }
 
     private func statusLabel(_ text: String, symbol: String) -> some View {
-        Label {
+        Group {
             Text(text).fontWeight(.medium)
-        } icon: {
-            Image(systemName: symbol).accessibilityHidden(true)
         }
     }
 
@@ -435,28 +432,6 @@ enum ModelTransferStatus: Equatable {
     }
 }
 
-private struct ModelSelectionBackground: View {
-    let selected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            OzenPalette.teal.opacity(contrast == .increased ? 0.16 : 0.08)
-            Capsule()
-                .fill(OzenPalette.teal)
-                .frame(width: contrast == .increased ? 4 : 3)
-                .padding(.vertical, 12)
-                .padding(.leading, 6)
-                .scaleEffect(x: 1, y: selected ? 1 : 0.2)
-        }
-        .opacity(selected ? 1 : 0)
-        .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.2), value: selected)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .accessibilityHidden(true)
-    }
-}
-
 struct ModelDownloadMeter: View {
     let fraction: Double
     let secondsRemaining: Double?
@@ -464,15 +439,10 @@ struct ModelDownloadMeter: View {
     private var percent: Int { Int((fraction * 100).rounded()) }
 
     private var progress: some View {
-        Label {
+        Group {
             Text(tr("מורידים… %1%", "Downloading… %1%", args: ["\(percent)"]))
                 .fontWeight(.semibold)
                 .monospacedDigit()
-        } icon: {
-            Image(systemName: "arrow.down.circle.fill")
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(OzenPalette.sky)
-                .accessibilityHidden(true)
         }
     }
 
@@ -580,18 +550,7 @@ private struct RatingDots: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 3) {
-                ForEach(1...5, id: \.self) { index in
-                    Group {
-                        if index <= value {
-                            Circle().fill(OzenPalette.teal)
-                        } else {
-                            Circle().strokeBorder(Color.secondary, lineWidth: 1)
-                        }
-                    }
-                    .frame(width: dotSize, height: dotSize)
-                }
-            }
+            Text("\(value)/5").monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("%1 %2 מתוך 5", "%1 %2 out of 5", args: ["\(label)", "\(value)"]))

@@ -1413,8 +1413,8 @@ private fun CaptionScreen(
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
-    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical ||
-        state.missedSounds.any { it.alert.event.importance == SoundEvent.Importance.Critical }
+    val pastAlarm = state.missedSounds.any { it.alert.event.importance == SoundEvent.Importance.Critical }
+    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical || pastAlarm
     val lineRoom = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
         // With nonlinear font scaling the glyphs can exceed the requested line height.
         with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
@@ -1449,7 +1449,9 @@ private fun CaptionScreen(
             // line of a carbon monoxide alarm at the largest text.
             // Once Pause has its minimum height, let the alarm scroll above the newest line.
             val limit = if (alarmLine == null) Dp.Infinity else maxOf(OzenSpacing.MinTouch, maxHeight - alarmLine)
-            val bannerRoom = minOf(maxHeight * BANNER_SHARE, limit)
+            // A past alarm needs the time and the name together. Let its
+            // explanation wrap right down to the reserved caption line.
+            val bannerRoom = if (pastAlarm && alarmLine != null) limit else minOf(maxHeight * BANNER_SHARE, limit)
             val bannerFade = if (criticalAlarm && shortWindow) OzenSpacing.Unit else DefaultScrollFade
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
             val bannerScroll = rememberScrollState()
@@ -1663,6 +1665,7 @@ private fun CaptionScreen(
                 onScreenPartComposed?.invoke("toolbar")
                 val density = LocalDensity.current
                 val limit = when {
+                    pastAlarm && !shortWindow && density.fontScale > 1.3f -> windowHeight * 0.4f
                     criticalAlarm -> windowHeight * 0.5f
                     state.status.action == PhasePresentation.Action.Resume ||
                         (sideways && (state.status.tint == PhaseTint.Problem || state.status.tint == PhaseTint.Attention || state.status.isBusy)) -> windowHeight - bars

@@ -61,6 +61,7 @@ internal fun StatusLine(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val state = @Composable {
             BoxWithConstraints(Modifier.fillMaxWidth().testTag(STATUS_STATE).semantics(mergeDescendants = true) {
+                device?.let { stateDescription = it }
                 status.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo(it.toFloat(), 0f..1f) }
             }) {
                 val measure = androidx.compose.ui.text.rememberTextMeasurer()
@@ -96,7 +97,7 @@ internal fun StatusLine(
                         if (inline) Text(detail.orEmpty(), Modifier.padding(start = 8.dp).width(with(LocalDensity.current) { (detailWidth + slack).toDp() }), color = tone, style = style)
                         val spare = room - if (inline) detailWidth + gap + slack else 0
                         if (device != null && spare > gap * 4) {
-                            Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            Text(name, Modifier.weight(1f, fill = false).clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = style, color = colors.onSurfaceVariant)
                         }
                     }

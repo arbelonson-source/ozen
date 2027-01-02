@@ -9,7 +9,7 @@ struct HelperMessageButton: View {
         Button {
             openURL(message)
         } label: {
-            Label(HelperContact.buttonTitle(), systemImage: "message.fill")
+            Text(HelperContact.buttonTitle())
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 32)

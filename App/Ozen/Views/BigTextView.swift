@@ -137,7 +137,7 @@ struct BigTextView: View {
                     clearedText = nil
                     isTyping = true
                 } label: {
-                    Label(tr("שחזור", "Restore"), systemImage: "arrow.uturn.backward")
+                    Text(tr("שחזור", "Restore"))
                 }
                 .accessibilityIdentifier("bigTextRestore")
                 .accessibilityShowsLargeContentViewer()
@@ -151,7 +151,7 @@ struct BigTextView: View {
                         AccessibilityNotification.Announcement(tr("הטקסט נוקה. אפשר לשחזר אותו", "Text cleared. It can be restored")).post()
                     }
                 } label: {
-                    Label(tr("ניקוי", "Clear"), systemImage: "eraser")
+                    Text(tr("ניקוי", "Clear"))
                 }
                 .accessibilityIdentifier("bigTextClear")
                 .accessibilityShowsLargeContentViewer()
@@ -162,13 +162,11 @@ struct BigTextView: View {
                 isFlipped.toggle()
                 isTyping = !isFlipped
             } label: {
-                Label(
-                    isFlipped ? tr("חזרה", "Back") : tr("היפוך", "Flip"),
-                    systemImage: isFlipped ? "arrow.backward" : "arrow.up.arrow.down"
+                Text(
+                    isFlipped ? tr("חזרה", "Back") : tr("היפוך", "Flip")
                 )
-                .foregroundStyle(isEmpty ? theme.chrome : theme.background)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(OzenButtonStyle(kind: .main))
             .accessibilityShowsLargeContentViewer()
             .disabled(isEmpty)
             .accessibilityHint(isFlipped ? "" : tr("הופך את הטקסט כדי שמי שיושב מולכם יוכל לקרוא אותו", "Flips the text so the person sitting across from you can read it"))
@@ -181,7 +179,7 @@ struct BigTextView: View {
                 Button {
                     onSpeak(text)
                 } label: {
-                    Label(tr("השמעה", "Speak"), systemImage: "speaker.wave.3.fill")
+                    Text(tr("השמעה", "Speak"))
                 }
                 .accessibilityShowsLargeContentViewer()
                 .disabled(isEmpty)
@@ -190,7 +188,7 @@ struct BigTextView: View {
             Button {
                 dismiss()
             } label: {
-                Label(tr("סגירה", "Close"), systemImage: "xmark")
+                Text(tr("סגירה", "Close"))
             }
             .keyboardShortcut(.cancelAction)
             .accessibilityShowsLargeContentViewer()
@@ -204,9 +202,9 @@ struct BigTextView: View {
             editingControls
             speakingAndCloseControls
         }
-        .labelStyle(BigTextActionLabel())
+        .labelStyle(ListActionLabel())
         .font(.headline)
-        .buttonStyle(.bordered)
+        .buttonStyle(OzenButtonStyle())
         .controlSize(.large)
         .tint(theme.chrome)
         // At the accessibility sizes the buttons, one to a row, stacked
@@ -269,22 +267,5 @@ struct BigTextMessage: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-    }
-}
-
-private struct BigTextActionLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                configuration.icon
-                configuration.title
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            configuration.title
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity)
     }
 }

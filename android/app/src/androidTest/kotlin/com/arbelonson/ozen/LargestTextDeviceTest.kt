@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
@@ -130,17 +131,31 @@ class LargestTextDeviceTest {
             val result = hasText("Remember the dentist, line 10", substring = true)
             compose.waitUntil(5_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(result).performScrollTo().assertIsDisplayed().performClick()
+            // Loading the matches changes the header. A single nonzero
+            // measurement can belong to the frame before the list settles.
+            fun waitForLanding(target: SemanticsMatcher) {
+                var previous: Rect? = null
+                var stable = 0
+                compose.waitUntil(5_000) {
+                    val bounds = compose.onAllNodes(target).fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                    stable = if (bounds != null && bounds.height > 0f && bounds == previous) stable + 1 else 0
+                    previous = bounds
+                    stable >= 3
+                }
+            }
             val first = hasContentDescription("Remember the dentist, line 10", substring = true)
-            compose.waitUntil(5_000) { compose.onAllNodes(first).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+            waitForLanding(first)
             compose.onNode(first).assertWhollyOnScreen()
             val whole = compose.onAllNodes(hasContentDescription("Filler line number", substring = true) or hasContentDescription("Remember the dentist", substring = true))
                 .fetchSemanticsNodes().count { it.boundsInRoot.height > 0f && it.size.height - it.boundsInRoot.height < 1f }
             assertTrue("only $whole whole lines are on screen", whole >= 3)
             val nextMatch = hasText("Next match (1 of 2)")
             compose.waitUntil(5_000) { compose.onAllNodes(nextMatch).fetchSemanticsNodes().isNotEmpty() }
+            waitForLanding(first)
+            compose.onNode(first).assertWhollyOnScreen()
             compose.onNode(nextMatch).performScrollTo().assertIsDisplayed().performClick()
             val next = hasContentDescription("Remember the dentist, line 30", substring = true)
-            compose.waitUntil(5_000) { compose.onAllNodes(next).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+            waitForLanding(next)
             compose.onNode(next).assertWhollyOnScreen()
         } finally {
             store.delete(record.id)

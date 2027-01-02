@@ -7,7 +7,7 @@ struct LicenseLink: View {
         NavigationLink {
             LicenseView()
         } label: {
-            Label(tr("רישיונות קוד פתוח", "Open source licenses"), systemImage: "doc.text")
+            Text(tr("רישיונות קוד פתוח", "Open source licenses")).ozenRowLabel()
         }
     }
 }
@@ -34,6 +34,7 @@ struct LicenseView: View {
         .overlay {
             if let paragraphs, paragraphs.isEmpty {
                 Button(tr("נסו שוב", "Try again")) { attempt += 1 }
+                    .buttonStyle(OzenButtonStyle(kind: .grey))
             } else if paragraphs == nil {
                 ProgressView()
             }

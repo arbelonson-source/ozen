@@ -1,6 +1,9 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,7 +118,7 @@ class SoundBannerReadabilityDeviceTest {
                     for (past in listOf(false, true)) {
                         Localization.language = language
                         val alarm = SoundAlert(event = SoundEventCatalog.event("smoke_detector")!!, confidence = 1.0, timestamp = 0.0)
-                        val cue = if (past) "14:05" else tr("שימו לב!", "Attention!")
+                        val cue = if (past) missedSoundNote("14:05") else tr("שימו לב!", "Attention!")
                         var releasedHeight = 0
                         var captionHeight = 0
                         val where = "$language $width x $height $scale past=$past"
@@ -135,8 +138,10 @@ class SoundBannerReadabilityDeviceTest {
                                         val captionStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 32.sp, lineHeight = 40.sp)
                                         captionHeight = rememberTextMeasurer().measure("Caption", captionStyle).size.height
                                         Column(Modifier.size(width.dp, height.dp)) {
-                                            if (past) MissedSoundBanner(MissedSound(alarm, "14:05")) {}
-                                            else SoundAlertBanner(alarm) {}
+                                            Column(Modifier.heightIn(max = (height * 0.48f).dp).verticalScroll(rememberScrollState())) {
+                                                if (past) MissedSoundBanner(MissedSound(alarm, "14:05")) {}
+                                                else SoundAlertBanner(alarm) {}
+                                            }
                                             Box(Modifier.weight(1f)) {
                                                 Text("Caption", Modifier.fillMaxWidth(), style = captionStyle)
                                             }

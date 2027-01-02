@@ -19,7 +19,7 @@ struct ModelChoiceView: View {
             ForEach(DeviceModelAdvisor.ordered(for: settings.spokenLanguage, on: settings.deviceModelCheck)) { option in
                 row(for: option)
                 if option.variant == settings.whisperModelVariant, let warning {
-                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    Text(warning)
                         .font(.callout)
                         .foregroundStyle(.readable(.orange))
                         .fixedSize(horizontal: false, vertical: true)
@@ -44,7 +44,6 @@ struct ModelChoiceView: View {
     private func row(for option: WhisperModelOption) -> some View {
         let isSelected = option.variant == settings.whisperModelVariant
         let offLimits = WhisperModelCatalog.isOffLimits(option, for: settings.spokenLanguage, isSelected: isSelected)
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button {
             onPick(option.variant)
         } label: {
@@ -58,11 +57,9 @@ struct ModelChoiceView: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(Color(.secondarySystemBackground), in: shape)
-            .overlay(shape.strokeBorder(isSelected ? OzenPalette.teal : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OzenButtonStyle())
         .disabled(offLimits)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -122,12 +119,8 @@ struct ModelRowHeading: View {
     }
 
     private var selection: some View {
-        Image(systemName: selected ? "checkmark.circle.fill" : isEnabled ? "circle" : "lock.fill")
-            .font(.title2)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(selected ? OzenPalette.teal : Color.secondary)
-            .contentTransition(reduceMotion || !selected ? .identity : .symbolEffect(.replace))
-            .animation(reduceMotion || !selected ? nil : .easeOut(duration: 0.16), value: selected)
+        Text(selected ? tr("נבחר", "Selected") : "")
+            .font(.subheadline.weight(.semibold))
             .accessibilityHidden(true)
     }
 
@@ -175,7 +168,6 @@ struct RecommendedBadge: View {
             .font(.footnote.weight(.semibold))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(OzenPalette.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -190,12 +182,9 @@ struct FitLabel: View {
     var model: String?
 
     var body: some View {
-        Label {
+        Group {
             Text(model.map { "\($0) · \(text)" } ?? text)
                 .accessibilityLabel(model.map { "\($0), \(text)" } ?? text)
-        } icon: {
-            Image(systemName: symbol)
-                .accessibilityHidden(true)
         }
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.readable(color))
@@ -210,17 +199,9 @@ struct FitLabel: View {
         }
     }
 
-    private var symbol: String {
-        switch fit {
-        case .keepsUp: return "speedometer"
-        case .aLittleBehind: return "clock"
-        case .tooSlow: return "exclamationmark.triangle"
-        }
-    }
-
     private var color: Color {
         switch fit {
-        case .keepsUp: return .green
+        case .keepsUp: return .primary
         case .aLittleBehind: return .orange
         case .tooSlow: return .red
         }

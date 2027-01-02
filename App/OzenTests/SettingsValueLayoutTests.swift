@@ -11,6 +11,34 @@ struct SettingsValueLayoutTests {
         return UIHostingController(rootView: content).sizeThatFits(in: CGSize(width: width, height: .infinity))
     }
 
+    @Test func disabledWordNamesItsActualButton() {
+        for language in UILanguage.allCases {
+            Localization.$override.withValue(language) {
+                let hint = KeywordAlertsView.disabledHint(for: "Dana")
+                #expect(hint.contains("Dana"))
+                #expect(hint.contains(KeywordAlertsView.turnOn))
+                #expect(!hint.contains("%2"))
+            }
+        }
+    }
+
+    @Test func rowUsesFullWidthWithoutTheStandaloneFrameInsets() {
+        var display = DisplayPreferences.default
+        display.highContrastButtons = true
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+                func dimensions(_ kind: OzenButtonStyle.Kind) -> CGSize {
+                    let button = Button {} label: { Color.clear.frame(height: 60) }
+                        .buttonStyle(OzenButtonStyle(kind: kind))
+                        .environment(\.ozenDisplay, display)
+                    return measure(button, width: 320, size: size, direction: direction)
+                }
+                #expect(dimensions(.row) == CGSize(width: 320, height: 60))
+                #expect(dimensions(.word).height >= 72)
+            }
+        }
+    }
+
     @Test func longSettingsValuesWrapUnderTheWholeTitle() {
         for (title, value, direction) in [
             ("Speaker separation sensitivity", "0.75", LayoutDirection.leftToRight),
@@ -44,7 +72,7 @@ struct SettingsValueLayoutTests {
         }
     }
 
-    @Test func themeNamesDoNotMoveTheSwatchesAndWideScreensUseOneRow() {
+    @Test func currentThemeTakesOneRowOnPhoneAndTablet() {
         for language in [UILanguage.english, .hebrew] {
             Localization.$override.withValue(language) {
                 let direction: LayoutDirection = language == .hebrew ? .rightToLeft : .leftToRight
@@ -60,7 +88,8 @@ struct SettingsValueLayoutTests {
                     #expect(short.width <= 248.5)
                     #expect(abs(short.height - phone.height) <= 1)
                     #expect(tablet.width <= 600.5)
-                    #expect(phone.height > tablet.height + 44)
+                    #expect((44...62).contains(phone.height))
+                    #expect((44...62).contains(tablet.height))
                     return phone.height
                 }
                 #expect((heights.max() ?? 0) - (heights.min() ?? 0) <= 1)

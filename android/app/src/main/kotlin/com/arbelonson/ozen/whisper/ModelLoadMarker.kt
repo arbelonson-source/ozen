@@ -15,8 +15,12 @@ interface MarkerStore {
     fun clear()
 }
 
-class PreferencesMarkerStore(private val preferences: SharedPreferences) : MarkerStore {
-    constructor(context: Context) : this(context.getSharedPreferences("ozen-model-load", Context.MODE_PRIVATE))
+class PreferencesMarkerStore private constructor(open: () -> SharedPreferences) : MarkerStore {
+    constructor(preferences: SharedPreferences) : this({ preferences })
+    constructor(context: Context) : this({ context.getSharedPreferences("ozen-model-load", Context.MODE_PRIVATE) })
+
+    // Opened by its first use on the marker's own thread: the app makes this while it starts, on the main thread.
+    private val preferences by lazy(open)
 
     override fun read(): String? = inTurn.submit(Callable { preferences.getString(KEY, null) }).get()
 

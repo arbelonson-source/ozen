@@ -11,7 +11,7 @@ extension OzenScreenshotUITests {
         let sections = app.descendants(matching: .any)["settingsSections"].firstMatch
         XCTAssertTrue(sections.waitForExistence(timeout: 10))
         sections.tap()
-        let item = app.buttons["History"]
+        let item = app.collectionViews.buttons["History"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
         let history = app.descendants(matching: .any)["historyRow"].firstMatch
