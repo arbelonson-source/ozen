@@ -1,5 +1,6 @@
 package com.arbelonson.ozen
 
+import android.app.NotificationManager
 import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,8 +43,7 @@ object NightStartCheck {
     /** Sounds only the person chose; the same listening held for a recording being turned into text is not a night start. */
     fun isNightStart(soundsOnly: Boolean, pausedForRecording: Boolean): Boolean = soundsOnly && !pausedForRecording
 
-    /** Kept for the whole app: whether this night's check has run, whichever screen was open when sounds only began. */
-    internal val latch = NightCheckLatch()
+    internal val history = NightHistory()
 
     enum class Problem { Battery, Sounds, OffInOzen, NotificationsOff, RegularNotificationsOff, EmergencyOff, EmergencySilent, EmergencyNoBuzz, DoNotDisturb, PhoneSilent, CheckRinger }
 
@@ -52,7 +53,11 @@ object NightStartCheck {
         else -> Problem.CheckRinger
     }
 
-    fun problems(
+    internal class Reading(val active: Set<String>, val visible: Map<String, Problem>) {
+        val problems get() = visible.values.distinct()
+    }
+
+    internal fun reading(
         batteryExempt: Boolean,
         dndThrough: Boolean,
         alarmsAllowed: Boolean,
@@ -62,69 +67,59 @@ object NightStartCheck {
         ozenAlerts: Boolean = true,
         ringerMode: Int? = AudioManager.RINGER_MODE_NORMAL,
         sounds: SoundAlertPreferences = SoundAlertPreferences(),
-    ): List<Problem> = buildList {
-        if (NightAlerts.warning(sounds) != null) add(Problem.Sounds)
-        if (!batteryExempt) add(Problem.Battery)
-        if (!ozenAlerts) {
-            add(Problem.OffInOzen)
-            return@buildList
-        }
-        if (!notificationsAllowed) {
-            if (!alarmsPostable) {
-                add(Problem.NotificationsOff)
-                return@buildList
+        appBlocked: Boolean = false,
+    ): Reading {
+        val active = mutableSetOf<String>()
+        val visible = linkedMapOf<String, Problem>()
+        fun fact(problem: Problem, present: Boolean, show: Boolean = true, key: String = problem.name) {
+            if (present) {
+                active.add(key)
+                if (show) visible[key] = problem
             }
-            add(Problem.RegularNotificationsOff)
         }
-        if (!alarmsAllowed) {
-            add(if (alarmsPostable) Problem.EmergencySilent else Problem.EmergencyOff)
-        } else {
-            if (!alarmsBuzz) add(Problem.EmergencyNoBuzz)
-            if (!dndThrough) add(Problem.DoNotDisturb)
-            ringerProblem(ringerMode)?.let { add(it) }
+        fact(Problem.Sounds, !sounds.isEnabled)
+        for (event in NightAlerts.mutedDangers(sounds)) {
+            fact(Problem.Sounds, true, sounds.isEnabled, "mute:${event.identifier}")
         }
+        fact(Problem.Battery, !batteryExempt)
+        fact(Problem.OffInOzen, !ozenAlerts)
+        val allBlocked = appBlocked || (!notificationsAllowed && !alarmsPostable)
+        val channels = ozenAlerts && !allBlocked
+        val loud = channels && alarmsAllowed
+        fact(Problem.NotificationsOff, allBlocked, ozenAlerts)
+        fact(Problem.RegularNotificationsOff, !notificationsAllowed, channels)
+        fact(Problem.EmergencyOff, !alarmsPostable, channels)
+        fact(Problem.EmergencySilent, alarmsPostable && !alarmsAllowed, channels)
+        fact(Problem.EmergencyNoBuzz, !alarmsBuzz, loud)
+        fact(Problem.DoNotDisturb, !dndThrough, loud)
+        ringerProblem(ringerMode)?.let { fact(it, true, loud) }
+        return Reading(active, visible)
     }
-
-    /** A dismissed set stays closed while it is unchanged or smaller. */
-    fun toShow(found: List<Problem>, dismissed: Set<Problem>): List<Problem> =
-        if (found.any { it !in dismissed }) found else emptyList()
-
-    /** A closed problem that has since been fixed is forgotten, so it shows again if it comes back. */
-    fun stillDismissed(dismissed: List<Problem>, found: List<Problem>): List<Problem> = dismissed.filter { it in found }
-
-    private fun family(problem: Problem): Int = when (problem) {
-        Problem.Battery -> 0
-        Problem.Sounds -> 2
-        else -> 1
-    }
-
-    /**
-     * A card up while she fixes things in Settings: a fixed problem leaves it.
-     * One that turns into another of the same kind (Emergency alerts off,
-     * then silent, then Do Not Disturb) stays, in its new words.
-     */
-    fun stillOpen(shown: List<Problem>, found: List<Problem>): List<Problem> {
-        val families = shown.map(::family).toSet()
-        return found.filter { family(it) in families }
-    }
-
-    fun encode(list: Collection<Problem>): String = list.joinToString(",") { it.name }
-
-    fun decode(text: String): List<Problem> = text.split(",").mapNotNull { name -> Problem.entries.firstOrNull { it.name == name } }
 
     fun title(): String = tr("לפני שהולכים לישון", "Before you sleep")
 
-    fun check(context: android.content.Context): List<Problem> = problems(
-        NightAlerts.batteryExempt(context),
-        AlertNotifier.alarmsOverrideDoNotDisturb(context),
-        AlertNotifier.alarmsAllowed(context),
-        AlertNotifier.alarmsPostable(context),
-        AlertNotifier.allowed(context),
-        AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz,
-        ozen(context).settings.current.value.notifyWhenInBackground,
-        NightAlerts.ringerMode(context),
-        ozen(context).settings.current.value.soundAlerts,
-    )
+    internal fun check(context: android.content.Context): Reading {
+        val settings = ozen(context).settings.current.value
+        val allowed = AlertNotifier.allowed(context)
+        val postable = AlertNotifier.alarmsPostable(context)
+        val loud = AlertNotifier.alarmsAllowed(context)
+        // App-wide blocking masks channel changes. A quiet channel also masks bypass and vibration.
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alarm = manager.getNotificationChannel(AlertNotifier.ALARM_CHANNEL_ID)
+        val appBlocked = !allowed && !postable && !manager.areNotificationsEnabled()
+        return reading(
+            batteryExempt = NightAlerts.batteryExempt(context),
+            dndThrough = if (loud) AlertNotifier.alarmsOverrideDoNotDisturb(context) else alarm?.canBypassDnd() == true,
+            alarmsAllowed = if (appBlocked) EmergencyChannelNotice.loud(alarm?.importance, alarm?.sound != null, alarm?.shouldVibrate() != false) else loud,
+            alarmsPostable = if (appBlocked) alarm?.importance != NotificationManager.IMPORTANCE_NONE else postable,
+            notificationsAllowed = if (appBlocked) manager.getNotificationChannel(AlertNotifier.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE else allowed,
+            alarmsBuzz = if (loud) AlertNotifier.emergencyWarning(context, true, false) != EmergencyChannelNotice.Warning.NoBuzz else alarm?.shouldVibrate() != false,
+            ozenAlerts = settings.notifyWhenInBackground,
+            ringerMode = NightAlerts.ringerMode(context),
+            sounds = settings.soundAlerts,
+            appBlocked = appBlocked,
+        )
+    }
 
     internal fun ozen(context: android.content.Context) = context.applicationContext as OzenApplication
 
@@ -170,33 +165,22 @@ private fun AnnounceNightStart(shown: List<NightStartCheck.Problem>, text: Strin
     }
 }
 
-/** Checks when sounds-only starts or background alerts are switched off. Listening continues. */
+/** Refresh on night start, on return from Settings and when the ringer or Ozen settings change. */
 @Composable
 internal fun NightStartCard(soundsOnly: Boolean) {
     val context = LocalContext.current
     val settings = NightStartCheck.ozen(context).settings
     val current by settings.current.collectAsStateWithLifecycle()
-    var shownText by rememberSaveable { mutableStateOf("") }
-    var dismissedText by rememberSaveable { mutableStateOf("") }
+    val history = rememberSaveable(saver = listSaver<NightHistory, String>(
+        save = { it.save() },
+        restore = { saved -> NightStartCheck.history.apply { restore(saved) } },
+    )) { NightStartCheck.history }
+    var shown by remember { mutableStateOf(emptyList<NightStartCheck.Problem>()) }
     fun refresh() {
-        val found = NightStartCheck.check(context)
-        val addedMute = soundsOnly && NightStartCheck.latch.newlyMuted(settings.current.value.soundAlerts)
-        val sounds = NightStartCheck.Problem.Sounds
-        val dismissed = NightStartCheck.stillDismissed(NightStartCheck.decode(dismissedText), found)
-            .filterNot { addedMute && it == sounds }
-        dismissedText = NightStartCheck.encode(dismissed)
-        val ringer = found.ringerWarning()
-        val shown = NightStartCheck.decode(shownText)
-        val next = when {
-            !soundsOnly -> emptyList()
-            NightStartCheck.latch.claim(settings.current.value.notifyWhenInBackground, ringer, found) -> NightStartCheck.toShow(found, dismissed.toSet())
-            else -> NightStartCheck.stillOpen(if (addedMute) shown + sounds else shown, found)
-        }
-        shownText = NightStartCheck.encode(next)
+        shown = if (soundsOnly) history.refresh(NightStartCheck.check(context)) else emptyList()
     }
-    NightAlertChecks(watchRinger = soundsOnly && current.notifyWhenInBackground, soundsOn = soundsOnly) { refresh() }
-    LaunchedEffect(current.soundAlerts) { if (soundsOnly) refresh() }
-    val shown = NightStartCheck.decode(shownText)
+    NightAlertChecks(watchRinger = soundsOnly, soundsOn = soundsOnly) { refresh() }
+    LaunchedEffect(current.soundAlerts, current.notifyWhenInBackground) { if (soundsOnly) refresh() }
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     val texts = shown.map { NightStartCheck.text(it, phoneLabel, current.soundAlerts) }
     AnnounceNightStart(shown, (listOf(NightStartCheck.title()) + texts).joinToString(" "))
@@ -223,8 +207,8 @@ internal fun NightStartCard(soundsOnly: Boolean) {
                 }
             },
             onDismiss = {
-                dismissedText = NightStartCheck.encode((NightStartCheck.decode(dismissedText) + problems).toSet())
-                shownText = ""
+                history.dismiss()
+                shown = emptyList()
             },
         )
     }

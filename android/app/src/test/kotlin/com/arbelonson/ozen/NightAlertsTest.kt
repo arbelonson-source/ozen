@@ -254,7 +254,7 @@ class NightAlertsTest {
             val restored = NightAlerts.restore(NightAlerts.restore(both))
             assertTrue(restored.isMuted("door_bell"))
             assertEquals(0, open(restored))
-            assertEquals(listOf(NightStartCheck.Problem.Sounds), NightStartCheck.problems(true, true, true, true, sounds = muted))
+            assertEquals(listOf(NightStartCheck.Problem.Sounds), NightStartCheck.reading(true, true, true, true, sounds = muted).problems)
             assertEquals(0, open(muted.withMuted("smoke_detector", false)))
             assertEquals(1, open(SoundAlertPreferences(mutedIdentifiers = setOf("fire"))))
             assertEquals(1, open(SoundAlertPreferences(isEnabled = false)))

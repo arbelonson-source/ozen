@@ -177,10 +177,17 @@ private fun SoundNotice(message: String) {
 @Composable
 private fun LetAlarmsThroughDoNotDisturb() {
     val context = LocalContext.current
+    fun allOff() = !AlertNotifier.allowed(context) && !AlertNotifier.alarmsPostable(context)
+    var blocked by remember { mutableStateOf(allOff()) }
     var through by remember { mutableStateOf(AlertNotifier.alarmsOverrideDoNotDisturb(context)) }
     LifecycleResumeEffect(Unit) {
+        blocked = allOff()
         through = AlertNotifier.alarmsOverrideDoNotDisturb(context)
         onPauseOrDispose { }
+    }
+    if (blocked) {
+        Footnote(NightStartCheck.text(NightStartCheck.Problem.NotificationsOff))
+        return
     }
     if (through) return
     SettingsGroup(dividerInset = 16.dp) {
