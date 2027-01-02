@@ -221,7 +221,7 @@ public final class TranscriptHistoryWriter: Sendable {
             }
             guard let now = waiting ?? stored?.segments.first(where: { $0.id == segmentID })?.text else { return .lineChanged }
             let text = WordFixes.applyingEdit(fix, to: now)
-            guard text != now else { return .lineChanged }
+            guard !text.utf8.elementsEqual(now.utf8) else { return .lineChanged }
             lastWritten.record = nil
             if var record = stored, record.wordsFrozen {
                 guard let index = record.segments.firstIndex(where: { $0.id == segmentID }) else { return .lineChanged }

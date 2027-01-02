@@ -240,6 +240,7 @@ internal class CaptionPipelineVisibility {
         ending: Boolean,
         visible: () -> List<TranscriptSegment>,
         shouldDiscard: (UUID, AudioSpan?) -> Boolean = { _, _ -> false },
+        engineText: (TranscriptSegment) -> String = { it.text },
         publish: (TranscriptSegment) -> Unit,
     ) {
         val iterator = held.entries.iterator()
@@ -327,7 +328,7 @@ internal class CaptionPipelineVisibility {
             }
             if (hide) {
                 val prefix = visible().lastOrNull { it.id == id }
-                if (prefix != null && !prefix.isSettled) publish(prefix.copy(isCommitted = true, isProvisionalCommit = false))
+                if (prefix != null && !prefix.isSettled) publish(prefix.copy(text = engineText(prefix), isCommitted = true, isProvisionalCommit = false))
             } else if (item.updated && decision != HiddenVoice.Line.WAIT) {
                 item.updated = false
                 item.wasVisible = true

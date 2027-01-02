@@ -124,78 +124,38 @@ public enum WordFixes {
         Token.split(Array(text.unicodeScalars)).filter(\.hasWord).map { String(String.UnicodeScalarView($0.scalars[$0.coreStart..<$0.replacedEnd])) }
     }
 
-    // One row of longest common subsequence lengths. Reading both arrays
-    // backwards gives the matching suffix lengths without a quadratic table.
-    private static func lengths(_ old: ArraySlice<Int>, _ new: [Int], backwards: Bool) -> [Int] {
-        var row = [Int](repeating: 0, count: new.count + 1)
-        for i in old.indices {
-            let word = old[backwards ? old.endIndex - 1 - (i - old.startIndex) : i]
-            var diagonal = 0
-            var j = backwards ? new.count : 0
-            let step = backwards ? -1 : 1
-            let end = backwards ? 0 : new.count
-            while j != end {
-                let next = j + step
-                let above = row[next]
-                let left = row[j]
-                row[next] = word == new[backwards ? next : j] ? diagonal + 1 : (above > left ? above : left)
-                diagonal = above
-                j = next
-            }
-        }
-        return row
+    private static func foldedWords(_ text: String) -> [String] {
+        wordsOf(text).map { String(String.UnicodeScalarView(caseFolded($0).unicodeScalars.filter { !isPunctuation($0) })) }
     }
 
-    private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String) -> ClosedRange<Int>? {
-        var ids: [String: Int] = [:]
-        func id(_ word: String) -> Int {
-            if let known = ids[word] { return known }
-            let next = ids.count
-            ids[word] = next
-            return next
-        }
-        let old = wordsOf(original).map(id), new = wordsOf(text).map(id)
+    private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String,
+                               earlier: [String] = []) -> ClosedRange<Int>? {
+        if original.utf8.elementsEqual(text.utf8) { return range }
+        let old = foldedWords(original), new = foldedWords(text)
         guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
-        let start = range.lowerBound, end = range.upperBound + 1
-        let width = new.count - old.count + range.count
-        if old.count > range.count, width == 1 || width == range.count, old[..<start].elementsEqual(new.prefix(start)),
-           old[end...].elementsEqual(new.suffix(old.count - end)) {
-            return start...(start + width - 1)
-        }
-
-        // A match is certain only if no equally long alignment skips this
-        // word or pairs it with another position. Phrases must stay together.
-        var first: Int?
-        for i in range {
-            let left = lengths(old[..<i], new, backwards: false)
-            let right = lengths(old[(i + 1)...], new, backwards: true)
-            var best = -1, match: Int?
-            for j in left.indices {
-                let skip = left[j] + right[j]
-                if skip >= best { best = skip; match = nil }
-                if j < new.count, old[i] == new[j] {
-                    let score = left[j] + 1 + right[j + 1]
-                    if score >= best {
-                        match = score > best ? j : nil
-                        best = score
-                    }
-                }
+        let left = old[..<range.lowerBound].suffix(3), right = old[(range.upperBound + 1)...].prefix(3)
+        let previous = earlier.map(foldedWords)
+        let widths = Set([1, range.count] + previous.map(\.count))
+        var found: ClosedRange<Int>?
+        for i in new.indices where new[..<i].suffix(left.count).elementsEqual(left) {
+            for width in widths where width > 0 && width <= new.count - i {
+                let end = i + width, middle = new[i..<end]
+                guard new[end...].starts(with: right) else { continue }
+                if left.isEmpty && right.isEmpty {
+                    guard middle.elementsEqual(old[range]) else { continue }
+                } else if width != 1 && width != range.count && !previous.contains(where: { middle.elementsEqual($0) }) { continue }
+                guard found == nil else { return nil }
+                found = i...(end - 1)
             }
-            guard let match else { return nil }
-            if let first, match != first + i - start { return nil }
-            if first == nil { first = match }
         }
-        return first.map { $0...($0 + range.count - 1) }
+        return found
     }
 
     public static func applyingEdit(_ fix: WordFix, to text: String) -> String {
-        guard var range = fix.picked else { return apply([fix], to: text) }
-        let revised = fix.tappedLine.map { $0 != text } ?? false
-        if revised, let original = fix.tappedLine {
-            guard let moved = locate(range, in: original, now: text) else { return text }
-            range = moved
-        }
-        return replacing(range, in: text, heard: revised ? nil : fix.heard, written: fix.written)
+        guard let picked = fix.picked else { return apply([fix], to: text) }
+        let source = fix.tappedLine ?? text
+        guard let range = locate(picked, in: source, now: text) else { return text }
+        return replacing(range, in: text, heard: source.utf8.elementsEqual(text.utf8) ? fix.heard : nil, written: fix.written)
     }
 
     struct HandEdits {
@@ -203,6 +163,7 @@ public enum WordFixes {
             let reading: String
             let range: ClosedRange<Int>
             let written: String
+            let earlier: [String]
         }
 
         var reading: String
@@ -212,13 +173,12 @@ public enum WordFixes {
         init(_ reading: String) { self.reading = reading }
 
         private func placements(on text: String) -> [(index: Int, range: ClosedRange<Int>)] {
-            var placed: [(index: Int, range: ClosedRange<Int>)] = []
-            for (index, edit) in edits.enumerated() {
-                guard let range = edit.reading == text ? edit.range : locate(edit.range, in: edit.reading, now: text) else { continue }
-                placed.removeAll { $0.range.overlaps(range) }
-                placed.append((index, range))
+            let placed = edits.enumerated().compactMap { index, edit in
+                locate(edit.range, in: edit.reading, now: text, earlier: edit.earlier).map { (index, $0) }
             }
-            return placed.sorted { $0.range.lowerBound < $1.range.lowerBound }
+            return placed.filter { item in
+                !placed.contains { $0.0 != item.0 && $0.1.overlaps(item.1) }
+            }.sorted { $0.1.lowerBound < $1.1.lowerBound }
         }
 
         func replay(on text: String) -> String {
@@ -228,10 +188,11 @@ public enum WordFixes {
         }
 
         mutating func apply(_ fix: WordFix, to shown: String) -> String {
+            if !replay(on: reading).utf8.elementsEqual(shown.utf8) { self = HandEdits(shown) }
             if let picked = fix.picked {
                 let source = fix.tappedLine ?? shown
-                guard let range = source == shown ? picked : locate(picked, in: source, now: shown) else { return shown }
-                return record(range, in: shown, heard: source == shown ? fix.heard : nil, written: fix.written)
+                guard let range = locate(picked, in: source, now: shown) else { return shown }
+                return record(range, in: shown, heard: source.utf8.elementsEqual(shown.utf8) ? fix.heard : nil, written: fix.written)
             }
             let result = rewrite([fix], shown)
             var line = shown
@@ -253,15 +214,20 @@ public enum WordFixes {
             let raw = wordSpans(reading)
             var lower = start, upper = end, shift = 0
             var merged = written
-            var touched = Set<Int>()
+            var touched = Set<Int>(), earlier: [String] = []
             for (index, target) in placements(on: reading) {
+                guard target.lowerBound >= 0, target.upperBound < raw.count else { return shown }
                 let a = raw[target.lowerBound].lowerBound, b = raw[target.upperBound].upperBound
                 let left = a + shift, right = left + edits[index].written.unicodeScalars.count
+                guard left >= 0, right <= chars.count else { return shown }
                 let delta = right - left - (b - a)
                 shift += delta
                 if right <= start { lower -= delta; upper -= delta; continue }
                 if left >= end { break }
                 touched.insert(index)
+                if left <= start && end <= right {
+                    earlier = Array((edits[index].earlier + [edits[index].written]).suffix(4))
+                }
                 if left <= start {
                     lower = a
                     merged = String(String.UnicodeScalarView(chars[left..<start])) + merged
@@ -275,7 +241,9 @@ public enum WordFixes {
                   let last = raw.firstIndex(where: { $0.upperBound == upper }), first <= last else { return shown }
             for index in touched.sorted(by: >) { edits.remove(at: index) }
             let original = String(String.UnicodeScalarView(Array(reading.unicodeScalars)[lower..<upper]))
-            if merged != original { edits.append(Edit(reading: reading, range: first...last, written: merged)) }
+            if !merged.utf8.elementsEqual(original.utf8) {
+                edits.append(Edit(reading: reading, range: first...last, written: merged, earlier: earlier))
+            }
             return replacing(range, in: shown, heard: nil, written: written)
         }
     }

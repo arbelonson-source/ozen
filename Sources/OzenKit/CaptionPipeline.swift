@@ -3498,6 +3498,7 @@ public final class CaptionPipeline {
                     prefix.isProvisionalCommit = false
                     withheldLines.remove(check.id)
                     noteFinished(prefix, previously: previous)
+                    prefix.text = handFixes[prefix.id]?.reading ?? prefix.text
                     upsert(prefix)
                     withheldLines.insert(check.id)
                 }
@@ -4703,7 +4704,7 @@ public final class CaptionPipeline {
         let current = segments[index].text
         var edits = handFixes[id] ?? WordFixes.HandEdits(current)
         let text = edits.apply(fix, to: current)
-        guard text != current else { return nil }
+        guard !text.utf8.elementsEqual(current.utf8) else { return nil }
         handFixes[id] = edits.isEmpty ? nil : edits
         segments[index].text = text
         if keywordMatcher.matches(in: text).isEmpty {

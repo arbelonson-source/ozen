@@ -65,9 +65,34 @@ struct WordFixesSharedCasesTests {
             let next = WordFixes.applyingEdit(fix, to: shown)
             shown = fixes.apply(fix, to: shown)
             #expect(shown == next)
-            #expect(fixes.replay(on: line) == shown)
+            #expect(fixes.replay(on: line).utf8.elementsEqual(shown.utf8))
         }
-        #expect(fixes.replay(on: reading) == expected, "\(line) / \(edits) / \(reading)")
+        #expect(fixes.replay(on: reading).utf8.elementsEqual(expected.utf8), "\(line) / \(edits) / \(reading)")
+    }
+
+    @Test func restoredAccentOffsets() throws {
+        try checkEdits("métro 2", "1:50,0:bus,0:métro,1:70", "métro 2", "métro 70")
+    }
+
+    @Test func earlierDose() throws {
+        try checkEdits("take 2 now", "1:5 mg,1:7", "take 5 mg now", "take 7 mg now")
+    }
+
+    @Test func unrelatedTime() throws {
+        try checkEdits("take 2 now", "1:5 mg,1:7", "take 5 mg at 2 now", "take 5 mg at 2 now")
+    }
+
+    @Test func overlappingContextsAndFreshStart() {
+        var edits = WordFixes.HandEdits("a b c 2 d e f")
+        let first = WordFix(heard: "2", written: "5", picked: 3...3)
+        let before = edits.reading
+        #expect(edits.apply(first, to: before) == "a b c 5 d e f")
+        edits.reading = before + " " + before
+        let repeated = edits.reading
+        #expect(edits.apply(first, to: repeated) == "a b c 5 d e f " + before)
+        #expect(edits.replay(on: "a b c 3 d e f") == "a b c 3 d e f")
+        #expect(edits.apply(first, to: "x y z 2") == "x y z 5")
+        #expect(edits.replay(on: before) == before)
     }
 
     @Test func nestedAfterReadingChangedBeforeSave() {
@@ -78,7 +103,7 @@ struct WordFixesSharedCasesTests {
         edits.reading = "please take 2 now"
         let current = edits.replay(on: edits.reading)
         #expect(edits.apply(second, to: current) == "please take 7 mg now")
-        #expect(edits.replay(on: "please take 2 at 5 now") == "please take 7 mg at 5 now")
+        #expect(edits.replay(on: "please take 2 at 5 now") == "please take 2 at 5 now")
     }
 
     @Test func missingWordBeforeAndAfterSave() {
@@ -96,6 +121,6 @@ struct WordFixesSharedCasesTests {
         for _ in 0..<20 {
             #expect(WordFixes.applyingEdit(fix, to: reading) == expected)
         }
-        print("alignment ms", Date().timeIntervalSince(start) * 50)
+        print("context ms", Date().timeIntervalSince(start) * 50)
     }
 }

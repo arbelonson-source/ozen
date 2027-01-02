@@ -152,9 +152,9 @@ struct WordFixesReviewTests {
         #expect(pipeline.correctWord(inSegment: id, with: fix) == "take 5 now")
         let final = "do not take any now"
         engine.emit(TranscriptToken(utteranceID: id, text: final, isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments.first?.text == final })
+        #expect(await eventually { pipeline.segments.first?.text == "do not take 5 now" })
         let lines = pipeline.segments
-        let texts = [final]
+        let texts = ["do not take 5 now"]
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)
@@ -182,7 +182,7 @@ struct WordFixesReviewTests {
         #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "2", written: "5 mg", picked: 1...1)) == "take 5 mg now")
         #expect(pipeline.correctWord(inSegment: id, with: WordFix(heard: "5", written: "7", picked: 1...1)) == "take 7 mg now")
         engine.emit(TranscriptToken(utteranceID: id, text: "take 2 at 5 now", isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments[safe: 0]?.text == "take 7 mg at 5 now" })
+        #expect(await eventually { pipeline.segments[safe: 0]?.text == "take 2 at 5 now" })
     }
 
     @Test func tappedDosesMoveWithTheWords() async throws {

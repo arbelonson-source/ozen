@@ -231,7 +231,7 @@ class CaptionPipelineTokenTest {
         assertEquals("take 5 now", pipeline.correctWord(id, fix))
         val final = "do not take any now"
         engine.emit(token(id, final, final = true, at = 1_002.0))
-        val updated = eventually { pipeline.segments.firstOrNull()?.text == final }
+        val updated = eventually { pipeline.segments.firstOrNull()?.text == "do not take 5 now" }
         val lines = pipeline.segments
         val dir = File(System.getProperty("java.io.tmpdir"), "split-$id")
         try {
@@ -244,7 +244,7 @@ class CaptionPipelineTokenTest {
             )
             assertTrue(store.save(record))
             val saved = assertNotNull(store.load(id)).segments
-            assertEquals(listOf(final), saved.map { it.text })
+            assertEquals(listOf("do not take 5 now"), saved.map { it.text })
             assertTrue(updated)
         } finally {
             dir.deleteRecursively()
@@ -262,7 +262,7 @@ class CaptionPipelineTokenTest {
         assertEquals("take 5 mg now", pipeline.correctWord(id, WordFix("2", "5 mg", 1..1)))
         assertEquals("take 7 mg now", pipeline.correctWord(id, WordFix("5", "7", 1..1)))
         engine.emit(token(id, "take 2 at 5 now", final = true, at = 1_002.0))
-        assertTrue(eventually { pipeline.segments[0].text == "take 7 mg at 5 now" })
+        assertTrue(eventually { pipeline.segments[0].text == "take 2 at 5 now" })
     }
 
     @Test fun tappedDosesMoveWithTheWords() = runTest {
