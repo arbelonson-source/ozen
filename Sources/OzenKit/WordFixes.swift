@@ -150,21 +150,25 @@ public enum WordFixes {
     /// or what the person wrote there before. Anything else stays as heard:
     /// "take 2 now" corrected to 5 must not turn "take none now" into 5.
     private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String,
-                               earlier: [String] = []) -> ClosedRange<Int>? {
+                               written: String, earlier: [String] = []) -> ClosedRange<Int>? {
         if original.utf8.elementsEqual(text.utf8) { return range }
         let old = foldedWords(original), new = foldedWords(text)
         guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
         let left = Array(old[..<range.lowerBound].suffix(3)), right = Array(old[(range.upperBound + 1)...].prefix(3))
         // Surrounding words that come twice, then or now, don't say which place is meant.
         for side in [left, right] where !side.isEmpty {
-            for line in [old, new] {
-                guard line.indices.filter({ line[$0...].starts(with: side) }).count == 1 else { return nil }
-            }
+            guard count(side, in: old) == 1, count(side, in: new) == 1 else { return nil }
         }
+        // The person's words are there by now, so what was heard before can only
+        // be something else: "50 units 15 minutes before dinner".
+        let wanted = foldedWords(written)
+        guard wanted.isEmpty || count(wanted, in: new) <= count(wanted, in: old) else { return nil }
         let known = Set([Array(old[range])] + earlier.map(foldedWords)).filter { !$0.isEmpty }
         var found: ClosedRange<Int>?
         for i in new.indices where new[..<i].suffix(left.count).elementsEqual(left) {
             for words in known where new[i...].starts(with: words + right) {
+                // Nothing beside it on the line shows where it went.
+                if left.isEmpty && right.isEmpty && words.count != new.count { continue }
                 guard found == nil else { return nil }
                 found = i...(i + words.count - 1)
             }
@@ -172,10 +176,14 @@ public enum WordFixes {
         return found
     }
 
+    private static func count(_ words: [String], in line: [String]) -> Int {
+        line.indices.filter { line[$0...].starts(with: words) }.count
+    }
+
     public static func applyingEdit(_ fix: WordFix, to text: String) -> String {
         guard let picked = fix.picked else { return apply([fix], to: text) }
         let source = fix.tappedLine ?? text
-        guard let range = locate(picked, in: source, now: text) else { return text }
+        guard let range = locate(picked, in: source, now: text, written: fix.written) else { return text }
         return replacing(range, in: text, heard: source.utf8.elementsEqual(text.utf8) ? fix.heard : nil, written: fix.written)
     }
 
@@ -195,7 +203,7 @@ public enum WordFixes {
 
         private func placements(on text: String) -> [(index: Int, range: ClosedRange<Int>)] {
             let placed = edits.enumerated().compactMap { index, edit in
-                locate(edit.range, in: edit.reading, now: text, earlier: edit.earlier).map { (index, $0) }
+                locate(edit.range, in: edit.reading, now: text, written: edit.written, earlier: edit.earlier).map { (index, $0) }
             }
             return placed.filter { item in
                 !placed.contains { $0.0 != item.0 && $0.1.overlaps(item.1) }
@@ -212,7 +220,7 @@ public enum WordFixes {
             if !replay(on: reading).utf8.elementsEqual(shown.utf8) { self = HandEdits(shown) }
             if let picked = fix.picked {
                 let source = fix.tappedLine ?? shown
-                guard let range = locate(picked, in: source, now: shown) else { return shown }
+                guard let range = locate(picked, in: source, now: shown, written: fix.written) else { return shown }
                 return record(range, in: shown, heard: source.utf8.elementsEqual(shown.utf8) ? fix.heard : nil, written: fix.written)
             }
             let result = rewrite([fix], shown)

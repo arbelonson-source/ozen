@@ -509,23 +509,28 @@ object WordFixes {
      * or what the person wrote there before. Anything else stays as heard:
      * "take 2 now" corrected to 5 must not turn "take none now" into 5.
      */
-    private fun locate(range: IntRange, original: String, text: String, earlier: List<String> = emptyList()): IntRange? {
+    private fun locate(range: IntRange, original: String, text: String, written: String, earlier: List<String> = emptyList()): IntRange? {
         if (original == text) return range
         val old = foldedWords(original)
         val new = foldedWords(text)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
         fun List<String>.has(i: Int, words: List<String>) = i >= 0 && i + words.size <= size && subList(i, i + words.size) == words
+        fun List<String>.count(words: List<String>) = indices.count { has(it, words) }
         val left = old.take(range.first).takeLast(3)
         val right = old.drop(range.last + 1).take(3)
         // Surrounding words that come twice, then or now, don't say which place is meant.
-        for (side in listOf(left, right)) for (line in listOf(old, new)) {
-            if (side.isNotEmpty() && line.indices.count { line.has(it, side) } != 1) return null
-        }
+        for (side in listOf(left, right)) if (side.isNotEmpty() && (old.count(side) != 1 || new.count(side) != 1)) return null
+        // The person's words are there by now, so what was heard before can only
+        // be something else: "50 units 15 minutes before dinner".
+        val wanted = foldedWords(written)
+        if (wanted.isNotEmpty() && new.count(wanted) > old.count(wanted)) return null
         val known = (listOf(old.slice(range)) + earlier.map(::foldedWords)).filter { it.isNotEmpty() }.toSet()
         var found: IntRange? = null
         for (i in left.size until new.size) {
             if (!new.has(i - left.size, left)) continue
             for (words in known) if (new.has(i, words + right)) {
+                // Nothing beside it on the line shows where it went.
+                if (left.isEmpty() && right.isEmpty() && words.size != new.size) continue
                 if (found != null) return null
                 found = i until i + words.size
             }
@@ -536,7 +541,7 @@ object WordFixes {
     fun applyingEdit(fix: WordFix, text: String): String {
         val picked = fix.picked ?: return apply(listOf(fix), text)
         val original = fix.tappedLine?.takeIf { it != text }
-        val range = if (original == null) picked else locate(picked, original, text) ?: return text
+        val range = if (original == null) picked else locate(picked, original, text, fix.written) ?: return text
         return replacing(range, text, if (original == null) fix.heard else null, fix.written)
     }
 
@@ -547,7 +552,7 @@ object WordFixes {
 
         private fun placements(text: String): List<Pair<Int, IntRange>> {
             val placed = edits.mapIndexedNotNull { i, edit ->
-                locate(edit.range, edit.reading, text, edit.earlier)?.let { i to it }
+                locate(edit.range, edit.reading, text, edit.written, edit.earlier)?.let { i to it }
             }
             return placed.filter { (i, range) ->
                 placed.none { (j, other) -> i != j && range.first <= other.last && other.first <= range.last }
@@ -565,7 +570,7 @@ object WordFixes {
             }
             if (fix.picked != null) {
                 val source = fix.tappedLine ?: shown
-                val range = locate(fix.picked, source, shown) ?: return shown
+                val range = locate(fix.picked, source, shown, fix.written) ?: return shown
                 return record(range, shown, if (source == shown) fix.heard else null, fix.written)
             }
             val result = rewrite(listOf(fix), shown)

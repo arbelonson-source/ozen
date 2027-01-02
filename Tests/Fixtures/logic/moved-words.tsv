@@ -29,7 +29,7 @@ take two tablets now	1-2:five	take three now	take three now
 take two tablets now	1-2:five	take two more tablets now	take two more tablets now
 take two tablets now	1-2:five	do not take two tablets now	do not take five now
 2	0:5	Stop	Stop
-15	0:50	please 15	please 50
+15	0:50	please 15	please 15
 שתיים	0:חמש	לא	לא
 take 2 now	1:5 mg,1:7	take 2 at 5 now	take 2 at 5 now
 take 2 now	1:5 mg,1:7	take 2 now	take 7 mg now
@@ -47,13 +47,13 @@ take 2 now	1:5 mg,1:7	never take any now	never take any now
 קח־2 עכשיו	1:5 מ״ג,1:7	נא קח־2 עכשיו	נא קח־7 מ״ג עכשיו
 קח ⁦2⁩ עכשיו	1:5 מ״ג,1:7	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו
 le métro arrive	1:train	voici le métro arrive	voici le train arrive
-2	0:5	please 2	please 5
+2	0:5	please 2	please 2
 2	0:5	2 2	2 2
 2	0:5	never	never
-15	0:50	please 15	please 50
+15	0:50	please 15	please 15
 15	0:50	15 15	15 15
 15	0:50	never	never
-שתיים	0:חמש	please שתיים	please חמש
+שתיים	0:חמש	please שתיים	please שתיים
 שתיים	0:חמש	שתיים שתיים	שתיים שתיים
 שתיים	0:חמש	never	never
 take 2 now	1:5 mg,1:7	please take 2 now	please take 7 mg now
@@ -98,3 +98,8 @@ take 5 now	1:10	take 5% now	take 5% now
 take 5 mg now	1:10	please take (5) mg now	please take (10) mg now
 take 5 mg now	1:10	please take -5 mg now	please take -5 mg now
 at 5, now	1:6	go at 5: now	go at 6: now
+15	0:50	50 units 15 minutes before dinner	50 units 15 minutes before dinner
+insulin 15	1:50	50 units of insulin 15 minutes before dinner	50 units of insulin 15 minutes before dinner
+15	0:50	15.	50.
+קח 15	1:50	קח 50 יחידות 15 דקות לפני הארוחה	קח 50 יחידות 15 דקות לפני הארוחה
+15 דקות	0:50	50 יחידות 15 דקות לפני הארוחה	50 יחידות 15 דקות לפני הארוחה
