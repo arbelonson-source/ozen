@@ -1364,11 +1364,11 @@
  },
  "arabic": {
   "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "إشعارات Ozen معطّلة في إعدادات الهاتف. لذلك لن يظهر أي تنبيه على الهاتف عندما تكون الشاشة مطفأة، حتى في حال وجود خطر.",
-  "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "قد تظل تنبيهات الخطر صامتة في وضع «عدم الإزعاج». للسماح لتنبيهات الطوارئ من Ozen بتجاوز هذا الوضع، فعّل خيار «%1» في الصفحة التي تفتح.",
+  "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "قد تظل تنبيهات الخطر صامتة في وضع «عدم الإزعاج». للسماح لتنبيهات الطوارئ من Ozen بتجاوز هذا الوضع، فعّلوا خيار «%1» في الصفحة التي تفتح.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "يمكن أن تصل تنبيهات الخطر المفعّلة حتى في وضع «عدم الإزعاج».",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "خيار «تنبيه على الهاتف عندما تكون الشاشة مطفأة» معطّل في إعدادات Ozen. لذلك لن يظهر أي تنبيه على الهاتف عندما تكون الشاشة مطفأة.",
   "Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.": "إشعارات Ozen العادية معطّلة في إعدادات الهاتف. لذلك لن يظهر أي تنبيه عادي على الهاتف عندما تكون الشاشة مطفأة.",
-  "In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.": "قد تظل تنبيهات الخطر صامتة في وضع «عدم الإزعاج». اضغط أعلاه واسمح لتنبيهات الطوارئ من Ozen بتجاوز وضع «عدم الإزعاج».",
+  "In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.": "قد تظل تنبيهات الخطر صامتة في وضع «عدم الإزعاج». اضغطوا أعلاه واسمحوا لتنبيهات الطوارئ من Ozen بتجاوز وضع «عدم الإزعاج».",
   "Alerts are off for: %1": "التنبيهات متوقفة للأصوات التالية: %1",
   "Sound alerts are off.": "تنبيهات الصوت متوقفة.",
   "Turn on: %1": "تشغيل: %1",

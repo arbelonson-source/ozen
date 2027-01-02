@@ -396,7 +396,7 @@ struct LocalizationTests {
     func arabicAddressesEveryoneInThePlural() {
         let singular: Set<String> = [
             "اضغط", "المس", "انقر", "اختر", "افتح", "اكتب", "امسح", "انسخ", "الصقه", "تأكد", "أضف",
-            "اسمح", "اتصل", "أعد", "حاول", "تبرّع", "يمكنك", "اسمك", "يوقظك", "يساعدك", "تفوتك",
+            "اسمح", "اتصل", "أعد", "حاول", "تبرّع", "يمكنك", "اسمك", "يوقظك", "يساعدك", "تفوتك", "فعّل",
         ]
         let table = TranslationTable.shared.table(for: .arabic)
         #expect(!table.isEmpty)
