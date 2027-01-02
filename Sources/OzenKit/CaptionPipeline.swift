@@ -2958,7 +2958,7 @@ public final class CaptionPipeline {
     /// entirely. Debug builds only; never reachable from a release build.
     /// Returns the segments, so a caller can star one by id.
     @discardableResult
-    public func seedForScreenshots() -> [TranscriptSegment] {
+    public func seedForScreenshots(storeTurns: [String] = []) -> [TranscriptSegment] {
         let namedID = clusterer.enroll(name: tr("דנה", "Dana"), embedding: [1, 0, 0])
         let strangerID = clusterer.assign(embedding: [0, 1, 0])
         speakerClusters = clusterer.clusters
@@ -2990,7 +2990,19 @@ public final class CaptionPipeline {
                 startTimestamp: now + 13, lastUpdateTimestamp: now + 13, confidence: nil
             ),
         ]
-        committedLineCount = 3
+        if !storeTurns.isEmpty {
+            segments.removeLast()
+            for (index, text) in storeTurns.enumerated() {
+                let time = now + 13 + Double(index * 4)
+                let finished = index < storeTurns.count - 1
+                segments.append(TranscriptSegment(
+                    id: UUID(), text: text, isCommitted: finished,
+                    speakerClusterID: index.isMultiple(of: 2) ? strangerID : namedID,
+                    startTimestamp: time, lastUpdateTimestamp: time, confidence: finished ? 0.9 : nil
+                ))
+            }
+        }
+        committedLineCount = segments.count - 1
         activeEngineKind = .whisperKit
         listeningStartedAt = now
         phase = .listening
