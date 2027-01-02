@@ -1555,12 +1555,7 @@ private fun AlertsSection(
                 }
             }
             item {
-                SettingRow(
-                    tr("התראות במהלך הלילה", "Alerts through the night"),
-                    subtitle = warning,
-                    onClick = onNight,
-                    trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
-                )
+                NightSettingsRow(warning, toCheck, onNight)
             }
             item {
                 SettingSwitchRow(
@@ -1585,6 +1580,16 @@ private fun AlertsSection(
     }
     // The iPhone's Alerts footer, less the way to its camera flash.
     GroupFootnote(tr("רטט והדגשה כשנאמרת מילה חשובה, והודעה בראש המסך כשנשמעים צלצול בדלת, טלפון, אזעקה ועוד. כשהטלפון בכיס או נעול, אותן התראות מגיעות כהתראות רגילות של הטלפון, ויש גם התראה אם הכתוביות נעצרו ולא חזרו לבד.", "Vibration and highlighting when an important word is said; a banner when a doorbell, phone, alarm, or other sound is heard. When the phone is in a pocket or locked, the same alerts arrive as a phone notification, plus a notification if captions stopped and didn’t come back on their own."))
+}
+
+@Composable
+internal fun NightSettingsRow(warning: String?, toCheck: Int, onNight: () -> Unit) {
+    SettingRow(
+        tr("התראות במהלך הלילה", "Alerts through the night"),
+        subtitle = warning,
+        onClick = onNight,
+        trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
+    )
 }
 
 @Composable

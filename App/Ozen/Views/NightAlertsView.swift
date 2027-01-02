@@ -52,12 +52,12 @@ struct NightAlertsView: View {
                     NightAlertStep(title: tr("צלילים בבית", "Sounds at home"), text: warning, image: "bell.slash", done: false)
                     if !sounds.isEnabled {
                         Toggle(tr("התראות על צלילים", "Sound alerts"), isOn: $sounds.isEnabled)
-                    }
-                    ForEach(NightAlertsChecklist.mutedDangers(sounds)) { event in
-                        Button(tr("הפעלה", "Turn on") + " — " + event.name) {
-                            sounds.setMuted(event.identifier, false)
+                    } else {
+                        ForEach(NightAlertsChecklist.mutedDangers(sounds)) { event in
+                            Button(tr("להפעיל: %1", "Turn on: %1", args: ["\(event.name)"])) {
+                                sounds.setMuted(event.identifier, false)
+                            }
                         }
-                        .disabled(!sounds.isEnabled)
                     }
                 }
             }

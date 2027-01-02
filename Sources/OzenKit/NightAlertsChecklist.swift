@@ -40,10 +40,10 @@ public enum NightAlertsChecklist {
     }
 
     public static func warning(_ sounds: SoundAlertPreferences) -> String? {
-        var names = mutedDangers(sounds).map(\.name)
-        if !sounds.isEnabled { names.insert(tr("התראות על צלילים", "Sound alerts"), at: 0) }
+        guard sounds.isEnabled else { return tr("ההתראות על צלילים כבויות.", "Sound alerts are off.") }
+        let names = mutedDangers(sounds).map(\.name)
         guard !names.isEmpty else { return nil }
-        return tr("כבוי", "Off") + ": " + names.joined(separator: ", ")
+        return tr("ההתראות על הצלילים האלה כבויות: %1", "Alerts are off for: %1", args: [names.joined(separator: ", ")])
     }
 
     public static func summary(authorization: Authorization, alerts: Setting, lockScreen: Setting = .enabled, sound: Setting = .enabled, ozenAlerts: Bool = true, sounds: SoundAlertPreferences = .init()) -> Summary {

@@ -240,7 +240,8 @@ internal fun NightStartCardBody(
             val label = when (problem) {
                 NightStartCheck.Problem.PhoneSilent, NightStartCheck.Problem.CheckRinger -> return@forEach
                 NightStartCheck.Problem.Battery -> tr("פתחו את הגדרות הסוללה", "Open the battery list")
-                NightStartCheck.Problem.Sounds, NightStartCheck.Problem.OffInOzen -> tr("הפעלה", "Turn on")
+                NightStartCheck.Problem.Sounds -> NightAlerts.turnOnLabel(sounds)
+                NightStartCheck.Problem.OffInOzen -> tr("הפעלה", "Turn on")
                 NightStartCheck.Problem.NotificationsOff -> tr("פתיחת הגדרות הטלפון", "Open the phone’s settings")
                 else -> tr("פתחו את הגדרות החירום", "Open the Emergency settings")
             }

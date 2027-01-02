@@ -83,7 +83,7 @@ struct NightAlertsChecklistTests {
             }
             #expect(!ready())
             let summary = NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, sounds: sounds)
-            #expect(summary == .checkSounds("Off: Smoke detector"))
+            #expect(summary == .checkSounds("Alerts are off for: Smoke detector"))
             sounds.setMuted("smoke_detector", false)
             #expect(ready())
             sounds.setMuted("fire", true)
@@ -91,8 +91,12 @@ struct NightAlertsChecklistTests {
             sounds.setMuted("fire", false)
             sounds.setMuted("door_bell", true)
             #expect(ready())
+            sounds.setMuted("fire", true)
             sounds.isEnabled = false
-            #expect(NightAlertsChecklist.warning(sounds) == "Off: Sound alerts")
+            #expect(NightAlertsChecklist.warning(sounds) == "Sound alerts are off.")
+            sounds.isEnabled = true
+            #expect(NightAlertsChecklist.warning(sounds) == "Alerts are off for: Fire")
+            sounds.isEnabled = false
             #expect(!ready())
         }
     }

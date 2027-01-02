@@ -17,25 +17,32 @@ struct NightAlertsRow: View {
         }
     }
 
+    private var title: String { tr("התראות במהלך הלילה", "Alerts through the night") }
+
     var body: some View {
         NavigationLink {
             NightAlertsView(access: $access, ozenAlerts: $ozenAlerts, sounds: $sounds)
         } label: {
             if dynamicTypeSize.isAccessibilitySize || NightAlertsChecklist.warning(sounds) != nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
+                    Text(title)
                     Text(value).foregroundStyle(.secondary)
                 }
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 LabeledContent {
                     Text(value).foregroundStyle(.secondary)
                 } label: {
-                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
+                    Text(title)
                 }
             }
         }
         .ozenRowLabel()
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("nightAlertsRow")
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

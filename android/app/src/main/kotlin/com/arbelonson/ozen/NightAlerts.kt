@@ -49,17 +49,23 @@ object NightAlerts {
     }
 
     fun warning(sounds: SoundAlertPreferences): String? {
-        val names = buildList {
-            if (!sounds.isEnabled) add(tr("התראות על צלילים", "Sound alerts"))
-            mutedDangers(sounds).forEach { add(it.name) }
-        }
-        return if (names.isEmpty()) null else tr("כבוי", "Off") + ": " + names.joinToString()
+        if (!sounds.isEnabled) return tr("ההתראות על צלילים כבויות.", "Sound alerts are off.")
+        val names = mutedDangers(sounds).map { it.name }
+        if (names.isEmpty()) return null
+        return tr("ההתראות על הצלילים האלה כבויות: %1", "Alerts are off for: %1", listOf(names.joinToString()))
     }
 
-    fun restore(sounds: SoundAlertPreferences): SoundAlertPreferences =
-        mutedDangers(sounds).fold(sounds.copy(isEnabled = true)) { current, event ->
+    fun turnOnLabel(sounds: SoundAlertPreferences): String {
+        val names = if (sounds.isEnabled) mutedDangers(sounds).joinToString { it.name } else tr("התראות על צלילים", "Sound alerts")
+        return tr("להפעיל: %1", "Turn on: %1", listOf(names))
+    }
+
+    fun restore(sounds: SoundAlertPreferences): SoundAlertPreferences {
+        if (!sounds.isEnabled) return sounds.copy(isEnabled = true)
+        return mutedDangers(sounds).fold(sounds) { current, event ->
             current.withMuted(event.identifier, false)
         }
+    }
 
     fun openItems(
         batteryExempt: Boolean,
