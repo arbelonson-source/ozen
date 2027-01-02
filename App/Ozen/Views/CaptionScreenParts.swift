@@ -471,49 +471,85 @@ struct SoundAlertBanner: View {
         Text(time).font(.subheadline).fixedSize(horizontal: false, vertical: true)
     }
 
-    func fitted(_ scale: SoundScale) -> some View {
-        let close = Text(tr("סגירה", "Close")).font(.headline.bold()).fixedSize(horizontal: false, vertical: true)
+    // The ideal width is the longest word. ViewThatFits can then wrap
+    // between words, try a smaller size, or put Close on its own row.
+    private func wordWidth(_ text: String, style: UIFont.TextStyle, size: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let font = UIFont.boldSystemFont(ofSize: UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize)
+        let width = BannerIconLayout.words(of: text).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return ceil(width / 0.97)
+    }
+
+    func wholeWords(_ text: String, style: UIFont.TextStyle, size: DynamicTypeSize,
+                            minimum: DynamicTypeSize = .large) -> some View {
+        let sizes = DynamicTypeSize.allCases.reversed().filter { $0 <= size && $0 >= min(size, minimum) }
+        return ViewThatFits(in: .horizontal) {
+            ForEach(sizes, id: \.self) { choice in
+                Text(text).font(style == .title2 ? .title2 : style == .headline ? .headline : .subheadline)
+                    .dynamicTypeSize(choice)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(idealWidth: wordWidth(text, style: style, size: choice))
+                    .preference(key: AlarmSizeKey.self, value: style == .title2 && heardAt == nil ? choice : .accessibility5)
+            }
+        }
+    }
+
+    private func danger(_ scale: SoundScale) -> some View {
+        let close = tr("סגירה", "Close")
+        let name = wholeWords(alert.displayName, style: .title2, size: scale.title,
+                              minimum: heardAt == nil ? .accessibility2 : .large)
         return VStack(alignment: .leading, spacing: 2) {
-            if alert.event.importance == .critical && scale.detail <= .large {
-                HStack(alignment: .top, spacing: 8) {
-                    stackedName.dynamicTypeSize(scale.title).frame(maxWidth: .infinity, alignment: .leading)
-                    close.fixedSize()
-                }
-                .alarmHeader(topInset: 5)
-                if let heardWhileAway { timeText(heardWhileAway) }
-                if heardAt == nil || alert.explanation != nil { explanation }
-            } else {
-                if let heardWhileAway {
-                    HStack(alignment: .top, spacing: 4) {
-                        timeText(heardWhileAway)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        close
+            ViewThatFits(in: .horizontal) {
+                if !scale.separateClose {
+                    HStack(alignment: .top, spacing: 8) {
+                        stackedName.dynamicTypeSize(scale.title)
+                            .frame(idealWidth: wordWidth(alert.displayName, style: .title2, size: scale.title),
+                                   maxWidth: .infinity, alignment: .leading)
+                            .preference(key: AlarmSizeKey.self, value: heardAt == nil ? scale.title : .accessibility5)
+                        Text(close).font(.headline.bold()).dynamicTypeSize(scale.detail).fixedSize()
                     }
                 }
-                stackedName.dynamicTypeSize(scale.title)
-                if scale.separateClose {
-                    explanation
-                    close.padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
-                } else if heardAt == nil {
-                    HStack {
-                        explanation
-                        Spacer()
-                        close
-                    }
-                } else if alert.explanation != nil {
-                    explanation
+                VStack(alignment: .leading, spacing: 2) {
+                    name
+                    wholeWords(close, style: .headline, size: scale.detail)
+                        .padding(.vertical, scale.separateClose ? 8 : 0)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
+            }
+            .alarmHeader(topInset: scale.separateClose ? 12 : 5)
+            if let heardWhileAway { wholeWords(heardWhileAway, style: .subheadline, size: scale.detail) }
+            if heardAt == nil || alert.explanation != nil {
+                wholeWords(alert.explanation ?? tr("שימו לב!", "Attention!"), style: .subheadline, size: scale.detail)
             }
         }
         .bold()
-        .dynamicTypeSize(scale.detail)
         .multilineTextAlignment(.leading)
         .padding(.horizontal, 16)
         .padding(.vertical, scale.separateClose ? 12 : 5)
         .fixedSize(horizontal: false, vertical: true)
-        .alarmHeader(topInset: alert.event.importance == .critical && scale.detail > .large ? 0 : nil)
-        .preference(key: AlarmSizeKey.self, value: heardAt == nil ? scale.title : .accessibility5)
+    }
+
+    @ViewBuilder func fitted(_ scale: SoundScale) -> some View {
+        if alert.event.importance == .critical {
+            danger(scale)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                if let heardWhileAway {
+                    HStack(alignment: .top, spacing: 4) {
+                        timeText(heardWhileAway).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(tr("סגירה", "Close")).font(.headline.bold()).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                stackedName.dynamicTypeSize(scale.title)
+                if alert.explanation != nil { explanation }
+            }
+            .bold()
+            .dynamicTypeSize(scale.detail)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var fittedSound: some View {
@@ -593,7 +629,7 @@ struct AwaySoundBanner: View {
 struct AlertFlashOverlay: View {
     let alert: SoundAlert?
     var standIn: BuzzStandIn? = nil
-    var edgeWidth: CGFloat = 22
+    var onFlash: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var flashing: Run?
@@ -632,7 +668,7 @@ struct AlertFlashOverlay: View {
 
     var body: some View {
         Rectangle()
-            .strokeBorder(colour, lineWidth: edgeWidth)
+            .strokeBorder(colour, lineWidth: 22)
             .background(colour.opacity(0.2))
             .ignoresSafeArea()
             .opacity(isLit ? 1 : 0)
@@ -653,6 +689,8 @@ struct AlertFlashOverlay: View {
                 else { return }
                 start(Run(id: standIn.id, flash: flash, tint: .heard, importance: nil))
             }
+            .onChange(of: flashing != nil) { _, running in onFlash(running) }
+            .onDisappear { onFlash(false) }
             .task(id: flashing?.id) {
                 guard let run = flashing else { return }
                 let flash = run.flash

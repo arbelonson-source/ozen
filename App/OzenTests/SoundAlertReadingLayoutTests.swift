@@ -232,3 +232,34 @@ extension SoundAlertReadingLayoutTests {
         }
     }
 }
+
+extension SoundAlertReadingLayoutTests {
+    @Test(arguments: [UILanguage.german, .hebrew])
+    func pastWordsGetFullWidth(_ language: UILanguage) throws {
+        try Localization.$override.withValue(language) {
+            let event = try #require(SoundEventCatalog.event(for: "fire"))
+            let past = SoundAlertBanner(alert: SoundAlert(event: event, confidence: 1, timestamp: 0), heardAt: "11:59") {}
+            for width in [CGFloat(320), 375] {
+                @MainActor func height<V: View>(_ v: V) -> CGFloat {
+                    UIHostingController(rootView: v.dynamicTypeSize(.accessibility5))
+                        .sizeThatFits(in: CGSize(width: width, height: CGFloat.infinity)).height
+                }
+                let stacked = VStack(spacing: 2) {
+                    past.timeText(past.heardWhileAway!)
+                    past.stackedName
+                    Text(tr("סגירה", "Close")).font(.headline.bold())
+                }.bold().padding(.horizontal, 16).padding(.vertical, 5)
+                #expect(height(past) <= height(stacked) + 1)
+                let word = language == .german ? "Schließen" : "כשהאפליקציה"
+                let style: UIFont.TextStyle = language == .german ? .headline : .subheadline
+                let fit = past.wholeWords(word, style: style, size: .accessibility5).bold()
+                let line = Text(word).font(style == .headline ? .headline : .subheadline).bold().fixedSize()
+                for inset in [CGFloat(16), 24] {
+                    let content = fit.frame(width: width - 2 * inset)
+                    #expect(height(content) <= height(line) + 1)
+                    #expect(height(content) >= height(line.dynamicTypeSize(.large)) - 1)
+                }
+            }
+        }
+    }
+}

@@ -21,7 +21,7 @@ struct LiveCaptionView: View {
     @State private var pendingBetterModel: WhisperModelOption?
     /// The banners' own height, which their strip above the captions is sized to.
     @State private var alarmHeader: CGFloat = 0
-    @State private var closedWarning = false
+    @State private var flashing = false
     @State private var alarmSize = DynamicTypeSize.accessibility5
     @State private var currentAlarmBottom: CGFloat = 0
     @State private var firstPastSoundBottom: CGFloat = 0
@@ -239,25 +239,24 @@ struct LiveCaptionView: View {
         isPinnedToBottom || viewModel.segments.isEmpty ? reservedBottomSpace : 0
     }
 
-    private var showsSoundWarning: Bool {
-        viewModel.pipeline.soundAlertsNotWorking && !closedWarning
+    private var flashInset: CGFloat {
+        guard flashing else { return 0 }
+        return currentSound?.event.importance == .critical || viewModel.pipeline.soundAlertsNotWorking ||
+            viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical } ? 22 : 0
     }
 
-    private var hasDanger: Bool {
-        currentSound?.event.importance == .critical || showsSoundWarning ||
-            viewModel.awaySoundsShown.contains { $0.alert.event.importance == .critical }
-    }
-
+    // The measured header already overrides the caption limit. Keep the
+    // same proposal even while the controls slide out from under it.
     private var bannerBar: CGFloat {
-        hasDanger ? reservedBottomSpace : (foldSplit != nil ? 16 : controlBarHeight + 16)
+        foldSplit != nil ? 16 : controlBarHeight + 16
     }
 
     private func bannerStripHeight(screen: CGFloat) -> CGFloat {
-        return BannerStrip.height(banners: bannerHeight, screen: screen, controlBar: bannerBar,
+        return BannerStrip.height(banners: bannerHeight + flashInset, screen: screen, controlBar: bannerBar,
                                   fontSize: liveDisplay.fontSize,
-                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom : nil,
-                                  currentAlarmBottom: currentSound != nil || showsSoundWarning ? currentAlarmBottom : nil,
-                                  minimumAlarm: alarmHeader)
+                                  firstPastSoundBottom: pastSoundFirst ? firstPastSoundBottom + flashInset : nil,
+                                  currentAlarmBottom: currentSound != nil || viewModel.pipeline.soundAlertsNotWorking ? currentAlarmBottom + flashInset : nil,
+                                  minimumAlarm: alarmHeader > 0 ? alarmHeader + flashInset : 0)
     }
 
     private var currentSound: SoundAlert? {
@@ -266,7 +265,7 @@ struct LiveCaptionView: View {
     }
 
     private var pastSoundFirst: Bool {
-        currentSound == nil && !showsSoundWarning && !viewModel.awaySoundsShown.isEmpty
+        currentSound == nil && !viewModel.pipeline.soundAlertsNotWorking && !viewModel.awaySoundsShown.isEmpty
     }
 
     private func bannerStripMask(cutOff: Bool) -> some View {
@@ -298,14 +297,15 @@ struct LiveCaptionView: View {
                 let available = BannerStrip.maximum(screen: space.size.height, controlBar: bannerBar,
                                                     fontSize: liveDisplay.fontSize)
                 let strip = bannerStripHeight(screen: space.size.height)
-                let cutOff = BannerStrip.isCutOff(banners: bannerHeight, shown: strip)
+                let cutOff = BannerStrip.isCutOff(banners: bannerHeight + flashInset, shown: strip)
                 let jumpRoom = BannerStrip.maximum(screen: space.size.height - strip, controlBar: reservedBottomSpace,
                                                    fontSize: liveDisplay.fontSize)
                 VStack(spacing: 0) {
                     ScrollViewReader { reader in
                         ScrollView {
                             topBanners
-                                .environment(\.soundBannerRoom, max(0, available - 16))
+                                .padding(.horizontal, flashInset > 0 ? 8 : 0)
+                                .environment(\.soundBannerRoom, max(0, available - 16 - flashInset))
                                 .onPreferenceChange(AlarmHeaderHeight.self) { alarmHeader = $0 }
                                 .onPreferenceChange(AlarmSizeKey.self) { alarmSize = $0 }
                                 .coordinateSpace(name: "bannerStack")
@@ -329,14 +329,15 @@ struct LiveCaptionView: View {
                         .onChange(of: viewModel.awaySoundsShown.first?.alert.id) { _, id in
                             if id != nil && pastSoundFirst { reader.scrollTo("bannerTop", anchor: .top) }
                         }
-                        .onChange(of: showsSoundWarning) { _, shown in
+                        .onChange(of: viewModel.pipeline.soundAlertsNotWorking) { _, shown in
                             if shown { reader.scrollTo("bannerTop", anchor: .top) }
                         }
                         .onChange(of: visibleSoundAlert?.id) { _, id in
                             if id != nil { reader.scrollTo("bannerTop", anchor: .top) }
                         }
                     }
-                    .mask(bannerStripMask(cutOff: cutOff && (alarmHeader == 0 || strip >= alarmHeader + 28)))
+                    .mask(bannerStripMask(cutOff: cutOff && (alarmHeader == 0 || strip >= alarmHeader + flashInset + 28)))
+                    .padding(.top, flashInset)
                     .frame(height: strip)
                     // The fade keeps the top line clear of the clock; under
                     // a banner the captions start below it, and the fade
@@ -379,11 +380,8 @@ struct LiveCaptionView: View {
                 hidingControlBar.fixedSize(horizontal: false, vertical: true)
                 ScrollView { hidingControlBar }
             }
-            .padding(.top, foldSplit == nil ? alarmHeader : 0)
+            .padding(.top, foldSplit == nil ? alarmHeader + flashInset : 0)
             .padding(controlsPadding)
-            .onChange(of: viewModel.pipeline.soundAlertsNotWorking) { _, stopped in
-                if !stopped { closedWarning = false }
-            }
 
             if controlsHidden {
                 showControlsButton
@@ -448,7 +446,7 @@ struct LiveCaptionView: View {
             // covering screen doesn't replay the last flash.
             if !isCoveredByAlertScreen {
                 AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz,
-                                  edgeWidth: hasDanger ? 8 : 22)
+                                  onFlash: { flashing = $0 })
             }
         }
         .preferredColorScheme(theme.preferredScheme)
@@ -498,10 +496,9 @@ struct LiveCaptionView: View {
             // the sound heard just now (which lasts seconds), and before what
             // was heard while away (which stays until closed), so at large
             // text it is never pushed below the visible part.
-            if showsSoundWarning {
+            if viewModel.pipeline.soundAlertsNotWorking {
                 SoundAlertsNotWorkingBanner(microphoneSilent: viewModel.pipeline.soundsOnlyMicrophoneSilent,
-                                            claim: viewModel.claimSoundAlertsWarningAnnouncement,
-                                            dismiss: { closedWarning = true })
+                                            claim: viewModel.claimSoundAlertsWarningAnnouncement)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("bannerStack")).maxY } action: { bottom in
                         if currentSound == nil { currentAlarmBottom = bottom }
                     }
@@ -616,7 +613,7 @@ struct LiveCaptionView: View {
             || viewModel.routedElsewhere != nil
             || viewModel.listeningCut != nil
             || viewModel.repeatNotHeard != nil
-            || showsSoundWarning
+            || viewModel.pipeline.soundAlertsNotWorking
             || viewModel.showsAwayAlertsWarning
             || viewModel.showsHomeServerUpdateBanner
             || (awayMark != nil && viewModel.awayCatchUp.offersJump(in: viewModel.segments))

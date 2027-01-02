@@ -8,7 +8,6 @@ struct SoundAlertsNotWorkingBanner: View {
         microphoneSilent ? StoppedCaptionsNotice.soundAlertsMicrophoneSilentDetail : StoppedCaptionsNotice.soundAlertsNotWorkingDetail
     }
     let claim: () -> Bool
-    var dismiss: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var size
 
     private var spoken: String {
@@ -20,11 +19,7 @@ struct SoundAlertsNotWorkingBanner: View {
 
     var message: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top) {
-                heading.frame(maxWidth: .infinity, alignment: .leading)
-                Text(tr("סגירה", "Close")).font(.headline.bold()).fixedSize()
-            }
-            .alarmHeader(topInset: 6)
+            heading.alarmHeader(topInset: 6)
             explanation
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -33,21 +28,19 @@ struct SoundAlertsNotWorkingBanner: View {
     }
 
     var body: some View {
-        Button(action: dismiss) {
-            HeightProposal(room: room) {
-                ViewThatFits(in: .vertical) {
-                    ForEach(SoundScale.choices(at: size, minimum: .large, together: true), id: \.self) { scale in
-                        message.dynamicTypeSize(scale.title)
-                    }
+        HeightProposal(room: room) {
+            ViewThatFits(in: .vertical) {
+                ForEach(SoundScale.choices(at: size, minimum: .large, together: true), id: \.self) { scale in
+                    message.dynamicTypeSize(scale.title)
                 }
             }
-            .contentShape(Rectangle())
+        }
             .background(OzenPalette.paper)
             .foregroundStyle(OzenPalette.danger)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(spoken + ", " + tr("סגירה", "Close"))
-        .onAppear { if claim() { Announcement.post(spoken) } }
-        .accessibilityIdentifier("soundAlertsNotWorkingBanner")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityAddTraits(.isHeader)
+            .onAppear { if claim() { Announcement.post(spoken) } }
+            .accessibilityIdentifier("soundAlertsNotWorkingBanner")
     }
 }
