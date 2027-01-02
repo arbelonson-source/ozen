@@ -367,7 +367,8 @@ class EngineSettings(
 
     /**
      * Stores a typed code and address, restarts captions once for them, then tries the connection.
-     * Null when the typed code could not be saved: the computer saved before would be tested instead,
+     * An empty draft means use the saved address. Settings disables Test for a cleared field.
+     * Null for an invalid edit or when the typed code could not be saved: the computer saved before would be tested instead,
      * and a "Connected" would suggest the new pairing works, so Settings only says the code wasn't saved.
      */
     suspend fun testConnection(
@@ -376,6 +377,7 @@ class EngineSettings(
         target: AppSettings = settings.current.value,
         onStored: (EntriesStored) -> Unit = {},
     ): HomeServerCheck? {
+        if (addressDraft.isNotEmpty() && HomeServer.url(addressDraft) == null) return null
         val stored = storeHomeComputerEntries(addressDraft, pairingCodeDraft, target)
         onStored(stored)
         if (!stored.codeKept) return null

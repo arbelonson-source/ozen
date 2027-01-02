@@ -789,28 +789,56 @@ class OnboardingDeviceTest {
         compose.onNodeWithTag("phone-model-" + expected.file).performScrollTo().assertIsSelected()
     }
 
-    private fun showTheWalkthroughWith(models: FakePhoneModels, microphone: Boolean? = null, onFinish: () -> Unit = {}) {
+    private fun showTheWalkthroughWith(models: FakePhoneModels, microphone: Boolean? = null, visible: () -> Boolean = { true }, onFinish: () -> Unit = {}) {
         compose.runOnUiThread {
             compose.activity.setContent {
-                val settings by app.settings.current.collectAsState()
-                OnboardingScreen(
-                    settings = settings,
-                    microphone = microphone,
-                    notifications = null,
-                    microphoneCanAskAgain = false,
-                    onApproveMicrophone = {},
-                    onApproveNotifications = {},
-                    onOpenPhoneSettings = {},
-                    onOpenNotificationSettings = {},
-                    onSpokenLanguage = {},
-                    phoneModels = models,
-                    onAddName = {},
-                    onAddAlert = {},
-                    onFinish = onFinish,
-                    onFontSize = {},
-                )
+                val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                if (visible()) holder.SaveableStateProvider("setup") {
+                    val settings by app.settings.current.collectAsState()
+                    OnboardingScreen(
+                        settings = settings,
+                        microphone = microphone,
+                        notifications = null,
+                        microphoneCanAskAgain = false,
+                        onApproveMicrophone = {},
+                        onApproveNotifications = {},
+                        onOpenPhoneSettings = {},
+                        onOpenNotificationSettings = {},
+                        onSpokenLanguage = {},
+                        phoneModels = models,
+                        onAddName = {},
+                        onAddAlert = {},
+                        onFinish = onFinish,
+                        onFontSize = {},
+                    )
+                }
             }
         }
+    }
+
+    @Test
+    fun skippingSurvivesRestoringTheScreenDuringThePhoneCheck() {
+        app.settings.change {
+            it.phoneSpeed = null
+            it.languageCode = "en"
+        }
+        val models = FakePhoneModels(app.settings)
+        models.checkRuns = true
+        val finished = AtomicInteger()
+        val visible = androidx.compose.runtime.mutableStateOf(true)
+        showTheWalkthroughWith(models, visible = { visible.value }) { finished.incrementAndGet() }
+        compose.onNodeWithText("Skip").performClick()
+        compose.waitUntil(5_000) { models.check.value is PhoneCheckState.Running }
+        compose.runOnIdle { visible.value = false }
+        compose.onNodeWithText("Skip").assertDoesNotExist()
+        compose.runOnIdle { visible.value = true }
+        compose.onNodeWithText("Skip").assertIsNotEnabled()
+        assertEquals(0, finished.get())
+        compose.runOnIdle { models.check.value = PhoneCheckState.Idle }
+        compose.waitUntil(5_000) { finished.get() > 0 }
+        compose.waitForIdle()
+        assertEquals(1, finished.get())
+        assertEquals(listOf(true), models.checks.toList())
     }
 
     // Only the model page ran the phone check, so Skip before it left a

@@ -1002,6 +1002,12 @@ class SettingsScreenDeviceTest {
         waitForNoAnswerFromTheComputer()
         assertEquals("ws://10.0.2.2:9", app.settings.current.value.homeServerAddress)
         assertEquals("code-for-the-test", app.homeServerCode.read())
+        val address = compose.onNodeWithText("Computer address").performScrollTo()
+        address.performTextClearance()
+        address.performTextInput("ws://bad host")
+        keyboardAway()
+        compose.onNodeWithText("Test connection").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("No answer from the computer", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -1475,7 +1481,7 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.isEnabled }
         hour("Starts", "22:00").performScrollTo()
         hour("Ends", "07:00").assertExists()
-        compose.onNodeWithText("Urgent sounds like a siren still alert.").assertExists()
+        compose.onNodeWithText("While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.").assertExists()
 
         val laterStart = compose.onNode(hasContentDescription("+ Start: one hour later"))
         laterStart.performScrollTo().performClick()
@@ -1488,7 +1494,7 @@ class SettingsScreenDeviceTest {
 
         hour("Ends", "06:00").performSemanticsAction(SemanticsActions.SetProgress) { it(23f) }
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.endHour == 23 }
-        compose.onNodeWithText("Starting and ending at the same hour, quiet hours last all day. Urgent sounds like a siren still alert.").performScrollTo()
+        compose.onNodeWithText("Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.").performScrollTo()
         assertEquals(QuietHours(isEnabled = true, startHour = 23, endHour = 23), app.settings.current.value.quietHours)
 
         compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()

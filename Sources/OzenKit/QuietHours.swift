@@ -1,9 +1,8 @@
 import Foundation
 
-/// A daily window during which alerts stay quiet: her name said again, a
-/// keyword, an ordinary sound don't buzz or send a notification. Sounds
-/// most likely to matter even asleep — a siren, smoke, anything marked
-/// `.critical` — always get through regardless.
+/// Quiet hours silence ordinary background alerts. While Ozen is on
+/// screen, ordinary alerts can still vibrate. Critical alerts always
+/// get through, even when the start and end hours match.
 ///
 /// Off by default: nothing about the app is quieter unless she chose it.
 public struct QuietHours: Sendable, Equatable, Codable {

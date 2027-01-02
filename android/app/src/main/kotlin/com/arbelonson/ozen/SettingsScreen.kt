@@ -1171,7 +1171,10 @@ private fun HomeComputerSection(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(OzenSpacing.Unit)) {
                 OutlinedTextField(
                     value = address,
-                    onValueChange = { address = it },
+                    onValueChange = {
+                        address = it
+                        forgetCheck()
+                    },
                     label = { Text(tr("כתובת המחשב", "Computer address")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
@@ -1219,7 +1222,7 @@ private fun HomeComputerSection(
                         PrimaryButton(
                             tr("בדיקת חיבור", "Test connection"),
                             onClick = { testConnection() },
-                            enabled = !checking,
+                            enabled = !checking && HomeServer.url(address) != null,
                             modifier = Modifier.fillMaxWidth().semantics { if (checking) stateDescription = checkingText },
                         )
                         if (checking && !ReducedMotion.isOn()) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -1502,9 +1505,9 @@ private fun AlertsSection(
     // on screen don't say that, so the note does, and it is read out only
     // when its words change while shown, never on appearing or scrolling in.
     val quietHoursNote = if (quietHours.startHour == quietHours.endHour) {
-        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. על צלילים דחופים, כמו אזעקה, עדיין תגיע התראה.", "Starting and ending at the same hour, quiet hours last all day. Urgent sounds like a siren still alert.")
+        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.")
     } else {
-        tr("על צלילים דחופים, כמו אזעקה, עדיין תגיע התראה.", "Urgent sounds like a siren still alert.")
+        tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.")
     }
     AnnounceWhenTextChanges(notifyInBackground && quietHours.isEnabled, quietHoursNote)
     SectionHeader(tr("התראות", "Alerts"))

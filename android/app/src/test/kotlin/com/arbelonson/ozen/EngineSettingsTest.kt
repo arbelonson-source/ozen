@@ -678,6 +678,15 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `an invalid edit never tests the computer saved before`() = runBlocking<Unit> {
+        engineSettings.saveHomeComputerAddress("wss://pc.example.net")
+        val result = engineSettings.testConnection("ws://bad host", "new-code")
+        assertNull(addressWhenChecked)
+        assertNull(result)
+        assertEquals("wss://pc.example.net", saved().homeServerAddress)
+    }
+
+    @Test
     fun `testing the connection first saves a typed address that could connect, so what is on screen is what gets tested`() = runBlocking {
         engineSettings.saveHomeComputerAddress("ws://192.168.1.20:8765")
         assertEquals(HomeServerCheck.Connected(12), engineSettings.testConnection(addressDraft = " ws://192.168.1.21:8765 "))
