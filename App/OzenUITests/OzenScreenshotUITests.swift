@@ -570,60 +570,81 @@ final class OzenScreenshotUITests: XCTestCase {
         }
     }
 
-    /// The App Store's pictures, one set per store language: the captions
-    /// dark and light, a typed reply and the same reply in big letters, and
-    /// the sound alerts. Run on the 6.9-inch iPhone and the 13-inch iPad,
-    /// the two sizes the store asks for.
     func testAppStoreEnglish() throws {
-        storeScreenshots(prefix: "store-en", dark: "galleryDark", light: "galleryLight", reply: "Could you say that again, a bit slower?", settingsTitle: "Settings")
+        storeScreenshots(hebrew: false)
     }
 
     func testAppStoreHebrew() throws {
-        storeScreenshots(prefix: "store-he", dark: "hebrewDefault", light: "hebrewGalleryLight", reply: "אפשר לחזור על זה, קצת יותר לאט?", settingsTitle: "הגדרות")
+        storeScreenshots(hebrew: true)
     }
 
-    private func storeScreenshots(prefix: String, dark: String, light: String, reply: String, settingsTitle: String) {
+    private func storeScreenshots(hebrew: Bool) {
+        let prefix = hebrew ? "store-he" : "store-en"
+        let dark = hebrew ? "hebrewDefault" : "galleryDark"
+        let light = hebrew ? "hebrewGalleryLight" : "galleryLight"
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshots", dark]
-        app.launch()
-        let settingsButton = app.descendants(matching: .any)["settingsButton"]
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the caption screen never appeared")
-        capture(app, name: "\(prefix)-1-captions")
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
 
-        // While captions run the bar slides away after a few seconds, and
-        // the reply button was then below the screen's edge (a 6.9-inch
-        // iPhone in Hebrew, a 13-inch iPad in English); a tap while the bar
-        // was still sliding back in missed it too (the iPad in Hebrew).
-        let typeToSpeakButton = app.descendants(matching: .any)["typeToSpeakButton"]
-        XCTAssertTrue(typeToSpeakButton.waitForExistence(timeout: 10), "\(prefix): the reply button never appeared")
-        tapBarButtonWhenReachable(app, typeToSpeakButton, prefix, opens: "typeToSpeakScreen")
-        XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10), "\(prefix): the reply screen never appeared")
-        app.textFields.firstMatch.typeText(reply)
-        // A fresh simulator's keyboard covers its lower half with a
-        // one-time "slide to type" tip the first time it opens.
-        let keyboardTip = app.buttons["Continue"]
-        if keyboardTip.waitForExistence(timeout: 2) {
-            keyboardTip.tap()
+        let reply = hebrew ? "אפשר לחזור על זה קצת יותר לאט?" : (pad ? "Could you say that again, a bit slower?" : "A little slower, please?")
+        func launch(_ variant: String, doorbell: Bool = false, textSize: String? = nil) {
+            app.launchArguments = ["-uiTestScreenshots", variant, "-uiTestCaptionGallery", "-uiTestStore"]
+            if pad { app.launchArguments.append("-uiTestStorePad") }
+            if doorbell { app.launchArguments.append("-uiTestDoorbell") }
+            if let textSize { app.launchArguments += ["-uiTestStoreReply", "-UIPreferredContentSizeCategoryName", textSize] }
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10))
         }
-        capture(app, name: "\(prefix)-3-reply")
-        let bigTextButton = app.descendants(matching: .any)["bigTextButton"]
-        XCTAssertTrue(bigTextButton.waitForExistence(timeout: 10), "\(prefix): the big letters button never appeared")
-        bigTextButton.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["bigTextScreen"].waitForExistence(timeout: 10), "\(prefix): big letters never appeared")
-        capture(app, name: "\(prefix)-4-big-letters")
-        app.terminate()
 
-        app.launch()
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the caption screen never came back")
-        tapBarButtonWhenReachable(app, settingsButton, "settings", opens: "settingsScreen")
-        XCTAssertTrue(app.descendants(matching: .any)["settingsScreen"].waitForExistence(timeout: 10), "\(prefix): settings never appeared")
-        openSettingsRow(app, rowIdentifier: "soundAlertsRow", screenIdentifier: "soundAlertsScreen", captureName: "\(prefix)-5-sound-alerts", back: settingsTitle)
+        launch(dark)
+        capture(app, name: "\(prefix)-1-captions")
         app.terminate()
-
-        app.launchArguments = ["-uiTestScreenshots", light]
-        app.launch()
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10), "\(prefix): the light caption screen never appeared")
+        launch(light)
         capture(app, name: "\(prefix)-2-light")
+        app.terminate()
+        launch(dark, doorbell: true)
+        let bell = hebrew ? "צלצול בדלת" : "Doorbell"
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", bell)).firstMatch.waitForExistence(timeout: 5))
+        capture(app, name: "\(prefix)-3-doorbell")
+        app.terminate()
+        launch(dark, textSize: "UICTContentSizeCategoryXXL")
+        let say = app.descendants(matching: .any)["typeToSpeakButton"]
+        tapBarButtonWhenReachable(app, say, prefix, opens: "typeToSpeakScreen")
+        XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10))
+        app.textFields.firstMatch.typeText(reply)
+        let tip = app.buttons["Continue"]
+        if tip.waitForExistence(timeout: 2) { tip.tap() }
+        if hebrew {
+            app.buttons["hideReplyKeyboard"].tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            if pad {
+                let bar = app.navigationBars.firstMatch
+                let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+                grip.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)))
+            } else {
+                app.navigationBars.firstMatch.swipeUp()
+            }
+        }
+        capture(app, name: "\(prefix)-4-reply")
+        app.buttons["bigTextButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["bigTextScreen"].waitForExistence(timeout: 10))
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        if pad {
+            app.buttons["bigTextClear"].tap()
+            let message = hebrew
+                ? "אפשר לחזור על זה\nקצת יותר לאט?\n\nהכתוביות מולי,\nתנו לי רגע לקרוא.\n\nואפשר לדבר\nאחד אחד?\n\nתודה!"
+                : "Could you say that\na bit slower?\n\nI’m reading the captions.\nGive me a moment.\n\nCould we speak\none at a time?\n\nThank you!"
+            editor.typeText(message)
+        } else {
+            let more = hebrew ? "רק רגע, עוד לא סיימתי לקרוא." : "Just a moment, I’m reading the captions."
+            editor.typeText("\n\n" + more)
+        }
+        let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        capture(app, name: "\(prefix)-5-big-letters")
+        app.terminate()
     }
 
     /// A phone turned on its side was never in a screenshot (#261). On a
