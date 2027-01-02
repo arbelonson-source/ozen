@@ -669,6 +669,10 @@ struct SettingsView: View {
         }
     }
 
+    func canTestHomeServer(address: String) -> Bool {
+        HomeServer.url(from: address) != nil
+    }
+
     private var homeServerSection: some View {
         Section {
             NavigationLink {
@@ -691,7 +695,10 @@ struct SettingsView: View {
                 .accessibilityIdentifier("homeServerUpdateNote")
                 Link(HomeServerUpdateNotice.helpButton(), destination: HomeServerUpdateNotice.helpURL)
             }
-            TextField(tr("כתובת המחשב", "Computer address"), text: $homeServerAddressDraft)
+            TextField(tr("כתובת המחשב", "Computer address"), text: Binding(
+                get: { homeServerAddressDraft },
+                set: { homeServerAddressDraft = $0; forgetHomeServerCheck() }
+            ))
                 // A filled field is read as its value alone, with no name.
                 .accessibilityLabel(tr("כתובת המחשב", "Computer address"))
                 .keyboardType(.URL)
@@ -746,9 +753,9 @@ struct SettingsView: View {
                     .foregroundStyle(.readable(.red))
             }
             if hasHomeServerCode || !homeServerCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               HomeServer.url(from: viewModel.settings.homeServerAddress) != nil
-                || HomeServer.unsavedAddress(draft: homeServerAddressDraft, saved: viewModel.settings.homeServerAddress) != nil {
+               canTestHomeServer(address: homeServerAddressDraft) {
                 Button {
+                    guard canTestHomeServer(address: homeServerAddressDraft) else { return }
                     isCheckingHomeServer = true
                     // What is on screen is what gets tested: an address or
                     // code typed but not saved yet is saved first, as closing
@@ -1403,7 +1410,7 @@ struct SettingsView: View {
                     // a stepper lands on, so the warning is announced too.
                     Text(viewModel.quietHours.startHour == viewModel.quietHours.endHour
                          ? Self.allDayQuietHoursText
-                         : tr("על צלילים דחופים, כמו אזעקה, עדיין תגיע התראה.", "Urgent sounds like a siren still alert."))
+                         : tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("quietHoursFootnote")
@@ -1866,7 +1873,7 @@ struct SettingsView: View {
     }
 
     private static var allDayQuietHoursText: String {
-        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. על צלילים דחופים, כמו אזעקה, עדיין תגיע התראה.", "Starting and ending at the same hour, quiet hours last all day. Urgent sounds like a siren still alert.")
+        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.")
     }
 
     private static func hourLabel(_ hour: Int) -> String {

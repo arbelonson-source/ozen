@@ -242,6 +242,17 @@ struct LiveCaptionViewModelTests {
         #expect(viewModel.stats.engineRestarts == before + 1)
     }
 
+    @Test func testConnectionRequiresTheAddressOnScreen() async {
+        let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())
+        #expect(await viewModel.setHomeServerAddress("192.168.1.20"))
+        let screen = SettingsView(viewModel: viewModel)
+        #expect(screen.canTestHomeServer(address: "192.168.1.20"))
+        #expect(screen.canTestHomeServer(address: " 192.168.1.21 "))
+        #expect(!screen.canTestHomeServer(address: "ws://bad host"))
+        #expect(!screen.canTestHomeServer(address: "ws://pc.example.net"))
+        #expect(!screen.canTestHomeServer(address: ""))
+    }
+
     @Test("Test connection after a typed code failed to save checks nothing, so the computer saved before can't look newly paired")
     func testConnectionSkipsCheckForUnsavedCode() async throws {
         let viewModel = LiveCaptionViewModel(settingsStore: temporaryStore(), pipeline: fakePipeline())

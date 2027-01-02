@@ -189,7 +189,7 @@ internal fun OnboardingScreen(
     val input = LocalInputModeManager.current
     val advance = remember { FocusRequester() }
     val still = ReducedMotion.isOn()
-    var finishing by remember { mutableStateOf(false) }
+    var finishing by rememberSaveable { mutableStateOf(false) }
     // Let go of the name field before moving: a focused field can
     // pull the pager back to itself as the keyboard closes.
     fun turnTo(target: Int) {
@@ -223,20 +223,26 @@ internal fun OnboardingScreen(
     val installed by phoneModels.installed.collectAsStateWithLifecycle()
     val needsDownload = OnboardingPlan.showsDownloadNote(settings.engine, settings.phoneModel.file, installed)
     val readiness = OnboardingPlan.readiness(microphone, needsDownload, checking = phoneCheck is PhoneCheckState.Running && OnboardingPlan.runsPhoneTest(settings.engine))
-    val latestSettings by rememberUpdatedState(settings)
     val finishNow by rememberUpdatedState(onFinish)
     val finish = {
         if (!finishing) {
             finishing = true
             focusManager.clearFocus()
             addDraft()
-            turning.launch {
-                if (OnboardingPlan.runsPhoneTest(latestSettings.engine) && latestSettings.phoneSpeedOn(Build.MODEL.orEmpty()) == null) {
-                    phoneModels.runCheck(thenChooseBest = true)
-                    phoneModels.check.first { it !is PhoneCheckState.Running }
-                }
-                finishNow()
+            if (OnboardingPlan.runsPhoneTest(settings.engine) && settings.phoneSpeedOn(Build.MODEL.orEmpty()) == null &&
+                phoneModels.check.value !is PhoneCheckState.Running
+            ) {
+                phoneModels.runCheck(thenChooseBest = true)
             }
+        }
+    }
+    // A turn replaces the screen, but the phone check keeps running.
+    LaunchedEffect(finishing) {
+        if (finishing) {
+            if (OnboardingPlan.runsPhoneTest(settings.engine)) {
+                phoneModels.check.first { it !is PhoneCheckState.Running }
+            }
+            finishNow()
         }
     }
     // A name typed and then "Next" or a swipe instead of "Add" was dropped
