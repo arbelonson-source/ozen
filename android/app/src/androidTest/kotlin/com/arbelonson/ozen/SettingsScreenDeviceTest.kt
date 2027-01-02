@@ -2594,6 +2594,8 @@ class SettingsScreenDeviceTest {
     @Test
     fun theSoundsPageLeadsToLettingEmergencyAlertsThroughDoNotDisturbUntilTheyAreLetThrough() {
         val row = "Emergency alerts in Do Not Disturb"
+        val allowedBefore = AlertNotifier.allowed
+        val postableBefore = AlertNotifier.alarmsPostable
         val overrideBefore = AlertNotifier.alarmsOverrideDoNotDisturb
         val openBefore = AlertNotifier.openAlarmSettings
         val overrides = AtomicBoolean(false)
@@ -2608,12 +2610,22 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText(row).performScrollTo().performClick()
             compose.waitUntil(5_000) { opened.get() == 1 }
 
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            AlertNotifier.allowed = { false }
+            AlertNotifier.alarmsPostable = { false }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.onNodeWithText(NightStartCheck.text(NightStartCheck.Problem.NotificationsOff)).performScrollTo().assertExists()
+            compose.onNodeWithText("In Do Not Disturb, danger alerts", substring = true).assertDoesNotExist()
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsPostable = postableBefore
             overrides.set(true)
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(row).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.", substring = true).assertDoesNotExist()
         } finally {
+            AlertNotifier.allowed = allowedBefore
+            AlertNotifier.alarmsPostable = postableBefore
             AlertNotifier.alarmsOverrideDoNotDisturb = overrideBefore
             AlertNotifier.openAlarmSettings = openBefore
         }

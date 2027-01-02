@@ -76,7 +76,7 @@ class CardsWaitForAlertsDeviceTest {
         ScreenReader.forgetSaid()
         AnnouncementHold.heldUntil = 0L
         NightAlerts.batteryExempt = batteryBefore
-        NightStartCheck.latch.nightStart(false)
+        NightStartCheck.history.nightStart(false)
         app.settings.change { it.appLanguage = languageBefore }
     }
 
@@ -104,7 +104,7 @@ class CardsWaitForAlertsDeviceTest {
         }
         try {
             change(clear)
-            NightStartCheck.latch.nightStart(false)
+            NightStartCheck.history.nightStart(false)
             compose.runOnUiThread { compose.activity.setContent { NightStartCard(soundsOnly = true) } }
             compose.waitForIdle()
             change(smoke)
@@ -180,7 +180,7 @@ class CardsWaitForAlertsDeviceTest {
     @Test
     fun theBeforeYouSleepCardWaits() {
         NightAlerts.batteryExempt = { false }
-        NightStartCheck.latch.nightStart(false)
+        NightStartCheck.history.nightStart(false)
         waitsForTheHold("Before you sleep") { NightStartCard(soundsOnly = true) }
     }
 
@@ -191,6 +191,8 @@ class CardsWaitForAlertsDeviceTest {
         val alarmsBefore = AlertNotifier.alarmsAllowed
         val throughBefore = AlertNotifier.alarmsOverrideDoNotDisturb
         val warningBefore = AlertNotifier.emergencyWarning
+        val previousMode = NightAlerts.ringerMode
+        NightAlerts.ringerMode = { AudioManager.RINGER_MODE_NORMAL }
         val off = NightStartCheck.text(NightStartCheck.Problem.OffInOzen)
         val blocked = "Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off."
         val postableBefore = AlertNotifier.alarmsPostable
@@ -204,7 +206,7 @@ class CardsWaitForAlertsDeviceTest {
             AlertNotifier.emergencyWarning = { _, _, _ -> EmergencyChannelNotice.Warning.None }
             app.settings.change { it.notifyWhenInBackground = true }
             compose.runOnIdle {
-                NightStartCheck.latch.nightStart(false)
+                NightStartCheck.history.nightStart(false)
                 activity.setContent { NightStartCard(soundsOnly = true) }
             }
             compose.waitForIdle()
@@ -240,7 +242,15 @@ class CardsWaitForAlertsDeviceTest {
             compose.onNodeWithTag("night-start-card").assertDoesNotExist()
             resume(false)
             compose.onNodeWithText(all).assertIsDisplayed()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            NightAlerts.ringerMode = { AudioManager.RINGER_MODE_SILENT }
+            resume(false)
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+            AlertNotifier.allowed = { true }
+            resume(true)
+            compose.onNodeWithText(NightStartCheck.text(NightStartCheck.Problem.PhoneSilent)).assertIsDisplayed()
         } finally {
+            NightAlerts.ringerMode = previousMode
             AlertNotifier.alarmsPostable = postableBefore
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
@@ -274,7 +284,7 @@ class CardsWaitForAlertsDeviceTest {
             AlertNotifier.emergencyWarning = { _, _, _ -> EmergencyChannelNotice.Warning.None }
             NightAlerts.ringerMode = { AudioManager.RINGER_MODE_NORMAL }
             app.settings.change { it.notifyWhenInBackground = true }
-            NightStartCheck.latch.nightStart(false)
+            NightStartCheck.history.nightStart(false)
             announced.clear()
             compose.runOnUiThread { compose.activity.setContent { NightStartCard(soundsOnly = true) } }
             compose.waitUntil(8_000) { announced.any { it.second.startsWith(NightStartCheck.title()) } }

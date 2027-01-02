@@ -6,7 +6,6 @@ import com.arbelonson.ozen.core.Localization
 import com.arbelonson.ozen.core.UILanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NightRingerTest {
@@ -15,7 +14,7 @@ class NightRingerTest {
     }
 
     private fun start(mode: Int?, ozen: Boolean = true, allowed: Boolean = true, emergency: Boolean = true) =
-        NightStartCheck.problems(true, true, emergency, true, notificationsAllowed = allowed, ozenAlerts = ozen, ringerMode = mode)
+        NightStartCheck.reading(true, true, emergency, true, notificationsAllowed = allowed, ozenAlerts = ozen, ringerMode = mode).problems
 
     @Test
     fun silentIsASeparateCheckEvenWhenEmergencyAlertsBypassDoNotDisturb() {
@@ -46,16 +45,13 @@ class NightRingerTest {
 
     @Test
     fun aDismissedSilentWarningReturnsOnlyAfterLeavingSilentMode() {
-        val latch = NightCheckLatch()
         val silent = start(AudioManager.RINGER_MODE_SILENT)
-        assertTrue(latch.claim())
-        assertTrue(latch.claim(ringer = silent.single()))
-        assertFalse(latch.claim(ringer = silent.single()))
-        val dismissed = NightStartCheck.stillDismissed(silent, silent)
-        assertEquals(emptyList(), NightStartCheck.toShow(silent, dismissed.toSet()))
-        assertFalse(latch.claim())
-        val cleared = NightStartCheck.stillDismissed(dismissed, start(AudioManager.RINGER_MODE_VIBRATE))
-        assertTrue(latch.claim(ringer = silent.single()))
-        assertEquals(silent, NightStartCheck.toShow(silent, cleared.toSet()))
+        val history = NightHistory()
+        fun refresh(mode: Int) = history.refresh(NightStartCheck.reading(true, true, true, true, ringerMode = mode))
+        assertEquals(silent, refresh(AudioManager.RINGER_MODE_SILENT))
+        history.dismiss()
+        assertEquals(emptyList(), refresh(AudioManager.RINGER_MODE_SILENT))
+        assertEquals(emptyList(), refresh(AudioManager.RINGER_MODE_VIBRATE))
+        assertEquals(silent, refresh(AudioManager.RINGER_MODE_SILENT))
     }
 }

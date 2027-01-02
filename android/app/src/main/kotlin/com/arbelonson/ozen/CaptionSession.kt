@@ -1641,7 +1641,7 @@ class CaptionSession(
         // Wi-Fi), ended by what the stopped-captions notice reports.
         listeningRecord.phaseChanged(pipeline.phase, stopped = stopped, soundsOnly = pipeline.soundsOnlyShown)
         checkCaptionsStillRunning(stopped)
-        NightStartCheck.latch.nightStart(NightStartCheck.isNightStart(pipeline.soundsOnlyShown, recordingHandover.pausedHere))
+        NightStartCheck.history.nightStart(NightStartCheck.isNightStart(pipeline.soundsOnlyShown, recordingHandover.pausedHere))
         val transcribing = pipeline.activeSettings.takeIf { pipeline.isCoveringForCloud } ?: chosenSettings()
         askBuiltInLanguagesWhenWaiting()
         val handOvers = pipeline.builtInHandOvers
