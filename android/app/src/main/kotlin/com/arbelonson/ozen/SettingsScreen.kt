@@ -389,7 +389,7 @@ fun SettingsScreen(
             )
             SettingsPage.ImportantWords -> ImportantWordsScreen(current.keywordAlerts, current.vocabulary, current.languageCode, current.spokenLanguage, heard, onImportantWords, onClose = { showingImportantWords = false }, heardBy = heardBy)
             SettingsPage.Enrollment -> SpeakerEnrollmentScreen(speakers, onClose = { showingEnrollment = false })
-            SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, onSounds = { showingSounds = true }, onClose = { showingNight = false })
+            SettingsPage.Night -> NightAlertsScreen(current.soundAlerts.isEnabled, warning = NightAlerts.warning(current.soundAlerts), onSounds = { showingSounds = true }, onClose = { showingNight = false })
             SettingsPage.Main -> {
                 BackHandler(onBack = close)
                 MainSettingsFrame(scroll, close) {
@@ -1491,14 +1491,15 @@ private fun AlertsSection(
     val context = LocalContext.current
     var blocked by remember { mutableStateOf(!AlertNotifier.allowed(context)) }
     var sent by remember { mutableStateOf(false) }
-    var toCheck by remember(sounds.isEnabled) { mutableIntStateOf(nightItemsToCheck(context, sounds.isEnabled)) }
+    val warning = NightAlerts.warning(sounds)
+    var toCheck by remember(warning) { mutableIntStateOf(nightItemsToCheck(context, warning == null)) }
     NightAlertChecks(watchRinger = notifyInBackground, soundsOn = sounds.isEnabled) {
         blocked = !AlertNotifier.allowed(context)
-        toCheck = nightItemsToCheck(context, sounds.isEnabled)
+        toCheck = nightItemsToCheck(context, warning == null)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         blocked = !AlertNotifier.allowed(context)
-        toCheck = nightItemsToCheck(context, sounds.isEnabled)
+        toCheck = nightItemsToCheck(context, warning == null)
     }
     val blockedText = com.arbelonson.ozen.core.AwayAlertsNotice.title()
     // An equal start and end is the whole day, deliberately; two equal hours
@@ -1557,11 +1558,7 @@ private fun AlertsSection(
                 }
             }
             item {
-                SettingRow(
-                    tr("התראות במהלך הלילה", "Alerts through the night"),
-                    onClick = onNight,
-                    trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
-                )
+                NightSettingsRow(warning, toCheck, onNight)
             }
             item {
                 SettingSwitchRow(
@@ -1586,6 +1583,16 @@ private fun AlertsSection(
     }
     // The iPhone's Alerts footer, less the way to its camera flash.
     GroupFootnote(tr("רטט והדגשה כשנאמרת מילה חשובה, והודעה בראש המסך כשנשמעים צלצול בדלת, טלפון, אזעקה ועוד. כשהטלפון בכיס או נעול, אותן התראות מגיעות כהתראות רגילות של הטלפון, ויש גם התראה אם הכתוביות נעצרו ולא חזרו לבד.", "Vibration and highlighting when an important word is said; a banner when a doorbell, phone, alarm, or other sound is heard. When the phone is in a pocket or locked, the same alerts arrive as a phone notification, plus a notification if captions stopped and didn’t come back on their own."))
+}
+
+@Composable
+internal fun NightSettingsRow(warning: String?, toCheck: Int, onNight: () -> Unit) {
+    SettingRow(
+        tr("התראות במהלך הלילה", "Alerts through the night"),
+        subtitle = warning,
+        onClick = onNight,
+        trailing = { TrailingValue(NightAlerts.summary(toCheck)) },
+    )
 }
 
 @Composable

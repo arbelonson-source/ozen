@@ -74,4 +74,44 @@ struct NightAlertsChecklistTests {
         #expect(NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, ozenAlerts: false) == .checkNotifications)
         #expect(NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, ozenAlerts: true) == .allSet)
     }
+
+    @Test func mutedDanger() {
+        Localization.$override.withValue(.english) {
+            var sounds = SoundAlertPreferences(mutedIdentifiers: ["smoke_detector"])
+            func ready() -> Bool {
+                NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, sounds: sounds) == .allSet
+            }
+            #expect(!ready())
+            let summary = NightAlertsChecklist.summary(authorization: .authorized, alerts: .enabled, sounds: sounds)
+            #expect(summary == .checkSounds("Alerts are off for: Smoke detector"))
+            sounds.setMuted("smoke_detector", false)
+            #expect(ready())
+            sounds.setMuted("fire", true)
+            #expect(!ready())
+            sounds.setMuted("fire", false)
+            sounds.setMuted("door_bell", true)
+            #expect(ready())
+            sounds.setMuted("fire", true)
+            sounds.isEnabled = false
+            #expect(NightAlertsChecklist.warning(sounds) == "Sound alerts are off.")
+            sounds.isEnabled = true
+            #expect(NightAlertsChecklist.warning(sounds) == "Alerts are off for: Fire")
+            sounds.isEnabled = false
+            #expect(!ready())
+        }
+    }
+
+    @Test func localizedCatalog() {
+        func smoke(_ language: UILanguage) -> String? {
+            Localization.$override.withValue(language) { SoundEventCatalog.event(for: "smoke_detector")?.name }
+        }
+        #expect(smoke(.english) == "Smoke detector")
+        #expect(smoke(.hebrew) == "גלאי עשן")
+        #expect(smoke(.english) == "Smoke detector")
+        let first = SoundEventCatalog.events
+        let reused = first.withUnsafeBufferPointer { a in
+            SoundEventCatalog.events.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+        }
+        #expect(reused)
+    }
 }

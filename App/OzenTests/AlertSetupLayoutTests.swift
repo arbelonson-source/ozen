@@ -1,3 +1,4 @@
+import OzenKit
 import SwiftUI
 import Testing
 import UIKit
@@ -50,6 +51,21 @@ struct AlertSetupLayoutTests {
             let status = measure(checked, width: 248, size: .accessibility5)
             #expect(status.width <= 248.5)
             #expect(status.height >= plain.height + 24)
+        }
+    }
+
+    @Test func fiveMutedSoundsFitAtLargestSize() throws {
+        let sounds = SoundAlertPreferences(mutedIdentifiers: ["smoke_detector", "carbon_monoxide_alarm", "fire", "ambulance_siren", "fire_engine_siren"])
+        for language in [UILanguage.german, .russian] {
+            try Localization.$override.withValue(language) {
+                let warning = try #require(NightAlertsChecklist.warning(sounds))
+                #expect(warning.split(separator: ",").count == 5)
+                let full = measure(Text(warning).fixedSize(horizontal: false, vertical: true), width: 248, size: .accessibility5)
+                let row = NightAlertsRow(ozenAlerts: .constant(true), sounds: .constant(sounds))
+                let size = measure(row.lineLimit(1), width: 248, size: .accessibility5)
+                #expect(size.width <= 248.5)
+                #expect(size.height > full.height)
+            }
         }
     }
 }

@@ -6,31 +6,43 @@ struct NightAlertsRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Binding var ozenAlerts: Bool
+    @Binding var sounds: SoundAlertPreferences
     @State private var access = NightAlertsAccess()
 
     private var value: String {
-        access.summary(ozenAlerts: ozenAlerts) == .allSet ? tr("הכול מוכן", "All set") : tr("בדקו את ההתראות", "Check notifications")
+        switch access.summary(ozenAlerts: ozenAlerts, sounds: sounds) {
+        case .allSet: tr("הכול מוכן", "All set")
+        case .checkNotifications: tr("בדקו את ההתראות", "Check notifications")
+        case .checkSounds(let warning): warning
+        }
     }
+
+    private var title: String { tr("התראות במהלך הלילה", "Alerts through the night") }
 
     var body: some View {
         NavigationLink {
-            NightAlertsView(access: $access, ozenAlerts: $ozenAlerts)
+            NightAlertsView(access: $access, ozenAlerts: $ozenAlerts, sounds: $sounds)
         } label: {
-            if dynamicTypeSize.isAccessibilitySize {
+            if dynamicTypeSize.isAccessibilitySize || NightAlertsChecklist.warning(sounds) != nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
+                    Text(title)
                     Text(value).foregroundStyle(.secondary)
                 }
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 LabeledContent {
                     Text(value).foregroundStyle(.secondary)
                 } label: {
-                    Text(tr("התראות במהלך הלילה", "Alerts through the night"))
+                    Text(title)
                 }
             }
         }
         .ozenRowLabel()
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("nightAlertsRow")
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -45,8 +57,8 @@ struct NightAlertsAccess {
     var lockScreen = NightAlertsChecklist.Setting.enabled
     var sound = NightAlertsChecklist.Setting.enabled
 
-    func summary(ozenAlerts: Bool) -> NightAlertsChecklist.Summary {
-        NightAlertsChecklist.summary(authorization: authorization, alerts: alerts, lockScreen: lockScreen, sound: sound, ozenAlerts: ozenAlerts)
+    func summary(ozenAlerts: Bool, sounds: SoundAlertPreferences) -> NightAlertsChecklist.Summary {
+        NightAlertsChecklist.summary(authorization: authorization, alerts: alerts, lockScreen: lockScreen, sound: sound, ozenAlerts: ozenAlerts, sounds: sounds)
     }
 
     static func current() async -> NightAlertsAccess {

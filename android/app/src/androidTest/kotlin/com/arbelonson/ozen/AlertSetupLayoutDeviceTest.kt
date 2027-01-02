@@ -1,6 +1,16 @@
 package com.arbelonson.ozen
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.tr
+import org.junit.Assert.assertTrue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -154,5 +164,38 @@ class AlertSetupLayoutDeviceTest {
         compose.onNode(hasSetTextAction()).performScrollTo().assertWidthIsAtLeast(280.dp).performTextInput("  דנה  ")
         compose.onNodeWithText("סיום").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle { assertEquals(listOf("דנה", "closed"), actions) }
+    }
+
+    @Test fun fiveMutedSoundsInGerman() = checkNightRow(UILanguage.German)
+
+    @Test fun fiveMutedSoundsInRussian() = checkNightRow(UILanguage.Russian)
+
+    private fun checkNightRow(language: UILanguage) {
+        val sounds = SoundAlertPreferences(mutedIdentifiers = setOf("smoke_detector", "carbon_monoxide_alarm", "fire", "ambulance_siren", "fire_engine_siren"))
+        val warning = Localization.withLanguage(language) { requireNotNull(NightAlerts.warning(sounds)) }
+        val title = Localization.withLanguage(language) { tr("התראות במהלך הלילה", "Alerts through the night") }
+        compose.runOnUiThread {
+            Localization.language = language
+            compose.activity.setContent {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),
+                    LocalLayoutDirection provides LayoutDirection.Ltr,
+                ) {
+                    OzenTheme(dark = true, highContrast = true) {
+                        Box(Modifier.size(320.dp, 540.dp).verticalScroll(rememberScrollState())) {
+                            NightSettingsRow(warning, 1) {}
+                        }
+                    }
+                }
+            }
+        }
+        val row = compose.onNode(hasText(title) and hasText(warning) and hasClickAction()).fetchSemanticsNode()
+        assertEquals(Role.Button, row.config[SemanticsProperties.Role])
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(warning, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 1 && !layout.hasVisualOverflow)
+        assertEquals(warning.length, layout.getLineEnd(layout.lineCount - 1))
     }
 }

@@ -1,5 +1,8 @@
 {
  "amharic": {
+  "Alerts are off for: %1": "ለእነዚህ ድምፆች ማንቂያዎች ጠፍተዋል፦ %1",
+  "Sound alerts are off.": "የድምፅ ማንቂያዎች ጠፍተዋል።",
+  "Turn on: %1": "አብሩ፦ %1",
   "Loud bang": "ከፍተኛ ድምፅ",
   "Could be a shot or an explosion": "የተኩስ ወይም የፍንዳታ ድምፅ ሊሆን ይችላል",
   "Uncertain shots and explosions appear as “Loud bang”.": "እርግጠኛ ካልሆንን ተኩስና ፍንዳታ «ከፍተኛ ድምፅ» ተብለው ይታያሉ።",
@@ -1357,6 +1360,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” ቀድሞውኑ በዝርዝሩ ውስጥ አለ፣ ግን ጠፍቷል። እንደገና ለመጠቀም “ያብሩ” ይንኩ።"
  },
  "arabic": {
+  "Alerts are off for: %1": "التنبيهات متوقفة للأصوات التالية: %1",
+  "Sound alerts are off.": "تنبيهات الأصوات متوقفة.",
+  "Turn on: %1": "تشغيل: %1",
   "Loud bang": "دويّ قوي",
   "Could be a shot or an explosion": "قد يكون طلقة أو انفجارًا",
   "Uncertain shots and explosions appear as “Loud bang”.": "عند الشك يظهر إطلاق النار والانفجار باسم «دويّ قوي».",
@@ -2714,6 +2720,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "‏“%1”‏ موجودة في القائمة لكنها متوقفة. لإعادة استخدامها، يُرجى الضغط على “تشغيل”."
  },
  "chineseSimplified": {
+  "Alerts are off for: %1": "以下声音的提醒已关闭：%1",
+  "Sound alerts are off.": "声音提醒已关闭。",
+  "Turn on: %1": "开启：%1",
   "Loud bang": "巨响",
   "Could be a shot or an explosion": "可能是枪声或爆炸声",
   "Uncertain shots and explosions appear as “Loud bang”.": "无法确定的枪声或爆炸声会显示为「巨响」。",
@@ -4071,6 +4080,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1”已在列表中，但已关闭。点按“开启”即可重新使用。"
  },
  "french": {
+  "Alerts are off for: %1": "Les alertes sont désactivées pour les sons suivants : %1",
+  "Sound alerts are off.": "Les alertes sonores sont désactivées.",
+  "Turn on: %1": "Activer : %1",
   "Loud bang": "Forte détonation",
   "Could be a shot or an explosion": "Peut-être un tir ou une explosion",
   "Uncertain shots and explosions appear as “Loud bang”.": "En cas de doute, un tir ou une explosion apparaît comme « Forte détonation ».",
@@ -5428,6 +5440,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "« %1 » figure déjà dans la liste, mais la détection est désactivée. Touchez « Activer » pour la réactiver."
  },
  "german": {
+  "Alerts are off for: %1": "Für diese Geräusche sind die Warnungen ausgeschaltet: %1",
+  "Sound alerts are off.": "Geräuschwarnungen sind ausgeschaltet.",
+  "Turn on: %1": "Einschalten: %1",
   "Loud bang": "Lauter Knall",
   "Could be a shot or an explosion": "Möglicherweise ein Schuss oder eine Explosion",
   "Uncertain shots and explosions appear as “Loud bang”.": "Bei Unsicherheit erscheint für Schüsse und Explosionen „Lauter Knall“.",
@@ -6785,6 +6800,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "„%1“ steht bereits in der Liste, ist aber ausgeschaltet. Zum erneuten Aktivieren auf „Einschalten“ tippen."
  },
  "hindi": {
+  "Alerts are off for: %1": "इन आवाज़ों के लिए अलर्ट बंद हैं: %1",
+  "Sound alerts are off.": "आवाज़ों के अलर्ट बंद हैं।",
+  "Turn on: %1": "चालू करें: %1",
   "Loud bang": "तेज़ धमाका",
   "Could be a shot or an explosion": "गोली चलने या विस्फोट की आवाज़ हो सकती है",
   "Uncertain shots and explosions appear as “Loud bang”.": "संदेह होने पर गोली या विस्फोट के लिए “तेज़ धमाका” दिखता है।",
@@ -8142,6 +8160,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” सूची में पहले से है, लेकिन बंद है। फिर से इस्तेमाल करने के लिए “चालू करें” पर टैप करें।"
  },
  "portuguese": {
+  "Alerts are off for: %1": "Os alertas estão desativados para os seguintes sons: %1",
+  "Sound alerts are off.": "Os alertas de sons estão desativados.",
+  "Turn on: %1": "Ativar: %1",
   "Loud bang": "Estrondo forte",
   "Could be a shot or an explosion": "Pode ser um tiro ou uma explosão",
   "Uncertain shots and explosions appear as “Loud bang”.": "Em caso de dúvida, tiros e explosões aparecem como “Estrondo forte”.",
@@ -9499,6 +9520,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” já está na lista, mas está desativado. Toque em “Ligar” para usar novamente."
  },
  "russian": {
+  "Alerts are off for: %1": "Оповещения об этих звуках выключены: %1",
+  "Sound alerts are off.": "Оповещения о звуках выключены.",
+  "Turn on: %1": "Включить: %1",
   "Loud bang": "Громкий хлопок",
   "Could be a shot or an explosion": "Возможно, выстрел или взрыв",
   "Uncertain shots and explosions appear as “Loud bang”.": "При сомнении выстрелы и взрывы отмечаются как «Громкий хлопок».",
@@ -10856,6 +10880,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "«%1» уже есть в списке, но отключено. Нажмите «Включить», чтобы включить снова."
  },
  "spanish": {
+  "Alerts are off for: %1": "Las alertas están desactivadas para estos sonidos: %1",
+  "Sound alerts are off.": "Las alertas de sonidos están desactivadas.",
+  "Turn on: %1": "Activar: %1",
   "Loud bang": "Estruendo fuerte",
   "Could be a shot or an explosion": "Podría ser un disparo o una explosión",
   "Uncertain shots and explosions appear as “Loud bang”.": "En caso de duda, los disparos y explosiones aparecen como «Estruendo fuerte».",
@@ -12213,6 +12240,9 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "«%1» ya está en la lista, pero está desactivado. Toca «Activar» para volver a usarlo."
  },
  "ukrainian": {
+  "Alerts are off for: %1": "Сповіщення про ці звуки вимкнено: %1",
+  "Sound alerts are off.": "Сповіщення про звуки вимкнено.",
+  "Turn on: %1": "Увімкнути: %1",
   "Loud bang": "Гучний гуркіт",
   "Could be a shot or an explosion": "Можливо, постріл або вибух",
   "Uncertain shots and explosions appear as “Loud bang”.": "У разі сумніву постріли й вибухи позначаються як «Гучний гуркіт».",

@@ -8,7 +8,7 @@ public enum NightAlertsChecklist {
     }
 
     public enum Summary: Sendable, Equatable {
-        case allSet, checkNotifications
+        case allSet, checkNotifications, checkSounds(String)
     }
 
     public enum Notifications: Sendable, Equatable {
@@ -34,7 +34,20 @@ public enum NightAlertsChecklist {
         return sound == .enabled ? .hiddenWhenLocked : .quietUnlockedOnly
     }
 
-    public static func summary(authorization: Authorization, alerts: Setting, lockScreen: Setting = .enabled, sound: Setting = .enabled, ozenAlerts: Bool = true) -> Summary {
-        notifications(authorization: authorization, alerts: alerts, lockScreen: lockScreen, sound: sound, ozenAlerts: ozenAlerts) == .allowed ? .allSet : .checkNotifications
+    public static func mutedDangers(_ sounds: SoundAlertPreferences) -> [SoundEvent] {
+        guard !sounds.mutedIdentifiers.isEmpty else { return [] }
+        return SoundEventCatalog.listed.filter { $0.importance == .critical && sounds.isMuted($0.identifier) }
+    }
+
+    public static func warning(_ sounds: SoundAlertPreferences) -> String? {
+        guard sounds.isEnabled else { return tr("ההתראות על צלילים כבויות.", "Sound alerts are off.") }
+        let names = mutedDangers(sounds).map(\.name)
+        guard !names.isEmpty else { return nil }
+        return tr("ההתראות על הצלילים האלה כבויות: %1", "Alerts are off for: %1", args: [names.joined(separator: ", ")])
+    }
+
+    public static func summary(authorization: Authorization, alerts: Setting, lockScreen: Setting = .enabled, sound: Setting = .enabled, ozenAlerts: Bool = true, sounds: SoundAlertPreferences = .init()) -> Summary {
+        if let warning = warning(sounds) { return .checkSounds(warning) }
+        return notifications(authorization: authorization, alerts: alerts, lockScreen: lockScreen, sound: sound, ozenAlerts: ozenAlerts) == .allowed ? .allSet : .checkNotifications
     }
 }

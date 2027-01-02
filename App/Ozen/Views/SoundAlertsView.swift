@@ -106,9 +106,7 @@ struct SoundAlertsView: View {
             } else {
                 Text(tr("בטלפון הזה אין פנס מצלמה", "This phone has no camera light"))
             }
-            if advice != nil {
-                NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground)
-            }
+            NightAlertsRow(ozenAlerts: $viewModel.notifyWhenInBackground, sounds: $viewModel.soundAlertPreferences)
         } footer: {
             if let advice {
                 Text(advice)
@@ -118,7 +116,7 @@ struct SoundAlertsView: View {
     }
 
     static func focusAdvice(for preferences: SoundAlertPreferences) -> String? {
-        guard preferences.isEnabled else { return nil }
+        guard NightAlertsChecklist.warning(preferences) == nil else { return nil }
         return tr("בהגדרות ← ריכוז, גם ב״שינה״ וגם ב״נא לא להפריע״: הקישו על ״יישומים״ והוסיפו את אוזן, כדי שאזעקת עשן עדיין תעיר אתכם.", "In Settings > Focus, in both Sleep and Do Not Disturb, tap Apps and add Ozen, so a smoke alarm still comes through.")
     }
 

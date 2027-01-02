@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import com.arbelonson.ozen.core.Localization
+import com.arbelonson.ozen.core.SoundAlertPreferences
+import com.arbelonson.ozen.core.SoundEvent
+import com.arbelonson.ozen.core.SoundEventCatalog
 import com.arbelonson.ozen.core.tr
 
 object NightAlerts {
@@ -36,6 +39,32 @@ object NightAlerts {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
         )
+    }
+
+    private fun mutedDangers(sounds: SoundAlertPreferences): List<SoundEvent> {
+        if (sounds.mutedIdentifiers.isEmpty()) return emptyList()
+        return SoundEventCatalog.listed.filter {
+            it.importance == SoundEvent.Importance.Critical && sounds.isMuted(it.identifier)
+        }
+    }
+
+    fun warning(sounds: SoundAlertPreferences): String? {
+        if (!sounds.isEnabled) return tr("ההתראות על צלילים כבויות.", "Sound alerts are off.")
+        val names = mutedDangers(sounds).map { it.name }
+        if (names.isEmpty()) return null
+        return tr("ההתראות על הצלילים האלה כבויות: %1", "Alerts are off for: %1", listOf(names.joinToString()))
+    }
+
+    fun turnOnLabel(sounds: SoundAlertPreferences): String {
+        val names = if (sounds.isEnabled) mutedDangers(sounds).joinToString { it.name } else tr("התראות על צלילים", "Sound alerts")
+        return tr("להפעיל: %1", "Turn on: %1", listOf(names))
+    }
+
+    fun restore(sounds: SoundAlertPreferences): SoundAlertPreferences {
+        if (!sounds.isEnabled) return sounds.copy(isEnabled = true)
+        return mutedDangers(sounds).fold(sounds) { current, event ->
+            current.withMuted(event.identifier, false)
+        }
     }
 
     fun openItems(
