@@ -1119,21 +1119,17 @@ private fun HomeComputerSection(
         checking = true
         val typed = address
         val typedCode = code
+        forgetCheck()
+        addressNotKept = false
+        val generation = checkGeneration
         scope.launch {
-            forgetCheck()
-            addressNotKept = false
-            var generation = checkGeneration
             val result = engineSettings.testConnection(typed, typedCode, current) { stored ->
                 if (!stored.addressKept) {
                     addressNotKept = true
                     ScreenReader.said(context, SavingTroubleNotice.title)
                 }
                 if (typedCode.isNotBlank()) codeSaveFailed = !stored.codeStored
-                if (stored.codeStored) {
-                    if (code == typedCode) code = ""
-                    forgetCheck()
-                    generation = checkGeneration
-                }
+                if (stored.codeStored && code == typedCode) code = ""
             }
             checking = false
             if (generation == checkGeneration) check = result
@@ -1199,6 +1195,7 @@ private fun HomeComputerSection(
                     value = code,
                     onValueChange = {
                         code = it
+                        forgetCheck()
                         codeSaveFailed = false
                     },
                     label = {

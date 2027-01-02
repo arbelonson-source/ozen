@@ -41,7 +41,7 @@ object NightAlerts {
         )
     }
 
-    private fun mutedDangers(sounds: SoundAlertPreferences): List<SoundEvent> {
+    internal fun mutedDangers(sounds: SoundAlertPreferences): List<SoundEvent> {
         if (sounds.mutedIdentifiers.isEmpty()) return emptyList()
         return SoundEventCatalog.listed.filter {
             it.importance == SoundEvent.Importance.Critical && sounds.isMuted(it.identifier)
@@ -115,7 +115,7 @@ object NightAlerts {
     }
 
     fun dndText(through: Boolean, alarmsAllowed: Boolean, phoneLabel: (String) -> String? = { null }, alarmsSilent: Boolean = false): String {
-        if (through) return tr("צלילים דחופים, כמו גלאי עשן, מגיעים גם ב״נא לא להפריע״.", "Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+        if (through) return tr("פעיל", "On")
         val override = label(SystemLabels.OVERRIDE_DND, tr("התעלמות ממצב 'נא לא להפריע'", "Override Do Not Disturb"), phoneLabel)
         return if (!alarmsAllowed && alarmsSilent) {
             tr(
@@ -130,11 +130,7 @@ object NightAlerts {
                 listOf(override),
             )
         } else {
-            tr(
-                "ב״נא לא להפריע״ ייתכן שגלאי עשן לא יעיר אתכם. אפשרו להתראות ״חירום״ של אוזן לעקוף את ״נא לא להפריע״: בדף שייפתח הפעילו את ״%1״.",
-                "In Do Not Disturb, a smoke alarm may not wake you. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.",
-                listOf(override),
-            )
+            tr("להפעיל: %1", "Turn on: %1", listOf(override))
         }
     }
 

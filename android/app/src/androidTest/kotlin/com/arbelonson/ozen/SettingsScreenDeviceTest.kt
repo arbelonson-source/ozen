@@ -268,6 +268,30 @@ class SettingsScreenDeviceTest {
     }
 
     @Test
+    fun editingDuringConnectionTest() {
+        app.settings.change { it.homeServerAddress = "ws://10.0.2.2:9" }
+        compose.onNodeWithText("Settings").performClick()
+        compose.onAllNodesWithText("Home computer").onFirst().performScrollTo().performClick()
+        val address = compose.onNodeWithText("Computer address")
+        compose.onNodeWithText("The pairing code from the computer").performScrollTo().performTextInput("code-for-the-test")
+        keyboardAway()
+        val test = compose.onNodeWithText("Test connection").performScrollTo()
+        // Start and edit in one UI turn, before the code save can return.
+        val edit = requireNotNull(address.fetchSemanticsNode().config[SemanticsActions.SetText].action)
+        val start = requireNotNull(test.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            start()
+            edit(androidx.compose.ui.text.AnnotatedString("ws://10.0.2.2:8"))
+        }
+        compose.waitUntil(60_000) {
+            compose.onAllNodesWithText("Pairing code saved on the phone").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Checking…")).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("ws://10.0.2.2:8").assertExists()
+        compose.onNodeWithText("No answer from the computer", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun settingsOffersToDownloadModelsOverCellularDataWithAnyEngineAndKeepsTheChoice() {
         app.settings.change {
             it.engine = TranscriptionEngineKind.WhisperKit
@@ -2576,10 +2600,11 @@ class SettingsScreenDeviceTest {
         val opened = AtomicInteger(0)
         AlertNotifier.alarmsOverrideDoNotDisturb = { overrides.get() }
         AlertNotifier.openAlarmSettings = { opened.incrementAndGet() }
+        app.settings.change { it.soundAlerts = it.soundAlerts.withMuted("smoke_detector", true) }
         try {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Sounds at home").performScrollTo().performClick()
-            compose.onNodeWithText("tap above and let Ozen’s Emergency alerts override Do Not Disturb", substring = true).performScrollTo().assertExists()
+            compose.onNodeWithText("Turn on: Override Do Not Disturb", substring = true).performScrollTo().assertExists()
             compose.onNodeWithText(row).performScrollTo().performClick()
             compose.waitUntil(5_000) { opened.get() == 1 }
 
@@ -2587,7 +2612,7 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(row).fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithText("tap above and let Ozen’s Emergency alerts override Do Not Disturb", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Turn on: Override Do Not Disturb", substring = true).assertDoesNotExist()
         } finally {
             AlertNotifier.alarmsOverrideDoNotDisturb = overrideBefore
             AlertNotifier.openAlarmSettings = openBefore
@@ -2679,7 +2704,7 @@ class SettingsScreenDeviceTest {
             AlertNotifier.alarmsAllowed = { true }
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("In Do Not Disturb, a smoke alarm may not wake you. Let Ozen’s Emergency alerts override it: on the page that opens, turn on Override Do Not Disturb.").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Turn on: Override Do Not Disturb").fetchSemanticsNodes().isNotEmpty() }
         } finally {
             AlertNotifier.allowed = allowedBefore
             AlertNotifier.alarmsAllowed = alarmsBefore
@@ -2721,7 +2746,7 @@ class SettingsScreenDeviceTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Open the battery list").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("Android lets Ozen keep running while the phone sleeps.").performScrollTo().assertExists()
-        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.").performScrollTo().assertExists()
+        compose.onNodeWithText("On").performScrollTo().assertExists()
         compose.onNodeWithText("Back").performClick()
         row("Alerts through the night", "All set")
 
@@ -2744,7 +2769,7 @@ class SettingsScreenDeviceTest {
         compose.onNode(hasText("Open the battery list") and hasClickAction()).performScrollTo().assertExists()
         compose.onNode(hasText("Urgent sounds in Do Not Disturb") and isHeading() and hasStateDescription("Completed"))
             .performScrollTo().assert(!hasClickAction())
-        compose.onNodeWithText("Urgent sounds, like a smoke alarm, come through Do Not Disturb.")
+        compose.onNodeWithText("On")
             .performScrollTo().assert(!isHeading() and !hasClickAction())
         compose.onNodeWithContentDescription("Needs checking").assertDoesNotExist()
         compose.onNodeWithContentDescription("Completed").assertDoesNotExist()

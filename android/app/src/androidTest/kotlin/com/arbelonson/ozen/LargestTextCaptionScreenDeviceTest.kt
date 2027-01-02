@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -154,6 +156,64 @@ class LargestTextCaptionScreenDeviceTest {
     }
 
     @Test
+    fun continueAppearsAtTheTopOfAScrolledToolbar() {
+        atTheLargestText("720x1280", sideways = true, language = AppLanguage.German)
+        showCaptions()
+        val past = SoundEventCatalog.event("smoke_detector")!!
+        compose.runOnUiThread {
+            CaptionState.missedSound(MissedSound(SoundAlert(event = past, confidence = 1.0, timestamp = 0.0), "14:05"))
+        }
+        val button = compose.onNode(hasTestTag(STATUS_BUTTON))
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag(STATUS_BUTTON)))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 2_000f) }
+        compose.waitForIdle()
+        assertTrue("Toolbar did not scroll", !wholly(button.fetchSemanticsNode()))
+        showCaptions(interrupted = true)
+        assertTrue("Continue stayed above the viewport", wholly(button.fetchSemanticsNode()))
+    }
+
+    @Test
+    fun batteryAndContinueAtDoubleSize() {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        atTheLargestText("720x1280", sideways = true, language = AppLanguage.German)
+        showCaptions(interrupted = true)
+        compose.runOnUiThread { CaptionState.battery(BatteryWarning.Low(19)) }
+        compose.waitForIdle()
+        val warning = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
+        val title = compose.onNode(hasText(warning), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Battery percentage clipped: ${title.boundsInRoot} of ${title.size}", wholly(title))
+        assertTrue(wholly(compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()))
+        assertTrue(wholly(compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()))
+    }
+
+    @Test
+    fun continueWithAlarms() {
+        app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
+        resizeWindow("810x1440", true, AppLanguage.German, 2f)
+        showCaptions(interrupted = true)
+        val past = SoundEventCatalog.event("smoke_detector")!!
+        compose.runOnUiThread {
+            CaptionState.missedSound(MissedSound(SoundAlert(event = past, confidence = 1.0, timestamp = 0.0), "14:05"))
+        }
+        compose.waitForIdle()
+        fun checkButton() {
+            val button = compose.onNode(hasTestTag(STATUS_BUTTON)).fetchSemanticsNode()
+            assertTrue("Continue clipped: ${button.size}, shown ${button.boundsInRoot}", wholly(button))
+        }
+        checkButton()
+        val live = SoundEventCatalog.event("carbon_monoxide_alarm")!!
+        compose.runOnUiThread {
+            CaptionState.battery(BatteryWarning.Low(19))
+            CaptionState.sound(SoundAlert(event = live, confidence = 0.9, timestamp = System.currentTimeMillis() / 1_000.0))
+        }
+        compose.waitForIdle()
+        checkButton()
+        assertTrue(wholly(compose.onNode(hasText(live.name), useUnmergedTree = true).fetchSemanticsNode()))
+        assertTrue(wholly(compose.onAllNodes(hasText(tr("סגירה", "Close")), useUnmergedTree = true).fetchSemanticsNodes().first()))
+        assertTrue(wholly(compose.onAllNodes(hasText(said.last())).fetchSemanticsNodes().first()))
+    }
+
+    @Test
     fun turnedSidewaysAtTheLargestTextACaptionLineStillShowsBesideTheButtons() {
         atTheLargestText("720x1280", sideways = true)
         showCaptions()
@@ -194,7 +254,8 @@ class LargestTextCaptionScreenDeviceTest {
             compose.runOnUiThread { CaptionState.battery(BatteryWarning.Low(19)) }
             val warning = tr("הסוללה ב־%1%", "Battery at %1%", listOf("19"))
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(warning), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasText(warning), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            val percentage = compose.onNode(hasText(warning), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("Battery percentage clipped in $language", wholly(percentage))
             checkButton("with a battery warning")
             app.settings.change { it.display = it.display.copy(fontSize = DisplayPreferences.maximumFontSize) }
             compose.waitForIdle()
