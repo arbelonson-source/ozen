@@ -1410,7 +1410,7 @@ struct SettingsView: View {
                     // a stepper lands on, so the warning is announced too.
                     Text(viewModel.quietHours.startHour == viewModel.quietHours.endHour
                          ? Self.allDayQuietHoursText
-                         : tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through."))
+                         : tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("quietHoursFootnote")
@@ -1873,7 +1873,7 @@ struct SettingsView: View {
     }
 
     private static var allDayQuietHoursText: String {
-        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.")
+        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.")
     }
 
     private static func hourLabel(_ hour: Int) -> String {

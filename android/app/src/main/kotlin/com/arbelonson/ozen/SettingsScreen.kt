@@ -1505,9 +1505,9 @@ private fun AlertsSection(
     // on screen don't say that, so the note does, and it is read out only
     // when its words change while shown, never on appearing or scrolling in.
     val quietHoursNote = if (quietHours.startHour == quietHours.endHour) {
-        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.")
+        tr("כששעות השקט מתחילות ומסתיימות באותה שעה, הן נמשכות כל היום. כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.")
     } else {
-        tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. התראות על סכנה מגיעות תמיד.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.")
+        tr("כשאוזן מוצגת על המסך, הטלפון עדיין עשוי לרטוט בהתראות רגילות. שעות השקט לא משתיקות התראות על סכנה.", "While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.")
     }
     AnnounceWhenTextChanges(notifyInBackground && quietHours.isEnabled, quietHoursNote)
     SectionHeader(tr("התראות", "Alerts"))

@@ -1,8 +1,8 @@
 import Foundation
 
 /// Quiet hours silence ordinary background alerts. While Ozen is on
-/// screen, ordinary alerts can still vibrate. Critical alerts always
-/// get through, even when the start and end hours match.
+/// screen, ordinary alerts can still vibrate. Critical alerts ignore
+/// quiet hours, even when the start and end hours match.
 ///
 /// Off by default: nothing about the app is quieter unless she chose it.
 public struct QuietHours: Sendable, Equatable, Codable {

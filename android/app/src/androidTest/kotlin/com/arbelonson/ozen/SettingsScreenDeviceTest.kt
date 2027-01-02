@@ -1481,7 +1481,7 @@ class SettingsScreenDeviceTest {
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.isEnabled }
         hour("Starts", "22:00").performScrollTo()
         hour("Ends", "07:00").assertExists()
-        compose.onNodeWithText("While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.").assertExists()
+        compose.onNodeWithText("While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.").assertExists()
 
         val laterStart = compose.onNode(hasContentDescription("+ Start: one hour later"))
         laterStart.performScrollTo().performClick()
@@ -1494,7 +1494,7 @@ class SettingsScreenDeviceTest {
 
         hour("Ends", "06:00").performSemanticsAction(SemanticsActions.SetProgress) { it(23f) }
         compose.waitUntil(5_000) { app.settings.current.value.quietHours.endHour == 23 }
-        compose.onNodeWithText("Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Danger alerts always come through.").performScrollTo()
+        compose.onNodeWithText("Starting and ending at the same hour, quiet hours last all day. While Ozen is on screen, ordinary alerts can still make the phone vibrate. Quiet hours don’t silence danger alerts.").performScrollTo()
         assertEquals(QuietHours(isEnabled = true, startHour = 23, endHour = 23), app.settings.current.value.quietHours)
 
         compose.onNode(hasText("Alert on phone when the screen is off") and isToggleable()).performScrollTo().performClick()
