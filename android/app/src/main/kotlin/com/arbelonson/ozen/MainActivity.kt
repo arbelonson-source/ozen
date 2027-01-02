@@ -793,9 +793,9 @@ private fun OzenApp(
                                     app.captions.saveBeforeReading()
                                     reading = conversation to line
                                 },
-                                onFixWord = { line, heard, written, everyTime ->
-                                    app.captions.fixLine(line, heard, written).also { fixed ->
-                                        if (fixed) app.captions.saveWordFix(heard, written, everyTime)
+                                onFixWord = { line, fix, everyTime ->
+                                    app.captions.fixLine(line, fix).also { fixed ->
+                                        if (fixed) app.captions.saveWordFix(fix.heard, fix.written, everyTime)
                                     }
                                 },
                                 wordFixes = current.wordFixes,
@@ -1114,7 +1114,7 @@ private fun CaptionScreen(
     spokenLanguageNote: String?,
     onStar: (UUID) -> Unit,
     onOpen: (conversation: UUID, line: UUID) -> Unit,
-    onFixWord: (UUID, String, String, Boolean) -> Boolean,
+    onFixWord: (UUID, WordFix, Boolean) -> Boolean,
     wordFixes: List<WordFix>,
     onNameSpeaker: (line: UUID, name: String, onlyThisLine: Boolean) -> Boolean,
     savedPersonRenamed: (line: UUID, name: String) -> String?,
@@ -1265,8 +1265,8 @@ private fun CaptionScreen(
             languageCode = fixingLanguage ?: languageCode,
             fixes = wordFixes,
             refusal = WordFixResult.LineChanged.takeIf { fixRefused },
-            onSave = { heard, written, everyTime ->
-                if (fixingLine?.let { onFixWord(it, heard, written, everyTime) } == true) {
+            onSave = { fix, everyTime ->
+                if (fixingLine?.let { onFixWord(it, fix, everyTime) } == true) {
                     fixing = null
                     fixRefused = false
                     // As on the iPhone, said on a fix that went through, as

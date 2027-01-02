@@ -56,7 +56,7 @@ class FixWordDialogDeviceTest {
     fun previewShowsEveryReplacementWithPunctuationAndDisappearsForANoOp() {
         compose.runOnUiThread {
             compose.activity.setContent {
-                FixWordDialog("see, see!", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {})
+                FixWordDialog("see, see!", "en", emptyList(), onSave = { _, _ -> }, onDismiss = {})
             }
         }
         heard().performTextInput("see")
@@ -82,7 +82,7 @@ class FixWordDialogDeviceTest {
             ReducedMotion.isOn = { true }
             compose.runOnUiThread {
                 compose.activity.setContent {
-                    FixWordDialog("דינה כאן", "he", emptyList(), onSave = { _, _, _ -> }, onDismiss = {})
+                    FixWordDialog("דינה כאן", "he", emptyList(), onSave = { _, _ -> }, onDismiss = {})
                 }
             }
             heard().performTextInput("דינה")
@@ -101,7 +101,7 @@ class FixWordDialogDeviceTest {
         compose.runOnUiThread {
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                    FixWordDialog("along the river ".repeat(20), "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {})
+                    FixWordDialog("along the river ".repeat(20), "en", emptyList(), onSave = { _, _ -> }, onDismiss = {})
                 }
             }
         }
@@ -136,7 +136,7 @@ class FixWordDialogDeviceTest {
         var refusal by mutableStateOf<WordFixResult?>(null)
         compose.runOnUiThread {
             compose.activity.setContent {
-                FixWordDialog("by the see", "en", emptyList(), refusal, onSave = { _, _, _ -> refusal = WordFixResult.LineChanged }, onDismiss = {})
+                FixWordDialog("by the see", "en", emptyList(), refusal, onSave = { _, _ -> refusal = WordFixResult.LineChanged }, onDismiss = {})
             }
         }
         heard().performTextInput("see")
@@ -176,7 +176,7 @@ class FixWordDialogDeviceTest {
         compose.runOnUiThread {
             compose.activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                    FixWordDialog(start + "bridge", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {})
+                    FixWordDialog(start + "bridge", "en", emptyList(), onSave = { _, _ -> }, onDismiss = {})
                 }
             }
         }
@@ -205,7 +205,7 @@ class FixWordDialogDeviceTest {
     fun aLineThatGetsShorterWhileItsLastWordIsPickedKeepsTheDialogOpen() {
         var shown by mutableStateOf("we will meet at the station at nine and then go home")
         compose.runOnUiThread {
-            compose.activity.setContent { FixWordDialog(shown, languageCode = "en", fixes = emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+            compose.activity.setContent { FixWordDialog(shown, languageCode = "en", fixes = emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         }
         compose.onNodeWithContentDescription("home").performClick()
         compose.onNodeWithText("Now type how it should be written").assertExists()
@@ -223,7 +223,7 @@ class FixWordDialogDeviceTest {
     fun aWordOfAHebrewLineIsHandedToTheScreenReaderInHebrew() {
         assumeTrue(Locale.getDefault().language == "en")
         compose.runOnUiThread {
-            compose.activity.setContent { FixWordDialog("שלום לכולם", languageCode = "he", fixes = emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+            compose.activity.setContent { FixWordDialog("שלום לכולם", languageCode = "he", fixes = emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         }
         val spoken = compose.onNodeWithText("שלום").fetchSemanticsNode().config[SemanticsProperties.Text].single()
         assertEquals(listOf("he"), spoken.spanStyles.mapNotNull { it.item.localeList?.firstOrNull()?.language })

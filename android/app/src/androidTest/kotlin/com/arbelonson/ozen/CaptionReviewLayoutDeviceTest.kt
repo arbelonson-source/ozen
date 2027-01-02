@@ -77,7 +77,7 @@ class CaptionReviewLayoutDeviceTest {
     fun aLongLineKeepsTheFieldsNearTheWordsAndTypingDoesNotMoveThemApart() {
         val line = "station " + "along the river ".repeat(30) + "bridge"
         compose.runOnUiThread {
-            compose.activity.setContent { FixWordDialog(line, "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+            compose.activity.setContent { FixWordDialog(line, "en", emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         }
         val first = compose.onNode(hasText("station") or hasContentDescription("station"))
         val last = compose.onNode(hasText("bridge") or hasContentDescription("bridge"))

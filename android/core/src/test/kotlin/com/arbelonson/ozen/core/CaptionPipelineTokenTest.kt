@@ -205,6 +205,34 @@ class CaptionPipelineTokenTest {
         assertNull(pipeline.correctWord(UUID.randomUUID(), WordFix("Shira", "Shera")))
     }
 
+    @Test fun tappedDosesSurviveRereading() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.emit(token(id, "Take 2 then 2", at = 1_000.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.commitStaleSegments(now = 1_000_000.0)
+        assertEquals("Take 2 then 1", pipeline.correctWord(id, WordFix("2", "1", 3..3)))
+        assertEquals("Take 4 then 1", pipeline.correctWord(id, WordFix("2", "4", 1..1)))
+        engine.emit(token(id, "Take 2 then 2 today", final = true, at = 1_002.0))
+        assertTrue(eventually { pipeline.segments[0].text == "Take 4 then 1 today" })
+    }
+
+    @Test fun tappedDosesMoveWithTheWords() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.emit(token(id, "Take 2 then 2", at = 1_000.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.commitStaleSegments(now = 1_000_000.0)
+        assertEquals("Take 2 then 1", pipeline.correctWord(id, WordFix("2", "1", 3..3)))
+        assertEquals("Take 4 then 1", pipeline.correctWord(id, WordFix("2", "4", 1..1)))
+        engine.emit(token(id, "Please Take 2 then 2 today", final = true, at = 1_002.0))
+        assertTrue(eventually { pipeline.segments[0].text == "Please Take 4 then 1 today" })
+    }
+
     @Test
     fun `a second hand correction on a line keeps the first one working when the engine rewrites the line`() = runTest {
         val engine = FakeEngine()

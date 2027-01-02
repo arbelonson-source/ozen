@@ -55,7 +55,7 @@ class CorrectionEntryDeviceTest {
     @Test
     fun aTappedPhraseIsEditableAndClearingItDropsTheSelection() {
         compose.runOnUiThread {
-            compose.activity.setContent { FixWordDialog("by the see", "en", emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+            compose.activity.setContent { FixWordDialog("by the see", "en", emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         }
         word("the").performClick()
         word("see").performClick()

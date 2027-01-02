@@ -701,7 +701,7 @@ class ConversationSaver(
     fun fixLine(sessionID: UUID, segmentID: UUID, fix: WordFix, onScreen: (UUID, WordFix) -> Boolean): WordFixResult {
         var took: Boolean? = null
         onMainThread { took = fixOnScreen(sessionID, segmentID, fix, onScreen) }
-        val saved = took ?: return writer.fixTextNow(sessionID, segmentID) { WordFixes.apply(listOf(fix), it) }
+        val saved = took ?: return writer.fixTextNow(sessionID, segmentID) { WordFixes.applyingEdit(fix, it) }
         writer.waitUntilIdle()
         return if (saved) WordFixResult.Saved else WordFixResult.LineChanged
     }
@@ -747,7 +747,7 @@ class ConversationSaver(
         val owner = closed.values.lastOrNull {
             it.record?.frozen == true && it.record.shown.any { line -> line.id == segmentID }
         }?.record ?: return null
-        return writer.fixTextNow(owner.id, segmentID) { WordFixes.apply(listOf(fix), it) } == WordFixResult.Saved
+        return writer.fixTextNow(owner.id, segmentID) { WordFixes.applyingEdit(fix, it) } == WordFixResult.Saved
     }
 
     /**

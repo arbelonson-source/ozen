@@ -370,7 +370,7 @@ class TalkBackWalkDeviceTest(private val language: UILanguage) {
     fun theFixWordDialog() {
         val first = if (rightToLeft) "דינה" else "Dina"
         val line = if (rightToLeft) "דינה כבר כאן" else "Dina is here"
-        show { FixWordDialog(line, language.languageCode, emptyList(), onSave = { _, _, _ -> }, onDismiss = {}) }
+        show { FixWordDialog(line, language.languageCode, emptyList(), onSave = { _, _ -> }, onDismiss = {}) }
         compose.onNode(hasText(first) or hasContentDescription(first)).performClick()
         val stops = walk("fixing a word")
         assertTrue(stops.first { it.label.startsWith(first) && it.checkable }.checked)

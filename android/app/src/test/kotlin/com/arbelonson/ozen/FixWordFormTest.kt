@@ -11,6 +11,11 @@ import kotlin.test.Test
 class FixWordFormTest {
     private val line = "I spoke with Shera yesterday"
 
+    @Test fun tappedPreview() {
+        assertEquals("see, sea!", FixWordForm.preview("see, see!", "see", "sea", 1..1))
+        assertEquals("sea, see!", FixWordForm.preview("see, see!", "see", "sea", 0..0))
+    }
+
     @Test
     fun aTypedWordThatIsNotInTheLineCannotBeSavedAndTheDialogSaysSoWhileOneFromTheLineCan() {
         assertTrue(FixWordForm.changes(line, heard = "shera", written = "Shira"))

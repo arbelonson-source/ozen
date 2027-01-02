@@ -358,4 +358,44 @@ class WordFixesTest {
         assertEquals(listOf("笹木さんが来た"), marked.map { shown.substring(it.start, it.endExclusive) })
         assertEquals(listOf("佐々木さんが来た"), WordFixes.applyToUncertain(listOf(fix("々", "木")), "佐々木さんが来た", listOf("佐々木さんが来た")))
     }
+
+    @Test fun reusableRuleHasNoPosition() {
+        val rules = WordFixes.adding(WordFix("see", "sea", 1..1), emptyList())
+        assertNull(rules.single().picked)
+        assertEquals("sea, sea!", WordFixes.apply(rules, "see, see!"))
+    }
+
+    @Test fun tappedWords() {
+        val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/tapped-words.tsv")
+        for (row in file.readLines()) {
+            val (line, first, last, written, expected) = row.split('\t')
+            val range = first.toInt()..last.toInt()
+            val heard = WordFixes.wordsOf(line).slice(range).joinToString(" ")
+            val fix = WordFix(heard, written, range)
+            assertEquals(expected, WordFixes.applyingEdit(fix, line))
+        }
+    }
+
+    @Test fun movedWords() {
+        val file = java.io.File(System.getProperty("ozen.fixtures"), "logic/moved-words.tsv")
+        for (row in file.readLines()) {
+            val (line, edits, final, expected) = row.split('\t')
+            var shown = line
+            var reading = final
+            for (edit in edits.split(',')) {
+                val (index, written) = edit.split(':')
+                val i = index.toInt()
+                val fix = WordFix(WordFixes.wordsOf(shown)[i], written, i..i, shown)
+                reading = WordFixes.applyingEdit(fix, reading, replaying = true)
+                shown = WordFixes.applyingEdit(fix, shown)
+            }
+            assertEquals(expected, reading, row)
+        }
+    }
+
+    @Test fun missingWordBeforeAndAfterSave() {
+        val fix = WordFix("15", "50", 1..1, "take 15")
+        assertEquals("take", WordFixes.applyingEdit(fix, "take"))
+        assertEquals("take 50", WordFixes.applyingEdit(fix, "take", replaying = true))
+    }
 }

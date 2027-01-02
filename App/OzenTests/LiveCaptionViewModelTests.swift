@@ -4221,6 +4221,22 @@ struct LiveCaptionViewModelDeleteConversationTests {
         return (viewModel, engine, pipeline, history)
     }
 
+    @Test func onlyTheTappedDoseIsSaved() async throws {
+        let (viewModel, engine, pipeline, history) = makeFixingViewModel()
+        await viewModel.start()
+        await say("Take 2 then 2", at: Date().timeIntervalSince1970, into: engine, until: viewModel, count: 1)
+        pipeline.commitStaleSegments(now: Date().timeIntervalSince1970 + 1_000_000)
+        try #require(await eventually { pipeline.segments.first?.isCommitted == true })
+        viewModel.persistHistory(ended: false)
+        let conversation = try #require(history.listSummaries().first)
+        let line = try #require(history.load(id: conversation.id)?.segments.first)
+        let fix = WordFix(heard: "2", written: "1", picked: 3...3)
+        #expect(viewModel.applyWordFix(fix, always: false, lineID: line.id, sessionID: conversation.id) == .saved)
+        #expect(viewModel.segments.first?.text == "Take 2 then 1")
+        #expect(history.load(id: conversation.id)?.segments.first?.text == "Take 2 then 1")
+        #expect(viewModel.settings.wordFixes.isEmpty)
+    }
+
     @Test("a word fixed in History that the line on screen no longer has is not saved or kept: the sheet closed as if it had been, since the line had changed since it opened")
     func historyFixOfAWordTheLineOnScreenNoLongerHas() async throws {
         let (viewModel, engine, pipeline, history) = makeFixingViewModel()

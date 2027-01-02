@@ -850,7 +850,7 @@ class CaptionPipeline(
      */
     private var analyzingVoiceRun: UUID? = null
     private var silencePhraseGuard = SilencePhraseGuard()
-    private val handFixes = HashMap<UUID, List<WordFix>>()
+    private val handFixes = HashMap<UUID, MutableList<WordFix>>()
 
     /** [print] is null when the window may be the end of that person's own line: the reply after it can be anybody's. */
     private class RecentSpeechCluster(val id: Int, val at: Double, val print: VoicePrint?)
@@ -4403,7 +4403,7 @@ class CaptionPipeline(
 
     private fun withHandFixes(segment: TranscriptSegment): TranscriptSegment {
         val fixes = handFixes[segment.id] ?: return segment
-        return segment.copy(text = WordFixes.apply(fixes, segment.text))
+        return segment.copy(text = fixes.fold(segment.text) { text, fix -> WordFixes.applyingEdit(fix, text, replaying = true) })
     }
 
     private fun upsert(shown: TranscriptSegment) {
@@ -4477,9 +4477,10 @@ class CaptionPipeline(
         val index = segments.indexOfLast { it.id == id }
         if (index < 0 || !segments[index].isCommitted) return null
         val current = segments[index].text
-        val text = WordFixes.apply(listOf(fix), current)
+        val text = WordFixes.applyingEdit(fix, current)
         if (text == current) return null
-        handFixes[id] = WordFixes.adding(fix, handFixes[id].orEmpty())
+        val saved = if (fix.picked != null && fix.tappedLine == null) fix.copy(tappedLine = current) else fix
+        handFixes.getOrPut(id) { mutableListOf() }.add(saved)
         setSegment(index, segments[index].copy(text = text))
         keywordHitSegmentIDs = if (keywordMatcher.matches(text).isEmpty()) keywordHitSegmentIDs - id else keywordHitSegmentIDs + id
         onCaptionsChanged?.invoke()

@@ -792,6 +792,37 @@ struct TranscriptHistoryWriterTests {
         #expect(writer.lastFailure != nil)
     }
 
+    @Test func tappedDoseInHistory() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = TranscriptHistoryWriter(store: store, queue: DispatchQueue(label: "test.dose"))
+        var session = record(id: UUID(), lines: 1, ended: true)
+        session.segments[0].text = "Take 2 then 2"
+        writer.saveNow(session)
+        let id = session.segments[0].id
+        let fix = WordFix(heard: "2", written: "1", picked: 3...3)
+        #expect(writer.fixTextNow(sessionID: session.id, segmentID: id, with: fix) == .saved)
+        #expect(writer.fixTextNow(sessionID: session.id, segmentID: id, with: fix) == .lineChanged)
+        let saved = try #require(store.load(id: session.id))
+        #expect(saved.segments.first?.text == "Take 2 then 1")
+        #expect(TranscriptHistoryStore.exportText(saved).contains("Take 2 then 1"))
+    }
+
+    @Test func movedDoseInHistory() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = TranscriptHistoryWriter(store: store, queue: DispatchQueue(label: "test.dose"))
+        var session = record(id: UUID(), lines: 1, ended: true)
+        session.segments[0].text = "please take 15 at 8"
+        writer.saveNow(session)
+        let id = session.segments[0].id
+        let fix = WordFix(heard: "15", written: "50", picked: 1...1, tappedLine: "take 15 at 8")
+        #expect(writer.fixTextNow(sessionID: session.id, segmentID: id, with: fix) == .saved)
+        let saved = try #require(store.load(id: session.id))
+        #expect(saved.segments.first?.text == "please take 50 at 8")
+        #expect(TranscriptHistoryStore.exportText(saved).contains("please take 50 at 8"))
+    }
+
     @Test("a word fixed in History is fixed in the words the saved line has now, and one the line no longer has writes nothing")
     func wordFixReadsTheSavedLineAsItIsNow() throws {
         let (store, dir) = makeStore()

@@ -65,7 +65,7 @@ import com.arbelonson.ozen.ui.OzenSpacing
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<WordFix>, refusal: WordFixResult? = null, onSave: (heard: String, written: String, everyTime: Boolean) -> Unit, onDismiss: () -> Unit) {
+internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<WordFix>, refusal: WordFixResult? = null, onSave: (fix: WordFix, everyTime: Boolean) -> Unit, onDismiss: () -> Unit) {
     val words = remember(shown) { WordFixes.wordsOf(shown) }
     var first by rememberSaveable { mutableStateOf(-1) }
     var last by rememberSaveable { mutableStateOf(-1) }
@@ -79,7 +79,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
     val heard = if (pick != null) picked else typed.trim()
     // The note describes the last attempt. Save stays available for a retry.
     val standing = refusal.takeIf { heard == submittedHeard && written.trim() == submittedWritten }
-    val preview = remember(shown, heard, written) { FixWordForm.preview(shown, heard, written) }
+    val preview = remember(shown, heard, written, pick) { FixWordForm.preview(shown, heard, written, pick) }
     val ready = preview != null
     val note = FixWordForm.note(shown, typed, heard, written)
     val tooLong = WordFixes.tooLong(heard, written)
@@ -180,7 +180,7 @@ internal fun FixWordDialog(shown: String, languageCode: String, fixes: List<Word
                 onClick = {
                     submittedHeard = heard
                     submittedWritten = written.trim()
-                    onSave(heard, written.trim(), keeps)
+                    onSave(WordFix(heard, written.trim(), pick, pick?.let { shown }), keeps)
                 },
                 enabled = ready,
             ) { Text(tr("שמירה", "Save")) }
@@ -321,11 +321,11 @@ internal object FixWordForm {
      */
     fun changes(shown: String, heard: String, written: String): Boolean = preview(shown, heard, written) != null
 
-    fun preview(shown: String, heard: String, written: String): String? {
+    fun preview(shown: String, heard: String, written: String, picked: IntRange? = null): String? {
         if (WordFixes.tooLong(heard, written)) return null
-        val correction = listOf(WordFix(heard, written.trim()))
-        if (WordFixes.normalized(correction).isEmpty()) return null
-        return WordFixes.apply(correction, shown).takeUnless { it == shown }
+        val correction = WordFix(heard, written.trim(), picked)
+        if (WordFixes.normalized(listOf(correction)).isEmpty()) return null
+        return WordFixes.applyingEdit(correction, shown).takeUnless { it == shown }
     }
 
     /**

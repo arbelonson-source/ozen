@@ -4653,7 +4653,7 @@ public final class CaptionPipeline {
     private func withHandFixes(_ segment: TranscriptSegment) -> TranscriptSegment {
         guard let fixes = handFixes[segment.id] else { return segment }
         var fixed = segment
-        fixed.text = WordFixes.apply(fixes, to: segment.text)
+        fixed.text = fixes.reduce(segment.text) { WordFixes.applyingEdit($1, to: $0, replaying: true) }
         return fixed
     }
 
@@ -4700,9 +4700,11 @@ public final class CaptionPipeline {
     public func correctWord(inSegment id: UUID, with fix: WordFix) -> String? {
         guard let index = segments.lastIndex(where: { $0.id == id }), segments[index].isCommitted else { return nil }
         let current = segments[index].text
-        let text = WordFixes.apply([fix], to: current)
+        let text = WordFixes.applyingEdit(fix, to: current)
         guard text != current else { return nil }
-        handFixes[id] = WordFixes.adding(fix, to: handFixes[id] ?? [])
+        var saved = fix
+        if saved.picked != nil && saved.tappedLine == nil { saved.tappedLine = current }
+        handFixes[id, default: []].append(saved)
         segments[index].text = text
         if keywordMatcher.matches(in: text).isEmpty {
             keywordHitSegmentIDs.remove(id)
