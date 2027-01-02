@@ -500,7 +500,7 @@ object WordFixes {
         val new = wordsOf(text)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
         val width = new.size - old.size + range.count()
-        if ((width == 1 || width == range.count()) && old.take(range.first) == new.take(range.first) &&
+        if (old.size > range.count() && (width == 1 || width == range.count()) && old.take(range.first) == new.take(range.first) &&
             old.drop(range.last + 1) == new.drop(range.first + width)
         ) return range.first until range.first + width
 

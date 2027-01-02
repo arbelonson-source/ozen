@@ -158,7 +158,7 @@ public enum WordFixes {
         guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
         let start = range.lowerBound, end = range.upperBound + 1
         let width = new.count - old.count + range.count
-        if (width == 1 || width == range.count), old[..<start].elementsEqual(new.prefix(start)),
+        if old.count > range.count, width == 1 || width == range.count, old[..<start].elementsEqual(new.prefix(start)),
            old[end...].elementsEqual(new.suffix(old.count - end)) {
             return start...(start + width - 1)
         }

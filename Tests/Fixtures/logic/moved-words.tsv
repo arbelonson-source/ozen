@@ -28,3 +28,6 @@ take two tablets now	1-2:five	take three pills now	take five now
 take two tablets now	1-2:five	take three now	take five now
 take two tablets now	1-2:five	take two more tablets now	take two more tablets now
 take two tablets now	1-2:five	do not take two tablets now	do not take five now
+2	0:5	Stop	Stop
+15	0:50	please 15	please 50
+שתיים	0:חמש	לא	לא
