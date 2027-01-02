@@ -166,7 +166,15 @@ enum ScreenshotFixtures {
         // it listed one conversation three times, with the speaker under
         // both her Hebrew name and the gallery's English one.
         try? viewModel.historyStore.deleteAll()
-        let segments = viewModel.pipeline.seedForScreenshots()
+        let arguments = ProcessInfo.processInfo.arguments
+        let store = arguments.contains("-uiTestStore")
+        let doorbell = arguments.contains("-uiTestDoorbell")
+        let english = viewModel.uiLanguage == .english
+        var turns = english
+            ? ["Thanks! When should we leave?", "At ten. Coffee on the way?", "Yes, by the park"]
+            : ["תודה! מתי נצא?", "בעשר. נשתה קפה בדרך?", "כן, ליד הפארק"]
+        if doorbell { turns.removeLast() }
+        let segments = viewModel.pipeline.seedForScreenshots(storeTurns: store ? turns : [])
         // The star saves the conversation, as it does a live one; a copy
         // saved here as well listed the same morning twice in History and
         // its starred line twice in Starred lines.
@@ -279,6 +287,22 @@ enum ScreenshotFixtures {
             }
         }
 
+        if store {
+            let pad = arguments.contains("-uiTestStorePad")
+            viewModel.display.fontSize = pad ? (english ? 48 : 56) : (english ? 26 : 28)
+            let phonePhrase = english ? "Please speak closer to the phone" : "דברו קרוב יותר לטלפון, בבקשה"
+            if let index = viewModel.quickPhrases.firstIndex(of: phonePhrase) {
+                viewModel.removeQuickPhrases(at: IndexSet(integer: index))
+                viewModel.forgetRemovedQuickPhrases()
+            }
+            if doorbell {
+                // The live view observes incoming sounds after it appears.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1))
+                    viewModel.pipeline.hearSoundForScreenshots("door_bell")
+                }
+            }
+        }
         VoiceOverWalkFixtures.apply(to: viewModel)
         return viewModel
     }
