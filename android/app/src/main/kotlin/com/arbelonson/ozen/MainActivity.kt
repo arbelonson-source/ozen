@@ -98,6 +98,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1414,17 +1415,27 @@ private fun CaptionScreen(
     val shortWindow = windowHeight - bars <= SHORT_WINDOW_DP.dp
     val edge = if (shortWindow) OzenSpacing.Unit else OzenSpacing.Page
     val placement = foldPlacement(rememberFoldSplit(), edge, OzenSpacing.Page)
+    val resume = state.status.action == PhasePresentation.Action.Resume
     val pastAlarm = state.missedSounds.any { it.alert.event.importance == SoundEvent.Importance.Critical }
-    val criticalAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical || pastAlarm
-    val lineRoom = if (hasLines && placement == null && (shortWindow || criticalAlarm)) {
+    val liveAlarm = shownSound?.event?.importance == SoundEvent.Importance.Critical
+    val criticalAlarm = liveAlarm || pastAlarm
+    val lineRoom = if (hasLines && placement == null && (shortWindow || criticalAlarm || resume)) {
         // With nonlinear font scaling the glyphs can exceed the requested line height.
         with(density) { (linesDisplay.fontSize * 1.25).sp.toDp() } + OzenSpacing.Unit
     } else null
     val alarmLine = lineRoom?.takeIf { criticalAlarm }
+    // Measure before scrolling so the reason and tools give way before the alarm detail.
+    var bannerHeight by remember { mutableIntStateOf(0) }
+    val reserve = when {
+        resume && (criticalAlarm || state.battery != null) -> (lineRoom ?: 0.dp) + with(density) { bannerHeight.toDp() }
+        alarmLine != null -> alarmLine / (1f - BANNER_SHARE)
+        else -> lineRoom
+    }
     CaptionColumn(
         edge = edge,
         // Let the toolbar scroll before a tall alarm crops the newest line.
-        lineHeight = if (alarmLine == null) lineRoom else alarmLine / (1f - BANNER_SHARE),
+        lineHeight = reserve,
+        resume = resume,
         modifier = Modifier
             .fillMaxSize()
             .drawWithContent {
@@ -1449,10 +1460,12 @@ private fun CaptionScreen(
             // two thirds of the room they scroll. Half cut the "Attention!"
             // line of a carbon monoxide alarm at the largest text.
             // Once Pause has its minimum height, let the alarm scroll above the newest line.
-            val limit = if (alarmLine == null) Dp.Infinity else maxOf(OzenSpacing.MinTouch, maxHeight - alarmLine)
+            val reserved = if (resume) lineRoom else alarmLine
+            val minimum = if (resume && liveAlarm) OzenSpacing.MinTouch * 2 else OzenSpacing.MinTouch
+            val limit = if (reserved == null) Dp.Infinity else maxOf(minimum, maxHeight - reserved)
             // A past alarm needs the time and the name together. Let its
             // explanation wrap right down to the reserved caption line.
-            val bannerRoom = if (pastAlarm && alarmLine != null) limit else minOf(maxHeight * BANNER_SHARE, limit)
+            val bannerRoom = if (resume || (pastAlarm && alarmLine != null)) limit else minOf(maxHeight * BANNER_SHARE, limit)
             val bannerFade = if (criticalAlarm && shortWindow) OzenSpacing.Unit else DefaultScrollFade
             val compactWelcome = maxHeight < 256.dp * LocalDensity.current.fontScale
             val bannerScroll = rememberScrollState()
@@ -1475,7 +1488,8 @@ private fun CaptionScreen(
                             layout(limits.maxWidth, banner.height) { banner.place(-margin, 0) }
                         }
                         .heightIn(max = bannerRoom)
-                        .scrollWhenNeeded(bannerScroll, bannerFade),
+                        .scrollWhenNeeded(bannerScroll, bannerFade)
+                        .onSizeChanged { bannerHeight = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     onScreenPartComposed?.invoke("banners")
@@ -1666,14 +1680,15 @@ private fun CaptionScreen(
                 onScreenPartComposed?.invoke("toolbar")
                 val density = LocalDensity.current
                 val limit = when {
+                    resume -> windowHeight - bars
                     pastAlarm && !shortWindow && density.fontScale > 1.3f -> windowHeight * 0.4f
                     criticalAlarm -> windowHeight * 0.5f
-                    state.status.action == PhasePresentation.Action.Resume ||
-                        (sideways && (state.status.tint == PhaseTint.Problem || state.status.tint == PhaseTint.Attention || state.status.isBusy)) -> windowHeight - bars
+                    sideways && (state.status.tint == PhaseTint.Problem || state.status.tint == PhaseTint.Attention || state.status.isBusy) -> windowHeight - bars
                     else -> maxOf(windowHeight * 0.5f, windowHeight - bars - 104.dp)
                 }
                 val barRoom = minOf(limit, placement?.slot ?: controlsRoom)
                 val barScroll = rememberScrollState()
+                LaunchedEffect(resume) { if (resume) barScroll.scrollTo(0) }
                 Surface(
                     Modifier
                         .fillMaxWidth()
@@ -1765,6 +1780,7 @@ private fun CaptionColumn(
     modifier: Modifier,
     edge: Dp,
     lineHeight: Dp?,
+    resume: Boolean,
     content: @Composable ColumnScope.(Dp) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
@@ -1773,7 +1789,8 @@ private fun CaptionColumn(
             val spare = constraints.maxHeight - lineHeight.roundToPx() - button.roundToPx()
             minOf(edge, (spare.coerceAtLeast(0) / 3).toDp())
         }
-        val controlsRoom = lineHeight?.let { maxOf(STATUS_BUTTON_HEIGHT, maxHeight - it - gap * 3) } ?: Dp.Infinity
+        val minimum = if (resume) STATUS_BUTTON_HEIGHT + DividerDefaults.Thickness + 2.dp else STATUS_BUTTON_HEIGHT
+        val controlsRoom = lineHeight?.let { maxOf(minimum, maxHeight - it - gap * 3) } ?: Dp.Infinity
         Column(
             Modifier.fillMaxSize().padding(horizontal = OzenSpacing.Page, vertical = minOf(gap, 6.dp)),
             verticalArrangement = Arrangement.spacedBy(gap),

@@ -124,8 +124,8 @@ object NightStartCheck {
     fun text(problem: Problem, phoneLabel: (String) -> String? = { null }, sounds: SoundAlertPreferences = SoundAlertPreferences()): String = when (problem) {
         Problem.Sounds -> NightAlerts.warning(sounds) ?: tr("צלילים בבית", "Sounds at home")
         Problem.Battery -> NightAlerts.batteryText(false, phoneLabel = phoneLabel)
-        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן, ולכן כשהמסך כבוי לא תגיע שום התראה.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will arrive when the screen is off.")
-        Problem.NotificationsOff -> tr("ההתראות של אוזן כבויות בהגדרות הטלפון, ולכן כשהמסך כבוי לא תגיע שום התראה.", "Ozen’s notifications are turned off in the phone’s settings, so no alert will arrive when the screen is off.")
+        Problem.OffInOzen -> tr("האפשרות ״התראה בטלפון כשהמסך כבוי״ כבויה בהגדרות של אוזן.", "“Alert on phone when the screen is off” is turned off in Ozen’s settings.")
+        Problem.NotificationsOff -> tr("ההתראות של אוזן כבויות בהגדרות הטלפון.", "Ozen’s notifications are turned off in the phone’s settings.")
         Problem.DoNotDisturb -> NightAlerts.dndText(false, alarmsAllowed = true, phoneLabel = phoneLabel)
         Problem.EmergencySilent -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel, alarmsSilent = true)
         Problem.EmergencyOff -> NightAlerts.dndText(false, alarmsAllowed = false, phoneLabel = phoneLabel)
@@ -172,13 +172,17 @@ internal fun NightStartCard(soundsOnly: Boolean) {
     var dismissedText by rememberSaveable { mutableStateOf("") }
     fun refresh() {
         val found = NightStartCheck.check(context)
+        val addedMute = soundsOnly && NightStartCheck.latch.newlyMuted(settings.current.value.soundAlerts)
+        val sounds = NightStartCheck.Problem.Sounds
         val dismissed = NightStartCheck.stillDismissed(NightStartCheck.decode(dismissedText), found)
+            .filterNot { addedMute && it == sounds }
         dismissedText = NightStartCheck.encode(dismissed)
         val ringer = found.ringerWarning()
+        val shown = NightStartCheck.decode(shownText)
         val next = when {
             !soundsOnly -> emptyList()
             NightStartCheck.latch.claim(settings.current.value.notifyWhenInBackground, ringer) -> NightStartCheck.toShow(found, dismissed.toSet())
-            else -> NightStartCheck.stillOpen(NightStartCheck.decode(shownText), found)
+            else -> NightStartCheck.stillOpen(if (addedMute) shown + sounds else shown, found)
         }
         shownText = NightStartCheck.encode(next)
     }

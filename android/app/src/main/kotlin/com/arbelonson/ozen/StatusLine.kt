@@ -134,50 +134,52 @@ internal fun StatusLine(
                 }
             }
         }
-        if (sideways && tools != null) {
-            val explain = status.isBusy || status.tint == PhaseTint.Problem || status.tint == PhaseTint.Attention
-            if (explain) {
-                state()
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!explain) {
-                    Box(Modifier.weight(0.18f)) { state() }
-                    Spacer(Modifier.width(8.dp))
-                }
-                if (label != null) {
-                    Box(Modifier.weight(if (explain) 0.26f else 0.18f)) { action() }
-                    Spacer(Modifier.width(8.dp))
-                }
-                Box(Modifier.weight(0.64f)) { tools() }
-            }
-        } else {
-            if (paused && visibleHeight != Dp.Infinity) {
-                // Keep the reason above Continue whenever both fit. Otherwise let
-                // the reason scroll below it, without shrinking the text or captions.
-                Layout(content = {
-                    state()
-                    action()
-                }) { children, constraints ->
-                    val reason = children[0].measure(constraints)
-                    val button = children[1].measure(constraints)
-                    val gap = 4.dp.roundToPx()
-                    val height = reason.height + gap + button.height
-                    val buttonFirst = height > visibleHeight.roundToPx()
-                    layout(maxOf(reason.width, button.width), height) {
-                        reason.placeRelative(0, if (buttonFirst) button.height + gap else 0)
-                        button.placeRelative(0, if (buttonFirst) 0 else reason.height + gap)
+        val wide = sideways && tools != null
+        val explain = paused || status.isBusy || status.tint == PhaseTint.Problem || status.tint == PhaseTint.Attention
+        val buttons = @Composable {
+            if (wide && tools != null) {
+                Row(verticalAlignment = if (paused) Alignment.Top else Alignment.CenterVertically) {
+                    if (!explain) {
+                        Box(Modifier.weight(0.18f)) { state() }
+                        Spacer(Modifier.width(8.dp))
                     }
+                    if (label != null) {
+                        Box(Modifier.weight(if (explain) 0.26f else 0.18f)) { action() }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Box(Modifier.weight(0.64f)) { tools() }
                 }
             } else {
-                state()
-                Spacer(Modifier.height(4.dp))
                 action()
+                if (tools != null) {
+                    Spacer(Modifier.height(8.dp))
+                    tools()
+                }
             }
-            if (tools != null) {
-                Spacer(Modifier.height(8.dp))
-                tools()
+        }
+        val gap = if (wide) 8.dp else 4.dp
+        if (paused && visibleHeight != Dp.Infinity) {
+            // Let the reason scroll below the controls before losing a button.
+            Layout(content = {
+                state()
+                Column { buttons() }
+            }) { children, constraints ->
+                val reason = children[0].measure(constraints)
+                val controls = children[1].measure(constraints)
+                val space = gap.roundToPx()
+                val height = reason.height + space + controls.height
+                val controlsFirst = height > visibleHeight.roundToPx()
+                layout(maxOf(reason.width, controls.width), height) {
+                    reason.placeRelative(0, if (controlsFirst) controls.height + space else 0)
+                    controls.placeRelative(0, if (controlsFirst) 0 else reason.height + space)
+                }
             }
+        } else {
+            if (!wide || explain) {
+                state()
+                Spacer(Modifier.height(gap))
+            }
+            buttons()
         }
     }
 }

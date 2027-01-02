@@ -143,8 +143,17 @@ class NightAlertsTest {
             val off = NightAlerts.dndText(through = false, alarmsAllowed = false)
             assertTrue(off.contains("turned off") && off.contains("Turn them on"), off)
             val override = NightAlerts.dndText(through = false, alarmsAllowed = true)
-            assertTrue(!override.contains("turned off") && override.contains("override"), override)
-            assertEquals("Urgent sounds, like a smoke alarm, come through Do Not Disturb.", NightAlerts.dndText(through = true, alarmsAllowed = true))
+            assertEquals("Turn on: Override Do Not Disturb", override)
+            assertEquals("On", NightAlerts.dndText(through = true, alarmsAllowed = true))
+        }
+    }
+
+    @Test
+    fun `notification switches do not rule out the camera light`() {
+        Localization.withLanguage(UILanguage.English) {
+            for (problem in listOf(NightStartCheck.Problem.OffInOzen, NightStartCheck.Problem.NotificationsOff)) {
+                assertFalse(NightStartCheck.text(problem).contains("no alert"))
+            }
         }
     }
 
@@ -209,7 +218,7 @@ class NightAlertsTest {
             assertTrue(older.contains("״כל האפליקציות״") && older.contains("״אין לבצע אופטימיזציה״"), older)
             for (allowed in listOf(true, false)) {
                 val dnd = NightAlerts.dndText(through = false, alarmsAllowed = allowed, phoneLabel = { englishPhone[it] })
-                assertTrue(dnd.contains("״\u2068Override Do Not Disturb\u2069״"), dnd)
+                assertTrue(dnd.contains("\u2068Override Do Not Disturb\u2069"), dnd)
             }
         }
         Localization.withLanguage(UILanguage.English) {

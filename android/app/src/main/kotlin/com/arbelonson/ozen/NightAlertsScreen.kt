@@ -39,8 +39,8 @@ import com.arbelonson.ozen.ui.SettingsGroup
  * battery rules, its maker's battery manager, Do Not Disturb, and silent
  * mode. An app can't change the phone's rules for itself, so each is checked
  * where it can be, said plainly, and led to the phone's own page. Checked
- * again on returning from the phone’s settings. Disabled notifications
- * stop every alert with the screen off, so that check comes first.
+ * again on returning from the phone’s settings. The camera light can still
+ * flash when notifications are off.
  */
 @Composable
 internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose: () -> Unit, warning: String? = null) {
@@ -114,7 +114,7 @@ internal fun NightAlertsScreen(soundsOn: Boolean, onSounds: () -> Unit, onClose:
                 Step(
                     done = dnd,
                     title = tr("צלילים דחופים ב״נא לא להפריע״", "Urgent sounds in Do Not Disturb"),
-                    text = if (dnd && !ready) tr("פעיל", "On") else NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsPostable && !alarmsAllowed),
+                    text = NightAlerts.dndText(dnd, alarmsAllowed, phoneLabel = phoneLabel, alarmsSilent = alarmsPostable && !alarmsAllowed),
                     button = if (dnd) null else tr("פתחו את הגדרות החירום", "Open the Emergency settings"),
                     onButton = { AlertNotifier.openAlarmSettings(context) },
                     sharesButtonLabel = noBuzz,

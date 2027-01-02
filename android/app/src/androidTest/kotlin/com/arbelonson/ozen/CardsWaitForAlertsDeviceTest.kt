@@ -30,6 +30,7 @@ import com.arbelonson.ozen.core.PhoneSound
 import com.arbelonson.ozen.core.PhoneModelCatalog
 import com.arbelonson.ozen.core.PhoneModelSwitch
 import com.arbelonson.ozen.core.SavingTroubleNotice
+import com.arbelonson.ozen.core.SoundAlertPreferences
 import com.arbelonson.ozen.core.StoppedCaptionsNotice
 import com.arbelonson.ozen.core.TranscriptSessionSummary
 import com.arbelonson.ozen.core.TranscriptionEngineKind
@@ -89,6 +90,41 @@ class CardsWaitForAlertsDeviceTest {
         compose.waitUntil(timeoutMillis) { announced.any { it.second.startsWith(startsWith) } }
         val said = announced.first { it.second.startsWith(startsWith) }.first
         assertTrue("said ${holdEnds - said} ms before the hold ended", said >= holdEnds)
+    }
+
+    @Test
+    fun mutingDangersAfterStart() {
+        val before = app.settings.current.value.soundAlerts
+        val clear = before.copy(isEnabled = true, mutedIdentifiers = emptySet())
+        val smoke = clear.withMuted("smoke_detector", true)
+        val both = smoke.withMuted("carbon_monoxide_alarm", true)
+        fun change(value: SoundAlertPreferences) {
+            compose.runOnIdle { app.settings.change { it.soundAlerts = value } }
+            compose.waitForIdle()
+        }
+        try {
+            change(clear)
+            NightStartCheck.latch.nightStart(false)
+            compose.runOnUiThread { compose.activity.setContent { NightStartCard(soundsOnly = true) } }
+            compose.waitForIdle()
+            change(smoke)
+            compose.onNodeWithText(requireNotNull(NightAlerts.warning(smoke))).assertExists()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            change(smoke.withMuted("door_bell", true))
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+            change(both)
+            compose.onNodeWithText(requireNotNull(NightAlerts.warning(both))).assertExists()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            change(smoke)
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+            change(smoke.copy(isEnabled = false))
+            compose.onNodeWithText("Sound alerts are off.").assertExists()
+            compose.onNodeWithTag("night-start-dismiss").performClick()
+            change(smoke)
+            compose.onNodeWithTag("night-start-card").assertDoesNotExist()
+        } finally {
+            change(before)
+        }
     }
 
     @Test
