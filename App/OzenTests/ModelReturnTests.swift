@@ -45,7 +45,7 @@ struct ModelReturnTests {
         network.change(to: .wifi)
         network.change(to: .wifi)
         if !manualPick {
-            #expect(await eventually(within: .seconds(3)) { vm.settings.whisperModelVariant == "small" })
+            #expect(await eventually { vm.settings.whisperModelVariant == "small" })
         }
         try await Task.sleep(for: .milliseconds(50))
         #expect(downloads == (manualPick ? [] : ["small"]))
@@ -65,11 +65,11 @@ struct ModelReturnTests {
             }
         }
         await vm.setSpokenLanguage(.arabic)
-        try #require(await eventually(within: .seconds(3)) { attempts == 1 })
+        try #require(await eventually { attempts == 1 })
         #expect(!vm.failedModelDownloads.hasFailed("small"))
         network.change(to: .wifi)
         network.change(to: .wifi)
-        #expect(await eventually(within: .seconds(3)) { vm.settings.whisperModelVariant == "small" })
+        #expect(await eventually { vm.settings.whisperModelVariant == "small" })
         #expect(attempts == 2)
     }
 
@@ -83,7 +83,7 @@ struct ModelReturnTests {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         try #require(vm.downloadBackupModel())
-        try #require(await eventually(within: .seconds(3)) { vm.backupModelProgress == nil })
+        try #require(await eventually { vm.backupModelProgress == nil })
         #expect((vm.backupModelStatus == .failed) == !cancelled)
     }
 
@@ -103,13 +103,13 @@ struct ModelReturnTests {
             }
         }
         try #require(vm.downloadBackupModel())
-        try #require(await eventually(within: .seconds(3)) { attempts == 1 })
+        try #require(await eventually { attempts == 1 })
         await Task.yield()
         #expect(vm.backupModelProgress == 0.42)
         #expect(vm.backupModelStatus == .waitingForWiFi)
         network.change(to: .wifi)
         #expect(vm.backupModelStatus != .failed)
-        #expect(await eventually(within: .seconds(3)) { attempts == 2 && vm.backupModelProgress == nil })
+        #expect(await eventually { attempts == 2 && vm.backupModelProgress == nil })
     }
 }
 
@@ -150,13 +150,13 @@ extension ModelReturnTests {
         }
         try #require(vm.downloadBackupModel())
         for index in delays.indices {
-            try #require(await eventually(within: .seconds(2)) { clock.delays.count == index + 1 })
+            try #require(await eventually { clock.delays.count == index + 1 })
             #expect(clock.delays[index] == delays[index])
             #expect(attempts == index + 1)
             #expect(vm.backupModelStatus == .retrying)
             clock.wake?.finish()
         }
-        #expect(await eventually(within: .seconds(2)) { vm.backupModelProgress == nil })
+        #expect(await eventually { vm.backupModelProgress == nil })
         #expect(attempts == delays.count + 1)
     }
 
@@ -171,9 +171,9 @@ extension ModelReturnTests {
             }
         }
         defer { download.cancel() }
-        try #require(await eventually(within: .seconds(2)) { clock.wake != nil })
+        try #require(await eventually { clock.wake != nil })
         download.cancel()
-        try #require(await eventually(within: .seconds(2)) { clock.wake == nil })
+        try #require(await eventually { clock.wake == nil })
         do {
             try await download.value
             Issue.record("Cancelled download finished")
@@ -194,7 +194,7 @@ extension ModelReturnTests {
             if attempts == 1 { throw URLError(.networkConnectionLost) }
         }
         try #require(vm.downloadBackupModel())
-        try #require(await eventually(within: .seconds(2)) { clock.wake != nil })
+        try #require(await eventually { clock.wake != nil })
         if action == "delete" { vm.modelBeingDeleted("base") }
         if action == "change" { await vm.setWhisperModel("small", byHand: true) }
         if action == "network" {
@@ -202,7 +202,7 @@ extension ModelReturnTests {
             #expect(vm.backupModelStatus == .offline)
             network.change(to: .wifi)
         }
-        #expect(await eventually(within: .seconds(2)) { clock.wake == nil && vm.backupModelProgress == nil })
+        #expect(await eventually { clock.wake == nil && vm.backupModelProgress == nil })
         #expect(attempts == (action == "network" ? 2 : 1))
     }
 }

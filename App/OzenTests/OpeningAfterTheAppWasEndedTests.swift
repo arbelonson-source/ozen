@@ -411,7 +411,7 @@ struct OpeningAfterTheAppWasEndedTests {
 
         audio.prepareError = nil
         await gate.open()
-        #expect(await eventually(within: .seconds(5)) { model.isListeningForSoundsOnly })
+        #expect(await eventually { model.isListeningForSoundsOnly })
         #expect(cancelled == [StoppedCaptionsNotice.identifier])
         #expect(!model.phase.isListening)
     }

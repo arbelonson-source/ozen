@@ -68,6 +68,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1691,6 +1692,7 @@ private fun CaptionScreen(
                             state.status, look, live = state.captionsRunning,
                             input = state.inputInUse?.takeIf { state.phase.isListening } ?: state.selectedInput,
                             destination = state.voiceDestination,
+                            visibleHeight = barRoom - DividerDefaults.Thickness,
                             sideways = sideways, tools = tools, onTap = {
                                 when (state.status.action) {
                                     PhasePresentation.Action.Start, PhasePresentation.Action.Resume, PhasePresentation.Action.Retry ->

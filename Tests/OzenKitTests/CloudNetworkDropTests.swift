@@ -144,7 +144,8 @@ private final class DropRig {
     /// Lets a check that is under way finish, so that it costs no time on
     /// the test's clock.
     func settle() async {
-        await eventually(within: .seconds(2)) { clock.sleepers > 0 || onCloud }
+        // A held phone preparation cannot schedule a check until the test opens its gate.
+        await eventually { clock.sleepers > 0 || onCloud || phone.heldPrepares > 0 }
     }
 
     func run(_ duration: Double) async {

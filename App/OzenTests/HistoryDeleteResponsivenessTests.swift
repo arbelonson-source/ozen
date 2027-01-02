@@ -21,7 +21,7 @@ struct HistoryDeleteResponsivenessTests {
         await vm.start()
         let now = Date().timeIntervalSince1970
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "Before", isFinal: true, timestamp: now))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 1 })
+        try #require(await eventually { vm.segments.count == 1 })
         vm.persistHistory(ended: false)
         let id = try #require(history.listSummaries().first?.id)
         try disk.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
@@ -32,7 +32,7 @@ struct HistoryDeleteResponsivenessTests {
         } catch {}
         try disk.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "After", isFinal: true, timestamp: now + 1))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 2 })
+        try #require(await eventually { vm.segments.count == 2 })
         vm.persistHistory(ended: false)
         #expect(history.load(id: id)?.segments.map(\.text) == ["Before", "After"])
     }
@@ -63,13 +63,13 @@ struct HistoryDeleteResponsivenessTests {
         await vm.start()
         let now = Date().timeIntervalSince1970
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "Before", isFinal: true, timestamp: now))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 1 })
+        try #require(await eventually { vm.segments.count == 1 })
         vm.persistHistory(ended: false)
         let id = try #require(history.listSummaries().first?.id)
         let deletion = Task { try await vm.deleteConversation(id: id) }
-        try #require(await eventually(within: .seconds(3)) { reading.withLock { $0 } })
+        try #require(await eventually { reading.withLock { $0 } })
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "After", isFinal: true, timestamp: now + 1))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 2 })
+        try #require(await eventually { vm.segments.count == 2 })
         vm.persistHistory(ended: false, inBackground: true)
         release.signal()
         try await deletion.value
@@ -107,14 +107,14 @@ extension HistoryDeleteResponsivenessTests {
         await vm.start()
         let now = Date().timeIntervalSince1970
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "Saved", isFinal: true, timestamp: now))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 1 })
+        try #require(await eventually { vm.segments.count == 1 })
         vm.persistHistory(ended: false)
         let id = try #require(history.listSummaries().first?.id)
         engine.emit(TranscriptToken(utteranceID: UUID(), text: "Unsaved", isFinal: true, timestamp: now + 1))
-        try #require(await eventually(within: .seconds(3)) { vm.segments.count == 2 })
+        try #require(await eventually { vm.segments.count == 2 })
         try disk.createDirectory(at: folder.appendingPathComponent(".pending-caption-removals"), withIntermediateDirectories: false)
         let first = Task { try await vm.deleteConversation(id: id) }
-        try #require(await eventually(within: .seconds(3)) { reading.withLock { $0 } })
+        try #require(await eventually { reading.withLock { $0 } })
         await action(vm, id, release)
         do {
             try await first.value

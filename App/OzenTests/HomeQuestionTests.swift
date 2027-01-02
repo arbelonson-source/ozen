@@ -56,12 +56,12 @@ struct HomeQuestionTests {
         let initial = settings
         let start = Task { await pipeline.start(settings: initial) }
         defer { access.answer(false); pipeline.stop(); start.cancel() }
-        let asked = await eventually(within: .seconds(5)) { access.question != nil }
+        let asked = await eventually { access.question != nil }
         try #require(asked)
         #expect(await !computer.opened)
         if choice == "stop" {
             pipeline.stop()
-            #expect(await eventually(within: .seconds(2)) { access.question == nil })
+            #expect(await eventually { access.question == nil })
             phone.pendingDownload = nil
             settings.engine = .whisperKit
             await pipeline.start(settings: settings)
@@ -74,12 +74,12 @@ struct HomeQuestionTests {
         if installed { #expect(pipeline.activeEngineKind == .whisperKit) }
         access.answer(choice != "cancel")
         if choice == "offline" {
-            #expect(await eventually(within: .seconds(3)) { reason()?.contains("could not connect") == true })
+            #expect(await eventually { reason()?.contains("could not connect") == true })
             #expect(pipeline.phase.isListening == installed)
         } else if choice == "yes" {
-            #expect(await eventually(within: .seconds(5)) { pipeline.phase.isListening && pipeline.activeEngineKind == .homeServer })
+            #expect(await eventually { pipeline.phase.isListening && pipeline.activeEngineKind == .homeServer })
         } else {
-            #expect(await eventually(within: .seconds(3)) { reason() == "unencrypted home connection declined" })
+            #expect(await eventually { reason() == "unencrypted home connection declined" })
             #expect(pipeline.phase.isListening == installed)
             #expect(await !computer.opened)
         }
@@ -103,14 +103,14 @@ struct HomeQuestionTests {
         var finished = false
         let first = Task { _ = try? await connector.open(url); finished = true }
         defer { access.answer(false) }
-        let shown = await eventually(within: .seconds(3)) { access.question != nil }
+        let shown = await eventually { access.question != nil }
         try #require(shown)
         let engine = HomeServerEngine(address: "desktop.local", token: { "example" }, connector: connector)
         let other = Task { await engine.checkAvailability(languageCode: "en") }
-        let bothWaiting = await eventually(within: .seconds(3)) { access.waiterCount == 2 }
+        let bothWaiting = await eventually { access.waiterCount == 2 }
         try #require(bothWaiting)
         first.cancel()
-        #expect(await eventually(within: .seconds(2)) { finished })
+        #expect(await eventually { finished })
         #expect(access.question != nil)
         access.answer(false)
         let check = HomeServerCheck(availability: await other.value, seconds: 0)

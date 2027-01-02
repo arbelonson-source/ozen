@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arbelonson.ozen.core.AudioInputDescriptor
@@ -40,6 +42,7 @@ internal fun StatusLine(
     destination: String? = null,
     sideways: Boolean = false,
     tools: (@Composable () -> Unit)? = null,
+    visibleHeight: Dp = Dp.Infinity,
     onTap: () -> Unit,
 ) {
     onScreenPartComposed?.invoke("status line")
@@ -148,9 +151,28 @@ internal fun StatusLine(
                 Box(Modifier.weight(0.64f)) { tools() }
             }
         } else {
-            state()
-            Spacer(Modifier.height(4.dp))
-            action()
+            if (paused && visibleHeight != Dp.Infinity) {
+                // Keep the reason above Continue whenever both fit. Otherwise let
+                // the reason scroll below it, without shrinking the text or captions.
+                Layout(content = {
+                    state()
+                    action()
+                }) { children, constraints ->
+                    val reason = children[0].measure(constraints)
+                    val button = children[1].measure(constraints)
+                    val gap = 4.dp.roundToPx()
+                    val height = reason.height + gap + button.height
+                    val buttonFirst = height > visibleHeight.roundToPx()
+                    layout(maxOf(reason.width, button.width), height) {
+                        reason.placeRelative(0, if (buttonFirst) button.height + gap else 0)
+                        button.placeRelative(0, if (buttonFirst) 0 else reason.height + gap)
+                    }
+                }
+            } else {
+                state()
+                Spacer(Modifier.height(4.dp))
+                action()
+            }
             if (tools != null) {
                 Spacer(Modifier.height(8.dp))
                 tools()
