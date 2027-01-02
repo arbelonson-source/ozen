@@ -582,15 +582,15 @@ final class OzenScreenshotUITests: XCTestCase {
         let prefix = hebrew ? "store-he" : "store-en"
         let dark = hebrew ? "hebrewDefault" : "galleryDark"
         let light = hebrew ? "hebrewGalleryLight" : "galleryLight"
-        let parts = hebrew ? ["אפשר לחזור", "על זה קצת", "יותר לאט?"] : ["Could you", "say that again,", "a bit slower?"]
         let app = XCUIApplication()
         let pad = UIDevice.current.userInterfaceIdiom == .pad
 
+        let reply = hebrew ? "אפשר לחזור על זה קצת יותר לאט?" : (pad ? "Could you say that again, a bit slower?" : "A little slower, please?")
         func launch(_ variant: String, doorbell: Bool = false, textSize: String? = nil) {
             app.launchArguments = ["-uiTestScreenshots", variant, "-uiTestCaptionGallery", "-uiTestStore"]
             if pad { app.launchArguments.append("-uiTestStorePad") }
             if doorbell { app.launchArguments.append("-uiTestDoorbell") }
-            if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
+            if let textSize { app.launchArguments += ["-uiTestStoreReply", "-UIPreferredContentSizeCategoryName", textSize] }
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["transcriptScroll"].waitForExistence(timeout: 10))
         }
@@ -601,31 +601,41 @@ final class OzenScreenshotUITests: XCTestCase {
         launch(light)
         capture(app, name: "\(prefix)-2-light")
         app.terminate()
-        let replySize = "UICTContentSizeCategoryXXL"
-        launch(dark, doorbell: true, textSize: pad ? "UICTContentSizeCategoryAccessibilityL" : replySize)
+        launch(dark, doorbell: true)
         let bell = hebrew ? "צלצול בדלת" : "Doorbell"
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", bell)).firstMatch.waitForExistence(timeout: 5))
         capture(app, name: "\(prefix)-3-doorbell")
-        if pad {
-            app.terminate()
-            launch(dark, textSize: replySize)
-        }
+        app.terminate()
+        launch(dark, textSize: pad && hebrew ? "UICTContentSizeCategoryAccessibilityM" : "UICTContentSizeCategoryXXL")
         let say = app.descendants(matching: .any)["typeToSpeakButton"]
         tapBarButtonWhenReachable(app, say, prefix, opens: "typeToSpeakScreen")
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10))
-        let reply = pad ? parts.joined(separator: "\u{2028}") : (hebrew ? parts.joined(separator: " ") : "A little slower, please?")
         app.textFields.firstMatch.typeText(reply)
         let tip = app.buttons["Continue"]
         if tip.waitForExistence(timeout: 2) { tip.tap() }
         if hebrew {
             app.buttons["hideReplyKeyboard"].tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-            app.navigationBars.firstMatch.swipeUp()
+            if !pad { app.navigationBars.firstMatch.swipeUp() }
         }
         capture(app, name: "\(prefix)-4-reply")
         app.buttons["bigTextButton"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["bigTextScreen"].waitForExistence(timeout: 10))
-        app.buttons[hebrew ? "היפוך" : "Flip"].tap()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        if pad {
+            app.buttons["bigTextClear"].tap()
+            let message = hebrew
+                ? "אפשר לחזור על זה\nקצת יותר לאט?\n\nהכתוביות מולי,\nתנו לי רגע לקרוא.\n\nואפשר לדבר\nאחד אחד?\n\nתודה!"
+                : "Could you say that\na bit slower?\n\nI’m reading the captions.\nGive me a moment.\n\nCould we speak\none at a time?\n\nThank you!"
+            editor.typeText(message)
+        } else {
+            let more = hebrew ? "רק רגע, עוד לא סיימתי לקרוא." : "Just a moment, I’m reading the captions."
+            editor.typeText("\n\n" + more)
+        }
+        let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+        start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         capture(app, name: "\(prefix)-5-big-letters")
         app.terminate()

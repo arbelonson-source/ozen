@@ -290,6 +290,9 @@ enum ScreenshotFixtures {
         if store {
             let pad = arguments.contains("-uiTestStorePad")
             viewModel.display.fontSize = pad ? (english ? 48 : 56) : (english ? 26 : 28)
+            if arguments.contains("-uiTestStoreReply") {
+                viewModel.display.fontSize = DisplayPreferences.maximumFontSize
+            }
             let phonePhrase = english ? "Please speak closer to the phone" : "דברו קרוב יותר לטלפון, בבקשה"
             if let index = viewModel.quickPhrases.firstIndex(of: phonePhrase) {
                 viewModel.removeQuickPhrases(at: IndexSet(integer: index))
