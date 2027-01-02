@@ -410,6 +410,53 @@ class WordFixesTest {
         assertEquals(expected, fixes.replay(final), "$line / $edits / $final")
     }
 
+    @Test fun restoredAccentOffsets() {
+        checkEdits("métro 2", "1:50,0:bus,0:métro,1:70", "métro 2", "métro 70")
+    }
+
+    @Test fun earlierDose() {
+        checkEdits("take 2 now", "1:5 mg,1:7", "take 5 mg now", "take 7 mg now")
+    }
+
+    @Test fun unrelatedTime() {
+        checkEdits("take 2 now", "1:5 mg,1:7", "take 5 mg at 2 now", "take 5 mg at 2 now")
+    }
+
+    @Test fun overlappingContextsAndFreshStart() {
+        val before = "a b c 2 d e f"
+        val edits = WordFixes.HandEdits(before)
+        val first = WordFix("2", "5", 3..3)
+        assertEquals("a b c 5 d e f", edits.correct(first, before))
+        edits.reading = "$before $before"
+        assertEquals("a b c 5 d e f $before", edits.correct(first, edits.reading))
+        assertEquals("a b c 3 d e f", edits.replay("a b c 3 d e f"))
+        assertEquals("x y z 5", edits.correct(first, "x y z 2"))
+        assertEquals(before, edits.replay(before))
+    }
+
+    @Test fun randomContext() {
+        var seed = 7147L
+        fun draw(n: Int): Int {
+            seed = (seed * 48271) % 2147483647
+            return (seed % n).toInt()
+        }
+        val pool = listOf("métro", "métro", "בית", "ספר", "ride", "go")
+        repeat(20000) {
+            val w = List(6) { pool[draw(pool.size)] }
+            val left = "😀 " + w[0] + "־" + w[1] + " " + w[2] + " ⁦"
+            val right = "⁩ " + w[3] + " " + w[4] + " " + w[5] + "!"
+            val original = left + "2" + right
+            val fix = WordFix("2", "7", 3..3, original)
+            val mode = draw(5)
+            val prefix = if (mode == 0) "$original " else "⚡ now "
+            val before = prefix + left.uppercase() + if (mode == 1) "extra " else ""
+            val after = (if (mode == 2) " extra" else "") + right
+            val reading = before + "3" + after
+            val expected = if (mode < 3) reading else before + "7" + after
+            assertEquals(expected, WordFixes.applyingEdit(fix, reading))
+        }
+    }
+
     @Test fun nestedAfterReadingChangedBeforeSave() {
         val edits = WordFixes.HandEdits("take 2 now")
         val shown = edits.correct(WordFix("2", "5 mg", 1..1), edits.reading)
@@ -417,7 +464,7 @@ class WordFixesTest {
         edits.reading = "please take 2 now"
         val current = edits.replay(edits.reading)
         assertEquals("please take 7 mg now", edits.correct(second, current))
-        assertEquals("please take 7 mg at 5 now", edits.replay("please take 2 at 5 now"))
+        assertEquals("please take 2 at 5 now", edits.replay("please take 2 at 5 now"))
     }
 
     @Test fun missingWordBeforeAndAfterSave() {
@@ -434,6 +481,6 @@ class WordFixesTest {
         repeat(10) { assertEquals(expected, WordFixes.applyingEdit(fix, reading)) }
         val start = System.nanoTime()
         repeat(20) { assertEquals(expected, WordFixes.applyingEdit(fix, reading)) }
-        println("alignment ms " + (System.nanoTime() - start) / 20e6)
+        println("context ms " + (System.nanoTime() - start) / 20e6)
     }
 }

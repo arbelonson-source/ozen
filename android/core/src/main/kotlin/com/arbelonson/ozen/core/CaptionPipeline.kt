@@ -4371,7 +4371,7 @@ class CaptionPipeline(
         discardedThrough > 0 && (span?.start ?: lineSpans[id]?.start ?: 0L) < discardedThrough
 
     private fun releaseCaptions(timestamp: Double = now(), ending: Boolean = false) {
-        visibility.release(timestamp, ending, { segments }, ::discardedLine) { raw ->
+        visibility.release(timestamp, ending, { segments }, ::discardedLine, { handFixes[it.id]?.reading ?: it.text }) { raw ->
             val speaker = utteranceClusterAssignments[raw.id] ?: raw.speakerClusterID
             val line = if (speaker == raw.speakerClusterID) raw else raw.copy(speakerClusterID = speaker)
             noteFinished(line, segments.lastOrNull { it.id == line.id })

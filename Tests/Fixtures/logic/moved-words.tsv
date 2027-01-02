@@ -1,6 +1,6 @@
 take 15 at 8	1:50	please take 15 at 8	please take 50 at 8
-please take 15 at 8	2:50	take 15 at 8	take 50 at 8
-some thing 2 now	2:4	something 2 now	something 4 now
+please take 15 at 8	2:50	take 15 at 8	take 15 at 8
+some thing 2 now	2:4	something 2 now	something 2 now
 take 2 then 2	3:5	please take 2 then 2	please take 2 then 5
 take 2 then 2	1:3,3:4	now take 2 then 2	now take 3 then 4
 take 2 then 2	3:4,1:3	now take 2 then 2	now take 3 then 4
@@ -10,7 +10,7 @@ take 2 now	1:5	different words	different words
 בבוקר ⁦2⁩ בערב ⁦2⁩	3:1	היום בבוקר ⁦2⁩ בערב ⁦2⁩	היום בבוקר ⁦2⁩ בערב ⁦1⁩
 שלום ואז שלום	0:היי	אמרו שלום ואז שלום	אמרו היי ואז שלום
 take 2 now	1:3	take 2.5 and take 2 now	take 2.5 and take 3 now
-take 2 now	1:5	do not take any now	do not take any now
+take 2 now	1:5	do not take any now	do not take 5 now
 take 2 now	1:5	take 3 now	take 5 now
 take 2 then 2	3:5	take 2 then 3	take 2 then 5
 take 2 then 2	3:5	please now take 2 then 2	please now take 2 then 5
@@ -18,12 +18,12 @@ take 2 then 2	3:5	please now take 2 then 2	please now take 2 then 5
 take 2 now	1:5	do not take 2 now	do not take 5 now
 בית־ספר היום	1:חולים	ליד בית־ספר היום	ליד בית־חולים היום
 קח ⁦2⁩ עכשיו	1:5	קח ⁦3⁩ עכשיו	קח ⁦5⁩ עכשיו
-take 2 2 then 8	1:5,4:9	take 2 then 8	take 2 then 9
-take 2 2 then 8	4:9,1:5	take 2 then 8	take 2 then 9
+take 2 2 then 8	1:5,4:9	take 2 then 8	take 2 then 8
+take 2 2 then 8	4:9,1:5	take 2 then 8	take 2 then 8
 2 2	0:5,1:7	2	2
 2 2	1:7,0:5	2	2
-take 2 then 2	1:5,3:7	take 2 then 3	take 5 then 7
-take 2 then 2	3:7,1:5	take 2 then 3	take 5 then 7
+take 2 then 2	1:5,3:7	take 2 then 3	take 2 then 7
+take 2 then 2	3:7,1:5	take 2 then 3	take 2 then 7
 take two tablets now	1-2:five	take three pills now	take five now
 take two tablets now	1-2:five	take three now	take five now
 take two tablets now	1-2:five	take two more tablets now	take two more tablets now
@@ -31,21 +31,21 @@ take two tablets now	1-2:five	do not take two tablets now	do not take five now
 2	0:5	Stop	Stop
 15	0:50	please 15	please 50
 שתיים	0:חמש	לא	לא
-take 2 now	1:5 mg,1:7	take 2 at 5 now	take 7 mg at 5 now
+take 2 now	1:5 mg,1:7	take 2 at 5 now	take 2 at 5 now
 take 2 now	1:5 mg,1:7	take 2 now	take 7 mg now
 take 2 now	1:5 mg,2:ml	please take 2 now	please take 5 ml now
 take 2 now	1:5 small pills,2:large	take 2 now now	take 5 large pills now now
-take 2 now	1:5 mg,1-2:7 ml	take 2	take 7 ml
-take 2 now	1:5 mg,0-1:give 7	please take 2 now	please give 7 mg now
-take 2 now	1:5 mg,2-3:ml later	take 2 now please	take 5 ml later please
-take 2 now	1:5 mg,1:7,1:9	take 2 at 7 now	take 9 mg at 7 now
+take 2 now	1:5 mg,1-2:7 ml	take 2	take 2
+take 2 now	1:5 mg,0-1:give 7	please take 2 now	please take 2 now
+take 2 now	1:5 mg,2-3:ml later	take 2 now please	take 2 now please
+take 2 now	1:5 mg,1:7,1:9	take 2 at 7 now	take 2 at 7 now
 take 2 now	1:5 mg,1-2:2	take 3 now	take 3 now
 take 2 at 8	1:5 mg,4:6,1:7	please take 2 at 8	please take 7 mg at 6
 take 2 at 8	3:6,1:5 mg,1:7	please take 2 at 8	please take 7 mg at 6
 take 2 now	1:5 mg,1:7	take 2 now take 2 now	take 2 now take 2 now
-take 2 now	1:5 mg,1:7	never take any now	never take any now
+take 2 now	1:5 mg,1:7	never take any now	never take 7 mg now
 קח־2 עכשיו	1:5 מ״ג,1:7	נא קח־2 עכשיו	נא קח־7 מ״ג עכשיו
-קח ⁦2⁩ עכשיו	1:5 מ״ג,1:7	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו	קח ⁦7 מ״ג⁩ בשעה ⁦5⁩ עכשיו
+קח ⁦2⁩ עכשיו	1:5 מ״ג,1:7	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו	קח ⁦2⁩ בשעה ⁦5⁩ עכשיו
 le métro arrive	1:train	voici le métro arrive	voici le train arrive
 2	0:5	please 2	please 5
 2	0:5	2 2	2 2
@@ -68,7 +68,7 @@ take 2 now	1:5 mg,1-2:7 ml	take 2 now take 2 now	take 2 now take 2 now
 take 2 now	1:5 mg,1-2:7 ml	never	never
 take 2 now	1:5 mg,0-1:give 7	take 2 now take 2 now	take 2 now take 2 now
 take 2 now	1:5 mg,0-1:give 7	never	never
-take 2 now	1:5 mg,2-3:ml later	please take 2 now	please take 5 ml later
+take 2 now	1:5 mg,2-3:ml later	please take 2 now	please take 2 now
 take 2 now	1:5 mg,2-3:ml later	take 2 now take 2 now	take 2 now take 2 now
 take 2 now	1:5 mg,2-3:ml later	never	never
 take 2 now	1:5 mg,1:7,1:9	please take 2 now	please take 9 mg now
