@@ -167,3 +167,23 @@ extension OzenGlassAppearanceTests {
         #expect(size.width <= 142)
     }
 }
+
+extension OzenGlassAppearanceTests {
+    @Test func barTypeFollowsEachRow() {
+        let sizes = BarFit.limits([
+            BarFit(index: 0, center: 30, step: .accessibility2),
+            BarFit(index: 1, center: 30, step: .large),
+            BarFit(index: 2, center: 30, step: .xxxLarge),
+            BarFit(index: 3, center: 30, step: .accessibility1),
+            BarFit(index: 4, center: 30, step: .xxxLarge)
+        ])
+        #expect(sizes == [0: .xxxLarge, 1: .large, 2: .xxxLarge, 3: .xxxLarge, 4: .xxxLarge])
+        let pairs = BarFit.limits([
+            BarFit(index: 1, center: 30, step: .large),
+            BarFit(index: 2, center: 30, step: .xLarge),
+            BarFit(index: 3, center: 96, step: .accessibility1),
+            BarFit(index: 4, center: 96, step: .accessibility1)
+        ])
+        #expect(pairs == [1: .large, 2: .xLarge, 3: .accessibility1, 4: .accessibility1])
+    }
+}

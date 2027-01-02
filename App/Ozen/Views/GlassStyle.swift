@@ -37,17 +37,62 @@ extension EnvironmentValues {
     @Entry var ozenDisplay = DisplayPreferences.default
 }
 
+struct BarFit: Equatable {
+    let index: Int
+    let center: CGFloat
+    let step: DynamicTypeSize
+
+    static func limits(_ fits: [Self]) -> [Int: DynamicTypeSize] {
+        var result: [Int: DynamicTypeSize] = [:]
+        for fit in fits {
+            let row = fits.filter { abs($0.center - fit.center) < 20 }
+            let common = row.map(\.step).sorted().dropFirst().first ?? fit.step
+            result[fit.index] = min(fit.step, common)
+        }
+        return result
+    }
+}
+
+struct BarFitKey: PreferenceKey {
+    static let defaultValue: [BarFit] = []
+    static func reduce(value: inout [BarFit], nextValue: () -> [BarFit]) {
+        value += nextValue()
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var barIndex = 0
+    @Entry var barLimits: [Int: DynamicTypeSize] = [:]
+}
+
 struct CaptionBarWords<Label: View>: View {
     let label: Label
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.barIndex) private var index
+    @Environment(\.barLimits) private var limits
+
+    private func measured(_ step: DynamicTypeSize) -> some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: BarFitKey.self, value: [
+                BarFit(index: index, center: proxy.frame(in: .named("captionBar")).midY, step: step)
+            ])
+        }
+    }
 
     var body: some View {
+        // Measure independently so the row can grow again when the window widens.
         ViewThatFits {
             ForEach(DynamicTypeSize.allCases.reversed().filter { $0 <= size && $0 >= min(size, .large) }, id: \.self) { step in
-                label.font(.body).dynamicTypeSize(step).fixedSize()
+                label.font(.body).dynamicTypeSize(step).fixedSize().hidden()
+                    .background { measured(step) }
+                    .overlay {
+                        label.font(.body).dynamicTypeSize(min(step, limits[index] ?? step)).fixedSize()
+                    }
             }
-            label.font(.system(size: 15)).fixedSize()
+            // Count a word that needed the compact fallback as the row's exception.
+            label.font(.system(size: 15)).fixedSize().background { measured(.small) }
             label.font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                .background { measured(.xSmall) }
         }
     }
 }
