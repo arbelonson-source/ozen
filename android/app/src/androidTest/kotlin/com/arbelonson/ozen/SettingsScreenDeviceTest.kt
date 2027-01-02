@@ -1716,7 +1716,7 @@ class SettingsScreenDeviceTest {
             for (step in steps) compose.onNodeWithText(step).performScrollTo().assertExists()
             compose.onNodeWithText("Use your phone’s camera or QR scanner", substring = true).performScrollTo().assertExists()
             compose.onNodeWithText("The address and pairing code are below the square", substring = true).assertExists()
-            compose.onNodeWithText("Typing a plain home address sends sound without encryption", substring = true).assertExists()
+            compose.onNodeWithText("sends sound without encryption", substring = true).assertDoesNotExist()
             compose.onNodeWithText("iPhone", substring = true).assertDoesNotExist()
             compose.onNodeWithText(HomeServer.setupDownload.toString()).performScrollTo().assertExists()
             compose.onNodeWithText("A computer that has gone to sleep doesn’t answer", substring = true).performScrollTo().assertExists()

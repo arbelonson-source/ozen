@@ -3,7 +3,7 @@
 The phone can write captions on its own. If it gets warm or falls behind,
 you can ask a computer you own to write the captions instead.
 
-This guide covers [GitHub release v0.4.132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132).
+This guide covers [GitHub release v0.4.133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
 If you use [build 129](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.129),
 see [Keeping it updated](#keeping-it-updated) before running setup again.
 
@@ -95,7 +95,7 @@ home Wi-Fi. Under WSL, build 132 skips the internal address that build 131
 could suggest even when your phone couldn’t reach it.
 
 On Linux, use the **Source code** archive from the
-[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132).
+[release](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133).
 The separate `ozen-home-server.zip` is for Windows and lacks `setup.sh`.
 Extract the source and open a terminal in its `server` folder. You'll need
 Python 3 with `venv` (on Ubuntu, `sudo apt install python3-venv`).
@@ -126,9 +126,11 @@ use a [second model for finished Hebrew lines](../server/README.md#models-and-ca
   can use Ethernet. Scanning the home QR code gives the phone the
   computer's address and certificate fingerprint. The phone checks that
   certificate and uses an encrypted connection on port 8766. When you
-  type a home address, Ozen first tries to establish an encrypted
-  connection. If that isn’t available, it asks before sending data
-  without encryption on port 8765. If a firewall
+  type a home address, from 0.4.5 Ozen first tries to establish an encrypted
+  connection. It remembers the certificate from that first connection, and
+  can’t check then that the computer is yours. Older pairings do the same. If that isn’t available, it asks before sending data
+  without encryption on port 8765. It remembers a yes for that address,
+  also on other networks. Earlier versions connect unencrypted without asking. If a firewall
   blocks the phone, see the [network instructions](../server/README.md#reaching-it-from-the-phone).
 - **Away from home**, optional Tailscale Funnel gives the computer a public
   `wss://` address. The connection is encrypted to the Funnel on the
@@ -166,11 +168,11 @@ In Settings, under **Transcription engine** (manoa timlul), choose
 **Home computer** (ha-machshev ba-bayit). Changing the engine restarts
 listening. The **Home computer** section then appears below it.
 
-Scanning the computer’s QR code is recommended. It includes the
-certificate information for the encrypted connection. When you type a
-home address, Ozen first tries to establish an encrypted connection. If
-that isn’t available, it asks before sending sound, names and the code
-without encryption over your network.
+Scanning the computer’s QR code is recommended. It lets the phone check
+the computer’s certificate from the first connection. When you type a home
+address, from 0.4.5 Ozen first tries an encrypted connection and remembers
+the certificate it gets. If there is none, it asks before sending sound,
+names and the code without encryption. Earlier versions don’t ask.
 
 1. In **Computer address** (ktovet ha-machshev), type the address from the
    pairing page and tap **Save address** (shmirat ha-ktovet). A number

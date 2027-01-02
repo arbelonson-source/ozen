@@ -16,9 +16,9 @@ near the speaker. Choose a topic for the steps and limits.
 - [Reliability](#reliability)
 - [Setup and help](#setup-and-help)
 
-This guide covers [App Store version 0.4.1](https://apps.apple.com/app/id6821325968)
-and [GitHub build 132](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.132)
-(0.4.3 on iPhone and iPad, 0.4.132 on Android).
+This guide covers [App Store version 0.4.4](https://apps.apple.com/app/id6821325968)
+and [GitHub build 133](https://github.com/arbelonson-source/ozen/releases/tag/v0.4.133)
+(0.4.5 on iPhone and iPad, 0.4.133 on Android).
 If you installed Android build 129 from GitHub,
 [update Ozen in place](install.md#android).
 Uninstalling it or clearing its data can erase conversations, saved voices
@@ -230,9 +230,10 @@ latest release. For Windows or Linux with NVIDIA graphics, see
 [Home computer requirements](home-computer-requirements.md) and
 [setup and pairing](../server/README.md).
 
-Scan the latest QR code to encrypt audio, names and the pairing code
-sent to your computer over Wi-Fi. Older `ws://` connections send them
-unencrypted. Away from home, Tailscale
+Scan the computer’s QR code to encrypt audio, names and the pairing code
+over Wi-Fi. From 0.4.5, a typed address or an older pairing also tries an
+encrypted connection first, and Ozen asks before it connects without one.
+In earlier versions those connections are unencrypted. Away from home, Tailscale
 Funnel provides a public, encrypted `wss://` address. Keep the pairing
 code private. Allow about 120 MB per hour on mobile data.
 

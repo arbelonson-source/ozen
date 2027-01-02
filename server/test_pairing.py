@@ -211,7 +211,7 @@ class PairingPage(unittest.TestCase):
         self.assertIn("camera or QR scanner on Android", page[start:square])
         self.assertIn("Camera on iPhone or iPad", page[start:square])
         self.assertIn("matches this page", page[start:square])
-        self.assertLess(square, page.index("sends sound and the pairing code without encryption"))
+        self.assertLess(square, page.index("asks before connecting without encryption"))
         self.assertLess(page.index("without encryption"), page.index("Address: <code>"))
 
     def test_the_page_does_not_call_an_encrypted_internet_address_plain(self):
