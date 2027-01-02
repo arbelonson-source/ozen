@@ -606,7 +606,7 @@ final class OzenScreenshotUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", bell)).firstMatch.waitForExistence(timeout: 5))
         capture(app, name: "\(prefix)-3-doorbell")
         app.terminate()
-        launch(dark, textSize: pad && hebrew ? "UICTContentSizeCategoryAccessibilityM" : "UICTContentSizeCategoryXXL")
+        launch(dark, textSize: "UICTContentSizeCategoryXXL")
         let say = app.descendants(matching: .any)["typeToSpeakButton"]
         tapBarButtonWhenReachable(app, say, prefix, opens: "typeToSpeakScreen")
         XCTAssertTrue(app.descendants(matching: .any)["typeToSpeakScreen"].waitForExistence(timeout: 10))
@@ -616,7 +616,13 @@ final class OzenScreenshotUITests: XCTestCase {
         if hebrew {
             app.buttons["hideReplyKeyboard"].tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-            if !pad { app.navigationBars.firstMatch.swipeUp() }
+            if pad {
+                let bar = app.navigationBars.firstMatch
+                let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+                grip.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)))
+            } else {
+                app.navigationBars.firstMatch.swipeUp()
+            }
         }
         capture(app, name: "\(prefix)-4-reply")
         app.buttons["bigTextButton"].tap()
