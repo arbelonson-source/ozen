@@ -265,6 +265,12 @@ class SettingsScreenDeviceTest {
             app.pairing.paired.value = false
             app.pairing.pending.value = null
         }
+        val keyboardVisible = compose.runOnUiThread {
+            val view = compose.activity.window.decorView
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+            insets?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+        }
+        if (keyboardVisible) keyboardAway()
     }
 
     @Test

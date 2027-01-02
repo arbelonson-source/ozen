@@ -144,7 +144,7 @@ object NightStartCheck {
 }
 
 @Composable
-private fun AnnounceNightStart(texts: List<String>) {
+private fun AnnounceNightStart(texts: List<String>, history: NightHistory) {
     val context = LocalContext.current
     // Saved, so turning the phone doesn't read the same card out again.
     var spoken by rememberSaveable { mutableStateOf("") }
@@ -153,6 +153,8 @@ private fun AnnounceNightStart(texts: List<String>) {
         if (added.isNotEmpty()) AnnouncementHold.waitOut {
             ScreenReader.saidText(context, (if (spoken.isEmpty()) listOf(NightStartCheck.title()) + texts else added).joinToString(" "))
         }
+        if (!ScreenReader.isOn(context)) kotlinx.coroutines.delay(1_000)
+        history.presented()
         spoken = texts.joinToString("\n")
     }
 }
@@ -175,7 +177,7 @@ internal fun NightStartCard(soundsOnly: Boolean) {
     LaunchedEffect(current.soundAlerts, current.notifyWhenInBackground) { if (soundsOnly) refresh() }
     val phoneLabel = remember(context) { { name: String -> SystemLabels.lookup(context, name) } }
     val texts = shown.map { NightStartCheck.text(it, phoneLabel, current.soundAlerts) }
-    AnnounceNightStart(texts)
+    AnnounceNightStart(texts, history)
     ArrivingBanner(shown.takeIf { it.isNotEmpty() }) { problems ->
         NightStartCardBody(
             problems,

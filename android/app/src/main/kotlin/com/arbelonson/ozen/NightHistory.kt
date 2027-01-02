@@ -15,16 +15,18 @@ internal class NightHistory {
 
     fun refresh(check: NightStartCheck.Reading): List<Problem> {
         val visible = check.visible
-        // A warning that left the card was seen. Only its own fact ending can clear that memory.
-        seen.addAll(open - visible.keys)
         seen.retainAll(check.active)
         open.retainAll(visible.keys)
         open.addAll(visible.keys - seen)
         return visible.filterKeys { it in open }.values.distinct()
     }
 
-    fun dismiss() {
+    fun presented() {
         seen.addAll(open)
+    }
+
+    fun dismiss() {
+        presented()
         open.clear()
     }
 
