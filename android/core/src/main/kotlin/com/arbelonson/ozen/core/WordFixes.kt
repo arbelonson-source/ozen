@@ -479,39 +479,106 @@ object WordFixes {
         return if (changed) out.toString() else null
     }
 
+    // Prefix and suffix lengths of the longest common subsequence, one row at a time.
+    private fun lengths(old: List<String>, new: List<String>, indices: IntProgression, backwards: Boolean): IntArray {
+        val row = IntArray(new.size + 1)
+        for (i in indices) {
+            var diagonal = 0
+            for (j in new.indices) {
+                val k = if (backwards) new.lastIndex - j else j
+                val next = if (backwards) k else k + 1
+                val above = row[next]
+                row[next] = if (old[i] == new[k]) diagonal + 1 else maxOf(above, row[if (backwards) k + 1 else k])
+                diagonal = above
+            }
+        }
+        return row
+    }
+
     private fun locate(range: IntRange, original: String, text: String): IntRange? {
         val old = wordsOf(original)
         val new = wordsOf(text)
         if (range.isEmpty() || range.first < 0 || range.last >= old.size) return null
-        val selected = old.slice(range)
-        fun matches(words: List<String>) = words.indices.filter { i ->
-            i + selected.size <= words.size && words.subList(i, i + selected.size) == selected
+        val width = new.size - old.size + range.count()
+        if ((width == 1 || width == range.count()) && old.take(range.first) == new.take(range.first) &&
+            old.drop(range.last + 1) == new.drop(range.first + width)
+        ) return range.first until range.first + width
+
+        // Reject ties with a skipped word or another position, and gaps in phrases.
+        var first = -1
+        for (i in range) {
+            val left = lengths(old, new, 0 until i, false)
+            val right = lengths(old, new, old.lastIndex downTo i + 1, true)
+            var best = -1
+            var match = -1
+            for (j in left.indices) {
+                val skip = left[j] + right[j]
+                if (skip >= best) {
+                    best = skip
+                    match = -1
+                }
+                if (j < new.size && old[i] == new[j]) {
+                    val score = left[j] + 1 + right[j + 1]
+                    if (score >= best) {
+                        match = if (score > best) j else -1
+                        best = score
+                    }
+                }
+            }
+            if (match < 0 || (first >= 0 && match != first + i - range.first)) return null
+            if (first < 0) first = match
         }
-        val before = matches(old)
-        val after = matches(new)
-        fun span(i: Int) = i until i + selected.size
-        if (before.size == after.size && range.first in after) return range
-        if (after.size == 1) return span(after.first())
-        if (before.size == after.size) return span(after[before.indexOf(range.first)])
-        val nearby = after.singleOrNull { i ->
-            (range.first == 0 || new.getOrNull(i - 1) == old[range.first - 1]) &&
-                (range.last == old.lastIndex || new.getOrNull(i + selected.size) == old[range.last + 1])
-        }
-        return nearby?.let(::span)
+        return first until first + range.count()
     }
 
-    /** An ambiguous rereading must not silently undo a person's correction. */
-    fun applyingEdit(fix: WordFix, text: String, replaying: Boolean = false): String {
+    fun applyingEdit(fix: WordFix, text: String): String {
         val picked = fix.picked ?: return apply(listOf(fix), text)
         val original = fix.tappedLine?.takeIf { it != text }
-        fun unresolved() = if (replaying && original != null) applyingEdit(fix, original) else text
-        val range = if (original == null) picked else locate(picked, original, text) ?: return unresolved()
+        val range = if (original == null) picked else locate(picked, original, text) ?: return text
+        return replacing(range, text, if (original == null) fix.heard else null, fix.written)
+    }
+
+    // Remove earlier edits from the comparison copy. Otherwise two equal
+    // doses can look distinct solely because one was already corrected.
+    fun applyingEdits(fixes: List<WordFix>, text: String): String {
+        if (fixes.size < 2 || fixes.any { it.picked == null || it.tappedLine == null }) {
+            return fixes.fold(text) { line, fix -> applyingEdit(fix, line) }
+        }
+        val changes = mutableListOf<Pair<IntRange, String>>()
+        for ((index, fix) in fixes.withIndex()) {
+            var range = fix.picked ?: continue
+            var source = fix.tappedLine ?: continue
+            for (i in index - 1 downTo 0) {
+                val prior = fixes[i]
+                val line = prior.tappedLine ?: break
+                val old = prior.picked ?: break
+                if (applyingEdit(prior, line) != source) break
+                val count = wordsOf(prior.written).size
+                if (range.first >= old.first + count) {
+                    val shift = old.count() - count
+                    range = (range.first + shift)..(range.last + shift)
+                } else if (range.last >= old.first) {
+                    if (range.first != old.first || range.count() != count) break
+                    range = old
+                }
+                source = line
+            }
+            val target = locate(range, source, text) ?: continue
+            changes.removeAll { (old, _) -> old.first <= target.last && target.first <= old.last }
+            changes.add(target to fix.written)
+        }
+        return changes.sortedByDescending { it.first.first }.fold(text) { line, (range, written) ->
+            replacing(range, line, null, written)
+        }
+    }
+
+    private fun replacing(range: IntRange, text: String, heard: String?, written: String): String {
         val words = words(text)
         if (range.isEmpty() || range.first < 0 || range.last >= words.size) return text
         val start = words[range.first].start
         val end = words[range.last].replacedEnd
-        if (text.substring(start, end) != fix.heard) return unresolved()
-        return text.replaceRange(start, end, fix.written)
+        if (heard != null && text.substring(start, end) != heard) return text
+        return text.replaceRange(start, end, written)
     }
 
     /** The words to tap in the fix-word dialog, each as the line writes it: a name's ending geresh with it, the punctuation around it left out. */

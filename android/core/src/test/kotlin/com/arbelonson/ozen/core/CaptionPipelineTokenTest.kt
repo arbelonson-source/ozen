@@ -219,6 +219,38 @@ class CaptionPipelineTokenTest {
         assertTrue(eventually { pipeline.segments[0].text == "Take 4 then 1 today" })
     }
 
+    @Test fun newestWordsAfterPause() = runTest {
+        val engine = FakeEngine()
+        val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })
+        pipeline.start(AppSettings.default)
+        val id = UUID.randomUUID()
+        engine.emit(token(id, "take 2 now", at = 1_000.0))
+        assertTrue(eventually { pipeline.segments.size == 1 })
+        pipeline.commitStaleSegments(now = 1_000_000.0)
+        val fix = WordFix("2", "5", 1..1)
+        assertEquals("take 5 now", pipeline.correctWord(id, fix))
+        val final = "do not take any now"
+        engine.emit(token(id, final, final = true, at = 1_002.0))
+        val updated = eventually { pipeline.segments.firstOrNull()?.text == final }
+        val lines = pipeline.segments
+        val dir = File(System.getProperty("java.io.tmpdir"), "split-$id")
+        try {
+            val store = TranscriptHistoryStore(dir)
+            val record = TranscriptSessionRecord(
+                id = id, startedAt = 100.0, endedAt = 200.0, engine = whisper, modelVariant = null,
+                inputName = "Mic", segments = lines.map {
+                    SavedSegment(it.id, it.text, null, it.speakerClusterID, it.startTimestamp, it.isCommitted)
+                },
+            )
+            assertTrue(store.save(record))
+            val saved = assertNotNull(store.load(id)).segments
+            assertEquals(listOf(final), saved.map { it.text })
+            assertTrue(updated)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun tappedDosesMoveWithTheWords() = runTest {
         val engine = FakeEngine()
         val (pipeline, _, _) = makePipeline(engines = mapOf(whisper to engine), now = { 1_001.0 })

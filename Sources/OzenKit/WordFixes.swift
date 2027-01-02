@@ -124,39 +124,112 @@ public enum WordFixes {
         Token.split(Array(text.unicodeScalars)).filter(\.hasWord).map { String(String.UnicodeScalarView($0.scalars[$0.coreStart..<$0.replacedEnd])) }
     }
 
-    private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String) -> ClosedRange<Int>? {
-        let old = wordsOf(original), new = wordsOf(text)
-        guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
-        let selected = old[range]
-        func matches(_ words: [String]) -> [Int] {
-            words.indices.filter { i in
-                i + selected.count <= words.count && words[i..<(i + selected.count)].elementsEqual(selected)
+    // One row of longest common subsequence lengths. Reading both arrays
+    // backwards gives the matching suffix lengths without a quadratic table.
+    private static func lengths(_ old: ArraySlice<Int>, _ new: [Int], backwards: Bool) -> [Int] {
+        var row = [Int](repeating: 0, count: new.count + 1)
+        for i in old.indices {
+            let word = old[backwards ? old.endIndex - 1 - (i - old.startIndex) : i]
+            var diagonal = 0
+            var j = backwards ? new.count : 0
+            let step = backwards ? -1 : 1
+            let end = backwards ? 0 : new.count
+            while j != end {
+                let next = j + step
+                let above = row[next]
+                let left = row[j]
+                row[next] = word == new[backwards ? next : j] ? diagonal + 1 : (above > left ? above : left)
+                diagonal = above
+                j = next
             }
         }
-        let before = matches(old), after = matches(new)
-        func span(_ i: Int) -> ClosedRange<Int> { i...(i + selected.count - 1) }
-        if before.count == after.count && after.contains(range.lowerBound) { return range }
-        if after.count == 1 { return span(after[0]) }
-        if before.count == after.count, let index = before.firstIndex(of: range.lowerBound) {
-            return span(after[index])
-        }
-        let nearby = after.filter { i in
-            let end = i + selected.count
-            return (range.lowerBound == 0 || (i > 0 && new[i - 1] == old[range.lowerBound - 1]))
-                && (range.upperBound + 1 == old.count || (end < new.count && new[end] == old[range.upperBound + 1]))
-        }
-        return nearby.count == 1 ? span(nearby[0]) : nil
+        return row
     }
 
-    /// An ambiguous rereading must not silently undo a person's correction.
-    public static func applyingEdit(_ fix: WordFix, to text: String, replaying: Bool = false) -> String {
-        guard var range = fix.picked else { return apply([fix], to: text) }
-        if let original = fix.tappedLine, original != text {
-            guard let moved = locate(range, in: original, now: text) else {
-                return replaying ? applyingEdit(fix, to: original) : text
+    private static func locate(_ range: ClosedRange<Int>, in original: String, now text: String) -> ClosedRange<Int>? {
+        var ids: [String: Int] = [:]
+        func id(_ word: String) -> Int {
+            if let known = ids[word] { return known }
+            let next = ids.count
+            ids[word] = next
+            return next
+        }
+        let old = wordsOf(original).map(id), new = wordsOf(text).map(id)
+        guard range.lowerBound >= 0, range.upperBound < old.count else { return nil }
+        let start = range.lowerBound, end = range.upperBound + 1
+        let width = new.count - old.count + range.count
+        if (width == 1 || width == range.count), old[..<start].elementsEqual(new.prefix(start)),
+           old[end...].elementsEqual(new.suffix(old.count - end)) {
+            return start...(start + width - 1)
+        }
+
+        // A match is certain only if no equally long alignment skips this
+        // word or pairs it with another position. Phrases must stay together.
+        var first: Int?
+        for i in range {
+            let left = lengths(old[..<i], new, backwards: false)
+            let right = lengths(old[(i + 1)...], new, backwards: true)
+            var best = -1, match: Int?
+            for j in left.indices {
+                let skip = left[j] + right[j]
+                if skip >= best { best = skip; match = nil }
+                if j < new.count, old[i] == new[j] {
+                    let score = left[j] + 1 + right[j + 1]
+                    if score >= best {
+                        match = score > best ? j : nil
+                        best = score
+                    }
+                }
             }
+            guard let match else { return nil }
+            if let first, match != first + i - start { return nil }
+            if first == nil { first = match }
+        }
+        return first.map { $0...($0 + range.count - 1) }
+    }
+
+    public static func applyingEdit(_ fix: WordFix, to text: String) -> String {
+        guard var range = fix.picked else { return apply([fix], to: text) }
+        let revised = fix.tappedLine.map { $0 != text } ?? false
+        if revised, let original = fix.tappedLine {
+            guard let moved = locate(range, in: original, now: text) else { return text }
             range = moved
         }
+        return replacing(range, in: text, heard: revised ? nil : fix.heard, written: fix.written)
+    }
+
+    // A later tap sees earlier replacements. Undo those in its comparison
+    // copy only, so they cannot make two indistinguishable doses look unique.
+    static func applyingEdits(_ fixes: [WordFix], to text: String) -> String {
+        guard fixes.count > 1, fixes.allSatisfy({ $0.picked != nil && $0.tappedLine != nil }) else {
+            return fixes.reduce(text) { applyingEdit($1, to: $0) }
+        }
+        var changes: [(ClosedRange<Int>, String)] = []
+        for (index, fix) in fixes.enumerated() {
+            guard var range = fix.picked, var source = fix.tappedLine else { continue }
+            for prior in fixes[..<index].reversed() {
+                guard let line = prior.tappedLine, let old = prior.picked,
+                      applyingEdit(prior, to: line) == source else { break }
+                let count = wordsOf(prior.written).count
+                if range.lowerBound >= old.lowerBound + count {
+                    let shift = old.count - count
+                    range = (range.lowerBound + shift)...(range.upperBound + shift)
+                } else if range.upperBound >= old.lowerBound {
+                    guard range.lowerBound == old.lowerBound, range.count == count else { break }
+                    range = old
+                }
+                source = line
+            }
+            guard let target = locate(range, in: source, now: text) else { continue }
+            changes.removeAll { $0.0.overlaps(target) }
+            changes.append((target, fix.written))
+        }
+        return changes.sorted { $0.0.lowerBound > $1.0.lowerBound }.reduce(text) { line, change in
+            replacing(change.0, in: line, heard: nil, written: change.1)
+        }
+    }
+
+    private static func replacing(_ range: ClosedRange<Int>, in text: String, heard: String?, written: String) -> String {
         var scalars = Array(text.unicodeScalars)
         var offset = 0
         var spans: [Range<Int>] = []
@@ -168,12 +241,8 @@ public enum WordFixes {
         }
         guard range.lowerBound >= 0, range.upperBound < spans.count else { return text }
         let span = spans[range.lowerBound].lowerBound..<spans[range.upperBound].upperBound
-        let current = String(String.UnicodeScalarView(scalars[span]))
-        guard FixWordForm.cleaned(current) == fix.heard else {
-            if replaying, let original = fix.tappedLine, original != text { return applyingEdit(fix, to: original) }
-            return text
-        }
-        scalars.replaceSubrange(span, with: fix.written.unicodeScalars)
+        if let heard, FixWordForm.cleaned(String(String.UnicodeScalarView(scalars[span]))) != heard { return text }
+        scalars.replaceSubrange(span, with: written.unicodeScalars)
         return String(String.UnicodeScalarView(scalars))
     }
 
