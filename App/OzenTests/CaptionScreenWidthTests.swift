@@ -171,3 +171,15 @@ extension CaptionScreenWidthTests {
         }
     }
 }
+
+extension CaptionScreenWidthTests {
+    @Test func jumpYieldsToOneLine() {
+        for height in [CGFloat(48), 96] {
+            for spare in [CGFloat(0), height - 1, height, height + 30] {
+                let jump = CaptionJump(room: spare) { Text("Jump").frame(height: height) }
+                let size = UIHostingController(rootView: jump).sizeThatFits(in: CGSize(width: 320, height: 400))
+                #expect(size.height == (spare < height ? 0 : height))
+            }
+        }
+    }
+}

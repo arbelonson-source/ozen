@@ -1,3 +1,4 @@
+import os
 import OzenKit
 import SwiftUI
 import Testing
@@ -172,7 +173,11 @@ extension SoundAlertReadingLayoutTests {
                         let now = sound(live)
                         _ = sound(past)
                         let below = past.environment(\.currentAlarmSize, now.title)
-                        let expected = height(past, now.title, room: room)
+                        let candidates = SoundScale.choices(at: type, minimum: .large).map {
+                            SoundScale(title: min($0.title, now.title), detail: $0.detail)
+                        }
+                        let chosen = candidates.first { height(past.fitted($0), type) <= room } ?? candidates.last!
+                        let expected = height(past.fitted(chosen), type)
                         #expect(height(below, type, room: room) == expected)
                         #expect(height(live.stackedName, now.title) >= height(past.stackedName, now.title))
                         _ = sound(SoundAlertBanner(alert: uncertain, onDismiss: {}))
@@ -187,6 +192,72 @@ extension SoundAlertReadingLayoutTests {
                         stack(past, pastFirst: true)
                         stack(warning, pastFirst: false)
                     }
+                }
+            }
+        }
+    }
+}
+
+extension SoundAlertReadingLayoutTests {
+    @Test func zeroCaptionBudgetStillMeasuresDangerHeaders() async throws {
+        let event = try #require(SoundEventCatalog.event(for: "carbon_monoxide_alarm"))
+        let alert = SoundAlert(event: event, confidence: 1, timestamp: 0)
+        let live = SoundAlertBanner(alert: alert, onDismiss: {})
+        let past = SoundAlertBanner(alert: alert, heardAt: "11:59", onDismiss: {})
+        let warning = SoundAlertsNotWorkingBanner(microphoneSilent: false, claim: { false })
+        for card in [AnyView(live), AnyView(past), AnyView(warning)] {
+            let measured = OSAllocatedUnfairLock(initialState: CGFloat.zero)
+            let view = ScrollView {
+                card.environment(\.soundBannerRoom, 0)
+                    .dynamicTypeSize(.accessibility5)
+                    .onPreferenceChange(AlarmHeaderHeight.self) { height in
+                        measured.withLock { $0 = height }
+                    }
+            }
+            let host = UIHostingController(rootView: view)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 240))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            host.view.layoutIfNeeded()
+            for _ in 0..<20 where measured.withLock({ $0 }) == 0 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let header = measured.withLock { Double($0) }
+            #expect(header >= 8 + 5 + 20)
+            #expect(header < 124)
+            let strip = BannerStrip.height(banners: 500, screen: 240, controlBar: 116, fontSize: 64,
+                                           minimumAlarm: header)
+            #expect(strip == header)
+        }
+    }
+}
+
+extension SoundAlertReadingLayoutTests {
+    @Test(arguments: [UILanguage.german, .hebrew])
+    func pastWordsGetFullWidth(_ language: UILanguage) throws {
+        try Localization.$override.withValue(language) {
+            let event = try #require(SoundEventCatalog.event(for: "fire"))
+            let past = SoundAlertBanner(alert: SoundAlert(event: event, confidence: 1, timestamp: 0), heardAt: "11:59") {}
+            for width in [CGFloat(320), 375] {
+                @MainActor func height<V: View>(_ v: V) -> CGFloat {
+                    UIHostingController(rootView: v.dynamicTypeSize(.accessibility5))
+                        .sizeThatFits(in: CGSize(width: width, height: CGFloat.infinity)).height
+                }
+                let stacked = VStack(spacing: 2) {
+                    past.timeText(past.heardWhileAway!)
+                    past.stackedName
+                    Text(tr("סגירה", "Close")).font(.headline.bold())
+                }.bold().padding(.horizontal, 16).padding(.vertical, 5)
+                #expect(height(past) <= height(stacked) + 1)
+                let word = language == .german ? "Schließen" : "כשהאפליקציה"
+                let style: UIFont.TextStyle = language == .german ? .headline : .subheadline
+                let fit = past.wholeWords(word, style: style, size: .accessibility5).bold()
+                let line = Text(word).font(style == .headline ? .headline : .subheadline).bold().fixedSize()
+                for inset in [CGFloat(16), 24] {
+                    let content = fit.frame(width: width - 2 * inset)
+                    #expect(height(content) <= height(line) + 1)
+                    #expect(height(content) >= height(line.dynamicTypeSize(.large)) - 1)
                 }
             }
         }

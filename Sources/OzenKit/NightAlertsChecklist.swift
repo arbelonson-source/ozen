@@ -13,6 +13,13 @@ public enum NightAlertsChecklist {
 
     public enum Notifications: Sendable, Equatable {
         case allowed, notAsked, off, hidden, hiddenWhenLocked, quietUnlockedOnly, quiet, provisional, offInOzen
+
+        public var canNotify: Bool {
+            switch self {
+            case .allowed, .quiet, .hiddenWhenLocked, .quietUnlockedOnly: true
+            case .notAsked, .off, .hidden, .provisional, .offInOzen: false
+            }
+        }
     }
 
     public static func notificationsAllowed(authorization: Authorization, alerts _: Setting, lockScreen: Setting = .enabled) -> Bool {
@@ -32,6 +39,12 @@ public enum NightAlertsChecklist {
         }
         guard alerts == .enabled else { return .hidden }
         return sound == .enabled ? .hiddenWhenLocked : .quietUnlockedOnly
+    }
+
+    public static func focusExample(_ sounds: SoundAlertPreferences, canNotify: Bool) -> SoundEvent? {
+        guard canNotify, sounds.isEnabled else { return nil }
+        let dangers = SoundEventCatalog.listed.filter { $0.importance == .critical && !sounds.isMuted($0.identifier) }
+        return dangers.first { $0.identifier == "smoke_detector" } ?? dangers.first
     }
 
     public static func mutedDangers(_ sounds: SoundAlertPreferences) -> [SoundEvent] {

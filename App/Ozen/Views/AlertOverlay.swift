@@ -31,6 +31,7 @@ struct PresentedAlertStack<Content: View>: View {
 private struct AlertOverlay: ViewModifier {
     let viewModel: LiveCaptionViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var flashing = false
     @State private var shown: SoundAlert?
     @State private var shownHit: KeywordHit?
     @State private var shownHitAt = Date()
@@ -93,12 +94,13 @@ private struct AlertOverlay: ViewModifier {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilitySortPriority(1)
-                    .padding(.horizontal, shown?.event.importance == .critical ? 0 : 16)
-                    .padding(.top, 8)
+                    .padding(.horizontal, shown?.event.importance == .critical ? (flashing ? 8 : 0) : 16)
+                    .padding(.top, flashing && shown?.event.importance == .critical ? 22 : 8)
                 }
             }
             .overlay {
-                AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz)
+                AlertFlashOverlay(alert: viewModel.currentScreenSoundAlert, standIn: viewModel.flashInsteadOfBuzz,
+                                  onFlash: { flashing = $0 })
             }
             .onChange(of: viewModel.bannerSoundAlert) { _, updated in
                 if let updated, updated.id == shown?.id { shown = updated }

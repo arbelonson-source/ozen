@@ -81,7 +81,7 @@ struct NightAlertsView: View {
                 }
             }
             Section {
-                if let advice = SoundAlertsView.focusAdvice(for: sounds) {
+                if let advice = SoundAlertsView.focusAdvice(for: sounds, canNotify: notifications.canNotify) {
                     NightAlertStep(
                         title: tr("שינה ו״נא לא להפריע״", "Sleep and Do Not Disturb"),
                         text: advice,

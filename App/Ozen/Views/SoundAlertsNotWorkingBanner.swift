@@ -19,7 +19,7 @@ struct SoundAlertsNotWorkingBanner: View {
 
     var message: some View {
         VStack(alignment: .leading, spacing: 2) {
-            heading
+            heading.alarmHeader(topInset: 6)
             explanation
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -28,7 +28,7 @@ struct SoundAlertsNotWorkingBanner: View {
     }
 
     var body: some View {
-        SoundProposal(room: room) {
+        HeightProposal(room: room) {
             ViewThatFits(in: .vertical) {
                 ForEach(SoundScale.choices(at: size, minimum: .large, together: true), id: \.self) { scale in
                     message.dynamicTypeSize(scale.title)
