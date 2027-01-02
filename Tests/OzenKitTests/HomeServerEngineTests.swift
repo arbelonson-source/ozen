@@ -2725,8 +2725,15 @@ struct HomeServerCoverTests {
 actor HistoryConnector: HomeServerConnecting {
     private var socket = ScriptedSocket(helloReply: ready)
 
+    /// The check before captions start leaves a closed connection behind,
+    /// which ends its own wait at once. Only the audio itself counts here.
     func waitForAudio(_ samples: Int) async {
-        await socket.until { $0.sentBytes == samples * 2 }
+        for _ in 0..<12_000 where !Task.isCancelled {
+            if await socket.sentBytes == samples * 2 { return }
+            await socket.until { $0.sentBytes == samples * 2 }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("the home computer never got \(samples) samples")
     }
 
     func deliver(_ frame: String) async {
