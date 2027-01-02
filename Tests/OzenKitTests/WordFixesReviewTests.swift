@@ -152,9 +152,9 @@ struct WordFixesReviewTests {
         #expect(pipeline.correctWord(inSegment: id, with: fix) == "take 5 now")
         let final = "do not take any now"
         engine.emit(TranscriptToken(utteranceID: id, text: final, isFinal: true, timestamp: 1_002))
-        #expect(await eventually { pipeline.segments.first?.text == "do not take 5 now" })
+        #expect(await eventually { pipeline.segments.first?.text == "do not take any now" })
         let lines = pipeline.segments
-        let texts = ["do not take 5 now"]
+        let texts = ["do not take any now"]
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TranscriptHistoryStore(directoryURL: dir)

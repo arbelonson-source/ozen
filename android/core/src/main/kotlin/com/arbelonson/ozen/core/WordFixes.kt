@@ -510,7 +510,12 @@ object WordFixes {
                 found = i until end
             }
         }
-        return found
+        val place = found ?: return null
+        val middle = new.slice(place)
+        if (middle == old.slice(range) || middle in previous) return place
+        // Something else was heard there. Keep the correction only if the rest
+        // of the line is unchanged, so "do not take any now" stays as heard.
+        return place.takeIf { old.take(range.first) == new.take(it.first) && old.drop(range.last + 1) == new.drop(it.last + 1) }
     }
 
     fun applyingEdit(fix: WordFix, text: String): String {

@@ -148,7 +148,13 @@ public enum WordFixes {
                 found = i...(end - 1)
             }
         }
-        return found
+        guard let found else { return nil }
+        let middle = new[found]
+        if middle.elementsEqual(old[range]) || previous.contains(where: { middle.elementsEqual($0) }) { return found }
+        // Something else was heard there. Keep the correction only if the rest
+        // of the line is unchanged, so "do not take any now" stays as heard.
+        return old[..<range.lowerBound].elementsEqual(new[..<found.lowerBound]) &&
+            old[(range.upperBound + 1)...].elementsEqual(new[(found.upperBound + 1)...]) ? found : nil
     }
 
     public static func applyingEdit(_ fix: WordFix, to text: String) -> String {

@@ -90,7 +90,8 @@ struct WordFixesSharedCasesTests {
         edits.reading = before + " " + before
         let repeated = edits.reading
         #expect(edits.apply(first, to: repeated) == "a b c 5 d e f " + before)
-        #expect(edits.replay(on: "a b c 3 d e f") == "a b c 3 d e f")
+        #expect(edits.replay(on: "a b c 3 d e f") == "a b c 5 d e f")
+        #expect(edits.replay(on: "a b c 2 d e f g") == "a b c 2 d e f g")
         #expect(edits.apply(first, to: "x y z 2") == "x y z 5")
         #expect(edits.replay(on: before) == before)
     }

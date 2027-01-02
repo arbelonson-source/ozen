@@ -231,7 +231,7 @@ class CaptionPipelineTokenTest {
         assertEquals("take 5 now", pipeline.correctWord(id, fix))
         val final = "do not take any now"
         engine.emit(token(id, final, final = true, at = 1_002.0))
-        val updated = eventually { pipeline.segments.firstOrNull()?.text == "do not take 5 now" }
+        val updated = eventually { pipeline.segments.firstOrNull()?.text == "do not take any now" }
         val lines = pipeline.segments
         val dir = File(System.getProperty("java.io.tmpdir"), "split-$id")
         try {
@@ -244,7 +244,7 @@ class CaptionPipelineTokenTest {
             )
             assertTrue(store.save(record))
             val saved = assertNotNull(store.load(id)).segments
-            assertEquals(listOf("do not take 5 now"), saved.map { it.text })
+            assertEquals(listOf("do not take any now"), saved.map { it.text })
             assertTrue(updated)
         } finally {
             dir.deleteRecursively()
