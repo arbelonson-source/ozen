@@ -219,6 +219,9 @@ class LargestTextDeviceTest {
             val range = compose.onNode(consent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             assertTrue("the consent fits, so this test proves nothing: ${range.maxValue()}", range.maxValue() > 0f)
             compose.onNodeWithText("Allow and save").assertIsDisplayed()
+            val allow = compose.onNodeWithText("Allow and save").fetchSemanticsNode().boundsInRoot
+            val cancel = compose.onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
+            assertTrue("consent buttons touch", allow.bottom < cancel.top || cancel.right < allow.left)
             compose.onNodeWithText("Cancel").performClick()
         } finally {
             shell("wm size reset")

@@ -165,6 +165,17 @@ class EngineSettingsTest {
     }
 
     @Test
+    fun `editing the entry suppresses the failed save from the old connection test`() = runBlocking<Unit> {
+        val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
+        val editor = EngineSettings(settings, keys, failing, { error("Unexpected connection") }, scope) {}
+        var warning = false
+        editor.testConnection("ws://192.168.1.21:8765", "typedcode", stillCurrent = { false }) {
+            warning = !it.codeKept
+        }
+        assertFalse(warning)
+    }
+
+    @Test
     fun `Test connection does not test the previous computer when the typed address and code were not saved`() = runBlocking<Unit> {
         engineSettings.saveHomeComputerAddress("ws://192.168.1.20:8765")
         val failing = HomeServerCodeStore(File(folder, "sealed"), ReversingCipher(failsToSeal = true), settings)
