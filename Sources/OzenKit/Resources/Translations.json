@@ -1,5 +1,6 @@
 {
  "amharic": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "የOzen ማሳወቂያዎች በስልኩ ቅንብሮች ውስጥ ጠፍተዋል። ስለዚህ ስክሪኑ ጠፍቶ ሳለ በስልኩ ላይ ምንም ማንቂያ አይታይም፣ የአደጋ ማንቂያም እንኳን።",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "በ«አትረብሽ» ሁነታ የአደጋ ማንቂያዎች ድምፅ ላያሰሙ ይችላሉ። የOzen የአደጋ ጊዜ ማንቂያዎች ይህን ሁነታ እንዲያልፉ፣ በሚከፈተው ገጽ ላይ «%1»ን ያብሩ።",
   "Danger alerts that are switched on can come through Do Not Disturb.": "የበሩ የአደጋ ማንቂያዎች በ«አትረብሽ» ሁነታም ሊደርሱ ይችላሉ።",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "በOzen ቅንብሮች ውስጥ «ስክሪኑ ጠፍቶ ሳለ በስልክ ላይ ማንቂያ» ጠፍቷል። ስለዚህ ስክሪኑ ጠፍቶ ሳለ በስልኩ ላይ ማንቂያ አይታይም።",
@@ -1362,6 +1363,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” ቀድሞውኑ በዝርዝሩ ውስጥ አለ፣ ግን ጠፍቷል። እንደገና ለመጠቀም “ያብሩ” ይንኩ።"
  },
  "arabic": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "إشعارات Ozen معطّلة في إعدادات الهاتف. لذلك لن يظهر أي تنبيه على الهاتف عندما تكون الشاشة مطفأة، حتى في حال وجود خطر.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "قد تظل تنبيهات الخطر صامتة في وضع «عدم الإزعاج». للسماح لتنبيهات الطوارئ من Ozen بتجاوز هذا الوضع، فعّل خيار «%1» في الصفحة التي تفتح.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "يمكن أن تصل تنبيهات الخطر المفعّلة حتى في وضع «عدم الإزعاج».",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "خيار «تنبيه على الهاتف عندما تكون الشاشة مطفأة» معطّل في إعدادات Ozen. لذلك لن يظهر أي تنبيه على الهاتف عندما تكون الشاشة مطفأة.",
@@ -2724,6 +2726,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "‏“%1”‏ موجودة في القائمة لكنها متوقفة. لإعادة استخدامها، يُرجى الضغط على “تشغيل”."
  },
  "chineseSimplified": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "手机设置中的 Ozen 通知已关闭。因此，屏幕关闭时手机上不会显示任何提醒，即使有危险也不会显示。",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "在勿扰模式下，危险提醒可能不会响起。要允许 Ozen 的紧急提醒绕过勿扰模式，请在打开的页面中开启“%1”。",
   "Danger alerts that are switched on can come through Do Not Disturb.": "已开启的危险提醒在勿扰模式下也可以送达。",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "Ozen 设置中的“屏幕关闭时手机也提醒”已关闭。因此，屏幕关闭时手机上不会显示提醒。",
@@ -4086,9 +4089,10 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1”已在列表中，但已关闭。点按“开启”即可重新使用。"
  },
  "french": {
-  "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "En mode Ne pas déranger, les alertes de danger peuvent rester silencieuses. Pour autoriser les alertes d’urgence d’Ozen à ignorer ce mode, activez « %1 » sur la page qui s’ouvre.",
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "Les notifications d’Ozen sont désactivées dans les réglages du téléphone. Aucune alerte ne s’affichera donc sur le téléphone quand l’écran est éteint, même en cas de danger.",
+  "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "En mode Ne pas déranger, les alertes de danger peuvent rester silencieuses. Pour autoriser les alertes d’urgence d’Ozen à ignorer ce mode, activez « %1 » sur la page qui s’ouvre.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Les alertes de danger activées peuvent vous parvenir même en mode Ne pas déranger.",
-  "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "L’option « Alerter sur le téléphone quand l’écran est éteint » est désactivée dans les réglages d’Ozen. Aucune alerte ne s’affichera donc sur le téléphone quand l’écran est éteint.",
+  "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "L’option « Alerter sur le téléphone quand l’écran est éteint » est désactivée dans les réglages d’Ozen. Aucune alerte ne s’affichera donc sur le téléphone quand l’écran est éteint.",
   "Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.": "Les notifications ordinaires d’Ozen sont désactivées dans les réglages du téléphone. Aucune alerte ordinaire ne s’affichera donc sur le téléphone quand l’écran est éteint.",
   "In Do Not Disturb, danger alerts may stay silent. Tap above and let Ozen’s Emergency alerts override Do Not Disturb.": "En mode Ne pas déranger, les alertes de danger peuvent rester silencieuses. Touchez l’option ci-dessus et autorisez les alertes d’urgence d’Ozen à ignorer le mode Ne pas déranger.",
   "Alerts are off for: %1": "Les alertes sont désactivées pour les sons suivants : %1",
@@ -5448,6 +5452,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "« %1 » figure déjà dans la liste, mais la détection est désactivée. Touchez « Activer » pour la réactiver."
  },
  "german": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "Die Benachrichtigungen von Ozen sind in den Telefoneinstellungen ausgeschaltet. Bei ausgeschaltetem Bildschirm erscheint deshalb kein Hinweis auf dem Telefon, auch nicht bei Gefahr.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "Im Modus „Bitte nicht stören“ können Gefahrenwarnungen stumm bleiben. Damit die Notfallwarnungen von Ozen diesen Modus umgehen können, schalten Sie auf der nächsten Seite „%1“ ein.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Eingeschaltete Gefahrenwarnungen können Sie auch im Modus „Bitte nicht stören“ erreichen.",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "„Hinweis auf dem Telefon, wenn der Bildschirm aus ist“ ist in den Einstellungen von Ozen ausgeschaltet. Bei ausgeschaltetem Bildschirm erscheint deshalb kein Hinweis auf dem Telefon.",
@@ -6810,6 +6815,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "„%1“ steht bereits in der Liste, ist aber ausgeschaltet. Zum erneuten Aktivieren auf „Einschalten“ tippen."
  },
  "hindi": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "फ़ोन की सेटिंग में Ozen की सूचनाएँ बंद हैं। इसलिए स्क्रीन बंद होने पर फ़ोन पर कोई अलर्ट नहीं दिखेगा, खतरे का भी नहीं।",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "“परेशान न करें” मोड में खतरे के अलर्ट की आवाज़ नहीं भी आ सकती है। Ozen के आपातकालीन अलर्ट को इस मोड को बायपास करने की अनुमति देने के लिए, खुलने वाले पेज पर “%1” चालू करें।",
   "Danger alerts that are switched on can come through Do Not Disturb.": "चालू किए गए खतरे के अलर्ट “परेशान न करें” मोड में भी मिल सकते हैं।",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "Ozen की सेटिंग में “स्क्रीन बंद होने पर फ़ोन पर अलर्ट” बंद है। इसलिए स्क्रीन बंद होने पर फ़ोन पर कोई अलर्ट नहीं दिखेगा।",
@@ -8172,6 +8178,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” सूची में पहले से है, लेकिन बंद है। फिर से इस्तेमाल करने के लिए “चालू करें” पर टैप करें।"
  },
  "portuguese": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "As notificações do Ozen estão desativadas nas definições do telemóvel. Por isso, não aparecerá nenhum aviso no telemóvel quando o ecrã estiver desligado, nem mesmo em caso de perigo.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "No modo Não incomodar, os avisos de perigo podem ficar sem som. Para permitir que os avisos de emergência do Ozen ignorem este modo, ative «%1» na página que se abre.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Os avisos de perigo ativados podem chegar mesmo no modo Não incomodar.",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "A opção «Avisar no telemóvel quando o ecrã está desligado» está desativada nas definições do Ozen. Por isso, não aparecerá nenhum aviso no telemóvel quando o ecrã estiver desligado.",
@@ -9534,6 +9541,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "“%1” já está na lista, mas está desativado. Toque em “Ligar” para usar novamente."
  },
  "russian": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "Уведомления Ozen отключены в настройках телефона. Поэтому при выключенном экране на телефоне не появится ни одного оповещения, даже об опасности.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "В режиме «Не беспокоить» оповещения об опасности могут остаться без звука. Чтобы разрешить экстренным оповещениям Ozen обходить этот режим, на открывшейся странице включите «%1».",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Включённые оповещения об опасности могут приходить даже в режиме «Не беспокоить».",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "В настройках Ozen отключена функция «Оповещать на телефоне, когда экран выключен». Поэтому при выключенном экране на телефоне не появится ни одного оповещения.",
@@ -10896,6 +10904,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "«%1» уже есть в списке, но отключено. Нажмите «Включить», чтобы включить снова."
  },
  "spanish": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "Las notificaciones de Ozen están desactivadas en los ajustes del teléfono. Por eso, no aparecerá ninguna alerta en el teléfono cuando la pantalla esté apagada, ni siquiera en caso de peligro.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "En el modo No molestar, las alertas de peligro pueden quedar en silencio. Para que las alertas de emergencia de Ozen puedan ignorar este modo, activa «%1» en la página que se abre.",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Las alertas de peligro activadas pueden llegar incluso en el modo No molestar.",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "La opción «Alertar en el teléfono cuando la pantalla está apagada» está desactivada en los ajustes de Ozen. Por eso, no aparecerá ninguna alerta en el teléfono cuando la pantalla esté apagada.",
@@ -12258,6 +12267,7 @@
   "“%1” is already in the list, turned off. Tap “Turn on” to use it again.": "«%1» ya está en la lista, pero está desactivado. Toca «Activar» para volver a usarlo."
  },
  "ukrainian": {
+  "Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.": "Сповіщення Ozen вимкнено в налаштуваннях телефона. Тому, коли екран вимкнено, на телефоні не з’явиться жодне сповіщення, навіть про небезпеку.",
   "In Do Not Disturb, danger alerts may stay silent. Let Ozen’s Emergency alerts override it: on the page that opens, turn on %1.": "У режимі «Не турбувати» сповіщення про небезпеку можуть надходити без звуку. Щоб дозволити екстреним сповіщенням Ozen обходити цей режим, на сторінці, що відкриється, увімкніть «%1».",
   "Danger alerts that are switched on can come through Do Not Disturb.": "Увімкнені сповіщення про небезпеку можуть надходити навіть у режимі «Не турбувати».",
   "“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.": "У налаштуваннях Ozen вимкнено «Сповіщення на телефон, коли екран вимкнено». Тому, коли екран вимкнено, на телефоні не з’явиться жодне сповіщення.",

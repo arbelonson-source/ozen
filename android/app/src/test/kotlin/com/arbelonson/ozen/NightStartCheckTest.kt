@@ -9,6 +9,12 @@ class NightStartCheckTest {
         NightStartCheck.problems(battery, dnd, allowed, postable, notifications, buzz, ozen)
 
     @Test
+    fun ordinaryBlockKeepsEmergencyChecks() {
+        assertEquals(listOf(Problem.RegularNotificationsOff, Problem.EmergencySilent), found(allowed = false, notifications = false))
+        assertEquals(listOf(Problem.RegularNotificationsOff, Problem.EmergencyNoBuzz, Problem.DoNotDisturb), found(dnd = false, notifications = false, buzz = false))
+    }
+
+    @Test
     fun `nothing is wrong when all three are right`() {
         assertEquals(emptyList(), found())
     }
@@ -94,7 +100,7 @@ class NightStartCheckTest {
     fun `alerts switched off in Ozen are named before what the phone does with them, and turning them on shows what is left`() {
         assertEquals(listOf(Problem.OffInOzen), found(ozen = false))
         assertEquals(listOf(Problem.Battery, Problem.OffInOzen), found(battery = false, notifications = false, ozen = false))
-        assertEquals(listOf(Problem.NotificationsOff), NightStartCheck.stillOpen(listOf(Problem.OffInOzen), found(notifications = false)))
+        assertEquals(listOf(Problem.RegularNotificationsOff), NightStartCheck.stillOpen(listOf(Problem.OffInOzen), found(notifications = false)))
         assertEquals(emptyList(), NightStartCheck.stillOpen(listOf(Problem.OffInOzen), found()))
     }
 

@@ -40,7 +40,7 @@ class NightRingerTest {
     fun aDisabledAlertTakesPriorityOverThePhoneRinger() {
         val silent = AudioManager.RINGER_MODE_SILENT
         assertEquals(listOf(Problem.OffInOzen), start(silent, ozen = false))
-        assertEquals(listOf(Problem.NotificationsOff), start(silent, allowed = false))
+        assertEquals(listOf(Problem.RegularNotificationsOff, Problem.PhoneSilent), start(silent, allowed = false))
         assertEquals(listOf(Problem.EmergencySilent), start(silent, emergency = false))
     }
 

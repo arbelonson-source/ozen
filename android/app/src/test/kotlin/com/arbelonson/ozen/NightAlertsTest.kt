@@ -152,7 +152,8 @@ class NightAlertsTest {
     fun `notification switches do not rule out the camera light`() {
         Localization.withLanguage(UILanguage.English) {
             assertEquals("“Alert on phone when the screen is off” is turned off in Ozen’s settings, so no alert will appear on the phone while the screen is off.", NightStartCheck.text(NightStartCheck.Problem.OffInOzen))
-            assertEquals("Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.", NightStartCheck.text(NightStartCheck.Problem.NotificationsOff))
+            assertEquals("Ozen’s regular notifications are turned off in the phone’s settings, so no regular alert will appear on the phone while the screen is off.", NightStartCheck.text(NightStartCheck.Problem.RegularNotificationsOff))
+            assertEquals("Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.", NightStartCheck.text(NightStartCheck.Problem.NotificationsOff))
         }
     }
 

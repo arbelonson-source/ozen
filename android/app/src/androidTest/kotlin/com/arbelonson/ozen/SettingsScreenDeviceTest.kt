@@ -2664,13 +2664,13 @@ class SettingsScreenDeviceTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(test).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Emergency alerts are set to silent", substring = true).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Ozen’s regular notifications are turned off", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Ozen’s notifications are turned off", substring = true).assertDoesNotExist()
             compose.onNodeWithText(test).performScrollTo().assertIsDisplayed()
 
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             AlertNotifier.alarmsPostable = { false }
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s regular notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Ozen’s notifications are turned off", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(test).assertDoesNotExist()
         } finally {
             AlertNotifier.allowed = allowedBefore
@@ -2696,7 +2696,7 @@ class SettingsScreenDeviceTest {
             compose.onNodeWithText("Settings").performClick()
             compose.onNodeWithText("Alerts through the night").performScrollTo().performClick()
             compose.onNodeWithText("Ozen’s Emergency alerts are turned off in the phone. Turn them on, then turn on Override Do Not Disturb on the same page.").performScrollTo().assertExists()
-            val warning = compose.onNodeWithText("Ozen’s regular notifications are turned off in the phone’s settings", substring = true).performScrollTo().fetchSemanticsNode().positionInRoot.y
+            val warning = compose.onNodeWithText("Ozen’s notifications are turned off in the phone’s settings, so no alert will appear on the phone while the screen is off, not even for danger.").performScrollTo().fetchSemanticsNode().positionInRoot.y
             val firstStep = compose.onNodeWithText("Leave Ozen listening when you go to sleep, so it hears sounds like a smoke alarm.").fetchSemanticsNode().positionInRoot.y
             assertTrue("warning $warning, first step $firstStep", warning < firstStep)
             compose.onNodeWithText("Test that an alert arrives when the phone is locked").assertDoesNotExist()
